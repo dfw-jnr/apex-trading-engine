@@ -8,6 +8,19 @@
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <script>
+    // Opened by double-clicking the file? The app needs its Python server, so explain how to start it.
+    if (location.protocol === "file:") {
+      document.addEventListener("DOMContentLoaded", () => {
+        document.body.innerHTML = `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:80px auto;padding:28px;border-radius:12px;background:#121821;color:#e6edf3;line-height:1.6">
+          <h1 style="margin-top:0;color:#36d399">&#9650; APEX needs its server</h1>
+          <p>This page was opened as a file. APEX runs as a small local web app, so start the server first:</p>
+          <p><b>Windows:</b> double-click <code>start.bat</code> in the project folder.<br><b>Mac/Linux:</b> run <code>./start.sh</code></p>
+          <p>Then open <a style="color:#7c9cff" href="http://127.0.0.1:8000">http://127.0.0.1:8000</a></p></div>`;
+        document.body.style.background = "#0b0f14";
+      });
+    }
+  </script>
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 32 32" width="20" height="20"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>APEX</div>
     <select id="symbol" aria-label="Market"></select>

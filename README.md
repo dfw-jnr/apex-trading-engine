@@ -45,6 +45,10 @@ The backtester, the API and the auto-trader share the same `SignalEngine` and ri
 
 ## Quick start
 
+**Easiest:** double-click `start.bat` on Windows (or run `./start.sh` on Mac/Linux). The first run sets everything up, then the app opens at http://127.0.0.1:8000. You need [Python 3.11+](https://www.python.org/downloads/).
+
+Manually:
+
 ```bash
 git clone https://github.com/dfw-jnr/apex-trading-engine.git
 cd apex-trading-engine

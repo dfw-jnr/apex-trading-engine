@@ -1,0 +1,139 @@
+# APEX: multi-timeframe trading engine and signal terminal
+
+[![CI](https://github.com/dfw-jnr/apex-trading-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/dfw-jnr/apex-trading-engine/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+APEX reads **30 technical indicators across three timeframes**, blends them into one score and turns that score into BUY, SELL or HOLD signals. It sizes every trade with **fractional Kelly**, protects the account with **loss limits**, and runs the same logic in a **backtester**, a **Flask API**, a **browser trading terminal** and a **MetaTrader 5** adapter.
+
+![The Desk proposing a trade](docs/desk.png)
+
+## Features
+
+| | |
+|---|---|
+| **Signal engine** | 30 indicators written from scratch in pandas/numpy (MACD, RSI, ADX, Ichimoku, Supertrend, Parabolic SAR, Bollinger, Keltner, Donchian, OBV, MFI, VWAP and more). Each one votes +1, 0 or -1, and the votes are blended over 15m, 1h and 4h. |
+| **No look-ahead** | Higher-timeframe bars only count once they have closed, trades fill at the *next* bar's open, and a test proves that adding future data never changes past signals. |
+| **Risk management** | Half-Kelly sizing estimated from the last 50 trades, capped at 2% risk per trade. ATR-based stops with a 2R target. A daily loss limit, a max drawdown halt and a cool-down after a losing streak. |
+| **The Desk** | Six analysts (Trend, Momentum, Volatility, Volume, Multi-timeframe, Risk Manager) each argue the current bar in plain English. The Risk Manager can veto. The Desk then draws a trade plan (entry, SL, TP, support and resistance) on the chart for you to accept or reject. |
+| **Replay** | Pick any past day and trade it bar by bar. The future stays hidden and you get a score at the end. |
+| **Auto-trader** | When it's switched on, APEX trades its own signals in the practice account, both live and in Replay. |
+| **Backtester** | An event-driven backtester with spread and commission. It reports return, win rate, profit factor, max drawdown, Sharpe ratio and the equity curve. |
+| **Brokers** | A `PaperBroker` for simulation (pessimistic fills: when stop and target fall inside the same bar, the stop wins, and a gap through the stop fills at the open). An `MT5Broker` for MetaTrader 5, tested against a fake terminal. |
+| **Live data** | BTC, ETH and SOL 15-minute candles from Binance's public REST API and WebSocket, plus built-in demo markets and any OHLCV CSV you drop into `data/`. |
+
+| Replay + auto-trader | Backtest |
+|---|---|
+| ![Replay](docs/replay-autotrader.png) | ![Backtest](docs/backtest.png) |
+
+## Architecture
+
+```
+apex/
+├── indicators.py   30 indicators, pure functions over OHLCV DataFrames
+├── signals.py      votes -> per-timeframe score -> blended BUY/SELL/HOLD (look-ahead safe)
+├── risk.py         Kelly position sizer + LossProtection guard
+├── desk.py         rule-based analyst panel, trade plan, key levels
+├── backtest.py     event loop reusing SignalEngine, PositionSizer, LossProtection, PaperBroker
+├── broker/         Broker interface, PaperBroker, MT5Broker
+├── api.py          Flask app factory, JSON API + web app
+├── cli.py          apex serve | signal | backtest | sample-data
+└── web/            vanilla JS terminal on TradingView Lightweight Charts (no build step)
+```
+
+The backtester, the API and the auto-trader share the same `SignalEngine` and risk classes, so a backtest exercises the code that would actually trade.
+
+## Quick start
+
+```bash
+git clone https://github.com/dfw-jnr/apex-trading-engine.git
+cd apex-trading-engine
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+apex serve            # open http://127.0.0.1:8000
+```
+
+Or with Docker:
+
+```bash
+docker compose up --build   # http://localhost:8000
+```
+
+From the command line:
+
+```bash
+apex signal                         # latest signal with all 30 votes, as JSON
+apex backtest --csv data/EURUSD.csv --spread 0.0001
+apex sample-data --out data/SAMPLE.csv
+```
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | Liveness and version |
+| GET | `/api/config` | Timeframes, threshold, risk limits, indicator list |
+| GET | `/api/symbols` | Demo markets and CSVs found in `data/` |
+| GET | `/api/candles?symbol=&timeframe=&limit=` | OHLCV candles |
+| POST | `/api/analyze` | Per-bar scores and signals, plus a breakdown of the latest bar. Send `symbol`, or your own `candles` |
+| POST | `/api/desk` | The analyst debate, the verdict, a trade plan and key levels |
+| POST | `/api/backtest` | Metrics, equity curve and trades |
+| POST | `/api/risk/size` | Position size for an entry and stop |
+| GET | `/api/account` | Paper or MT5 balance, positions, loss protection status |
+| POST | `/api/orders` | Place an order (blocked while loss protection is active) |
+| POST | `/api/positions/<id>/close` | Close a position |
+
+Example:
+
+```bash
+curl -s -X POST localhost:8000/api/desk -H 'Content-Type: application/json' \
+  -d '{"symbol": "DEMO:EURUSD"}' | jq '.verdict, .plan'
+```
+
+## Configuration
+
+Settings are read from environment variables (see `.env.example`):
+
+| Variable | Default | |
+|---|---|---|
+| `APEX_BROKER` | `paper` | `paper` or `mt5` |
+| `APEX_TIMEFRAMES` | `15min,1h,4h` | First entry is the base timeframe |
+| `APEX_TIMEFRAME_WEIGHTS` | `0.5,0.3,0.2` | One per timeframe |
+| `APEX_SIGNAL_THRESHOLD` | `0.25` | Minimum blended score for a trade |
+| `APEX_DATA_DIR` | `data` | Folder of `SYMBOL.csv` files (`time,open,high,low,close,volume`) |
+| `MT5_LOGIN` / `MT5_PASSWORD` / `MT5_SERVER` | | Only for `APEX_BROKER=mt5` |
+
+### MetaTrader 5
+
+The official `MetaTrader5` package only runs on Windows next to an installed MT5 terminal:
+
+```bash
+pip install -e ".[mt5]"
+set APEX_BROKER=mt5
+apex serve
+```
+
+Always start with a demo account.
+
+## Testing
+
+```bash
+pytest --cov=apex     # 55+ tests, ~94% coverage
+ruff check . && ruff format --check .
+```
+
+CI runs lint and tests on Python 3.11 to 3.13, then builds the Docker image and smoke-tests it.
+
+Highlights of the test suite:
+- **Look-ahead tests.** Signals and Ichimoku spans don't change when later bars are added.
+- **Broker edge cases.** Stop and target in the same bar, gaps through the stop, spread and commission.
+- **Risk.** The Kelly formula, the risk cap, sizing to zero when there's no edge, daily loss, drawdown halt and streak cool-down.
+- **API.** NaN never leaks into JSON responses (a past source of HTTP 500 errors), and bad input returns a clean 400.
+
+## Disclaimer
+
+This is an educational and portfolio project, not financial advice. The demo markets are **synthetic random walks**, so backtest numbers on them say nothing about real markets. Never trade money you can't afford to lose.
+
+## Credits
+
+Charts by [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/) (Apache 2.0, see `apex/web/vendor/LIGHTWEIGHT-CHARTS-LICENSE`).

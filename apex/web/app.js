@@ -1,0 +1,611 @@
+// APEX web terminal. Plain ES modules, no build step.
+const LW = window.LightweightCharts;
+const $ = (id) => document.getElementById(id);
+
+const BINANCE = ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT"];
+const BASE_MIN = 15; // the engine's base timeframe, in minutes
+
+const state = {
+  symbol: null,
+  candles: [], // base (15m) candles currently "known" (all of them, or up to the replay cursor)
+  allCandles: [], // full history (replay reveals it gradually)
+  analysis: null, // {series, latest}
+  displayMin: 15,
+  ws: null,
+  replay: null, // {cursor, timer}
+  lineTool: false,
+  userLines: [],
+  config: null,
+};
+
+// ------------------------------------------------------------------ helpers
+
+const api = async (path, body) => {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+};
+const fmt = (v, d) => (v == null || Number.isNaN(v) ? "-" : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
+const decimals = (p) => (p >= 1000 ? 2 : p >= 10 ? 3 : 5);
+const toast = (msg) => { $("toast").textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000); };
+const isoDay = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
+
+function aggregate(candles, minutes) {
+  if (minutes === BASE_MIN) return candles;
+  const size = minutes * 60;
+  const out = [];
+  for (const c of candles) {
+    const t = Math.floor(c.time / size) * size;
+    const last = out[out.length - 1];
+    if (last && last.time === t) {
+      last.high = Math.max(last.high, c.high);
+      last.low = Math.min(last.low, c.low);
+      last.close = c.close;
+      last.volume += c.volume;
+    } else out.push({ ...c, time: t });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ chart
+
+const chartEl = $("chart");
+const chart = LW.createChart(chartEl, {
+  autoSize: true,
+  layout: { background: { color: "#0b0f14" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
+  grid: { vertLines: { color: "#141b24" }, horzLines: { color: "#141b24" } },
+  rightPriceScale: { borderColor: "#232d3a" },
+  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false },
+  crosshair: { mode: LW.CrosshairMode.Normal },
+});
+const candleSeries = chart.addSeries(LW.CandlestickSeries, {
+  upColor: "#36d399", downColor: "#f2545b", borderVisible: false, wickUpColor: "#36d399", wickDownColor: "#f2545b",
+});
+const volumeSeries = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
+chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: true, title: "APEX score" }, 1);
+chart.panes()[1]?.setHeight(110);
+const markers = LW.createSeriesMarkers(candleSeries, []);
+
+function renderChart(fit = false) {
+  const bars = aggregate(state.candles, state.displayMin);
+  const d = decimals(bars.at(-1)?.close ?? 1);
+  candleSeries.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 1 / 10 ** d } });
+  candleSeries.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+  volumeSeries.setData(bars.map((b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" })));
+  renderSignals();
+  if (fit) chart.timeScale().scrollToRealTime();
+  updatePrices();
+}
+
+function showBar(b) {
+  candleSeries.update({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+  volumeSeries.update({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" });
+}
+
+function knownSignals() {
+  if (!state.analysis) return [];
+  const last = state.candles.at(-1)?.time ?? 0;
+  return state.analysis.series.filter((s) => s.time <= last);
+}
+
+function renderSignals() {
+  const size = state.displayMin * 60;
+  const sigs = knownSignals();
+  const scoreByBar = new Map();
+  for (const s of sigs) if (s.score != null) scoreByBar.set(Math.floor(s.time / size) * size, s.score);
+  scoreSeries.setData([...scoreByBar].map(([time, v]) => ({ time, value: v, color: v >= 0 ? "rgba(54,211,153,.7)" : "rgba(242,84,91,.7)" })));
+
+  // A marker each time the signal flips into BUY or SELL.
+  const out = [];
+  let prev = "HOLD";
+  for (const s of sigs) {
+    if (s.signal !== prev && s.signal !== "HOLD") {
+      const time = Math.floor(s.time / size) * size;
+      if (out.at(-1)?.time !== time) {
+        out.push(s.signal === "BUY"
+          ? { time, position: "belowBar", color: "#36d399", shape: "arrowUp", text: "BUY" }
+          : { time, position: "aboveBar", color: "#f2545b", shape: "arrowDown", text: "SELL" });
+      }
+    }
+    prev = s.signal;
+  }
+  for (const t of account.closed) {
+    out.push({ time: Math.floor(t.exitTime / size) * size, position: "inBar", color: t.pnl >= 0 ? "#36d399" : "#f2545b", shape: "circle", text: `${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(0)}` });
+  }
+  out.sort((a, b) => a.time - b.time);
+  markers.setMarkers(out);
+}
+
+chart.subscribeCrosshairMove((p) => {
+  const bar = p?.seriesData?.get(candleSeries) ?? aggregate(state.candles, state.displayMin).at(-1);
+  if (!bar) return;
+  const d = decimals(bar.close);
+  $("legend").innerHTML = `<b>${state.symbol ?? ""}</b> O ${fmt(bar.open, d)} H ${fmt(bar.high, d)} L ${fmt(bar.low, d)} C ${fmt(bar.close, d)}`;
+});
+
+chart.subscribeClick((p) => {
+  if (!state.lineTool || !p.point) return;
+  const price = candleSeries.coordinateToPrice(p.point.y);
+  if (price == null) return;
+  state.userLines.push(candleSeries.createPriceLine({ price, color: "#f5b942", lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: true }));
+  state.lineTool = false;
+  $("tool-line").classList.remove("on");
+});
+
+// ------------------------------------------------------------------ data loading
+
+async function fetchBinance(symbol) {
+  const pair = symbol.split(":")[1];
+  const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=15m&limit=1000`);
+  if (!res.ok) throw new Error("Binance is unreachable");
+  const rows = await res.json();
+  return rows.map((k) => ({ time: k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
+}
+
+function openLiveStream(symbol) {
+  state.ws?.close();
+  state.ws = null;
+  if (!symbol.startsWith("BINANCE:")) return;
+  const pair = symbol.split(":")[1].toLowerCase();
+  const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${pair}@kline_15m`);
+  ws.onmessage = (ev) => {
+    if (state.replay) return;
+    const k = JSON.parse(ev.data).k;
+    const c = { time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v };
+    const last = state.candles.at(-1);
+    if (last && last.time === c.time) state.candles[state.candles.length - 1] = c;
+    else state.candles.push(c);
+    state.allCandles = state.candles;
+    const shown = aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1);
+    showBar(shown);
+    account.onBar(c);
+    updatePrices();
+    if (k.x) analyze().then(botOnBarClosed); // bar closed: re-run the engine
+  };
+  state.ws = ws;
+}
+
+async function loadSymbol(symbol) {
+  exitReplay(false);
+  clearPlan();
+  state.symbol = symbol;
+  state.analysis = null;
+  $("mode").textContent = "Loading...";
+  try {
+    state.allCandles = symbol.startsWith("BINANCE:")
+      ? await fetchBinance(symbol)
+      : (await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=4000`)).candles;
+  } catch (e) {
+    toast(e.message);
+    $("mode").textContent = "Offline";
+    return;
+  }
+  state.candles = state.allCandles;
+  const live = symbol.startsWith("BINANCE:");
+  $("mode").className = `badge ${live ? "live" : ""}`;
+  $("mode").textContent = live ? "Live" : "Demo data";
+  renderChart(true);
+  setupReplayDates();
+  openLiveStream(symbol);
+  await analyze();
+}
+
+// ------------------------------------------------------------------ analysis + panels
+
+async function analyze() {
+  try {
+    const res = await api("/api/analyze", { symbol: state.symbol, candles: state.allCandles.map(toApi) });
+    state.analysis = res;
+  } catch (e) {
+    toast(`Analysis failed: ${e.message}`);
+    return;
+  }
+  renderSignals();
+  renderSignalPanel();
+  updatePrices();
+  if (!$("panel").querySelector('[data-panel="desk"]').classList.contains("hidden")) runDesk();
+}
+
+const toApi = (c) => ({ time: new Date(c.time * 1000).toISOString(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
+
+function currentSignal() {
+  const known = knownSignals();
+  return known.at(-1);
+}
+
+function renderSignalPanel() {
+  const sig = currentSignal();
+  if (!sig) return;
+  const pill = $("signal-pill");
+  pill.className = `pill p-${sig.signal.toLowerCase()}`;
+  pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;
+  $("gauge-fill").style.left = `calc(${((sig.score ?? 0) + 1) * 50}% - 2px)`;
+
+  // The detailed breakdown is for the latest bar of the full analysis (live mode).
+  const latest = state.replay ? null : state.analysis.latest;
+  if (latest) {
+    $("tf-scores").innerHTML = Object.entries(latest.timeframe_scores)
+      .map(([tf, v]) => `<div><small class="muted">${tf}</small><b class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v == null ? "-" : v.toFixed(2)}</b></div>`).join("");
+    const votes = Object.entries(latest.votes);
+    const up = votes.filter(([, v]) => v > 0).length, down = votes.filter(([, v]) => v < 0).length;
+    $("vote-count").textContent = `${up} up · ${down} down · ${votes.length - up - down} flat`;
+    $("votes").innerHTML = votes.map(([name, v]) =>
+      `<div class="vote ${v > 0 ? "up" : v < 0 ? "down" : "flat"}"><span>${label(name)}</span><b>${v > 0 ? "▲" : v < 0 ? "▼" : "•"}</b></div>`).join("");
+  } else {
+    $("tf-scores").innerHTML = "";
+    $("vote-count").textContent = "";
+    $("votes").innerHTML = `<p class="muted">During replay the panel shows the blended score only. Open the Desk for the full breakdown of the current bar.</p>`;
+  }
+}
+
+const LABELS = {
+  sma_20_50_cross: "SMA 20/50", ema_9_21_cross: "EMA 9/21", price_vs_ema_200: "EMA 200", price_vs_wma_20: "WMA 20",
+  hma_21_slope: "Hull MA", dema_21_slope: "DEMA", tema_21_slope: "TEMA", macd_signal_cross: "MACD cross",
+  macd_zero_line: "MACD zero", rsi_14: "RSI", stochastic_14_3: "Stochastic", stoch_rsi_14: "Stoch RSI", cci_20: "CCI",
+  williams_r_14: "Williams %R", roc_12: "ROC", momentum_10: "Momentum", awesome_oscillator: "Awesome Osc.",
+  adx_di_14: "ADX / DI", aroon_25: "Aroon", ichimoku_cloud: "Ichimoku cloud", ichimoku_tk_cross: "Ichimoku TK",
+  parabolic_sar: "Parabolic SAR", supertrend_10_3: "Supertrend", bollinger_20_2: "Bollinger", keltner_20_2: "Keltner",
+  donchian_20_breakout: "Donchian", obv_vs_ema_20: "OBV", mfi_14: "MFI", cmf_20: "CMF", price_vs_vwap: "VWAP",
+};
+const label = (n) => LABELS[n] ?? n;
+
+async function runDesk() {
+  $("desk-list").innerHTML = `<p class="muted">The analysts are reading the chart...</p>`;
+  try {
+    const res = await api("/api/desk", { symbol: state.symbol, candles: state.candles.map(toApi), equity: account.equity() });
+    const cls = { BUY: "v-buy", SELL: "v-sell", WAIT: "v-wait", "STAND ASIDE": "v-stand" }[res.verdict];
+    $("desk-verdict").className = `verdict ${cls}`;
+    $("desk-verdict").innerHTML = `<small class="muted">Verdict at ${new Date(res.time).toLocaleString()}</small><b>${res.verdict}</b>${res.summary}`;
+    renderPlan(res);
+    $("desk-list").innerHTML = res.opinions.map((o) => `
+      <article class="opinion">
+        <header><span>${o.analyst}</span><span class="stance ${o.stance}">${o.stance}</span></header>
+        <p>${o.argument}</p>
+        ${o.evidence.length ? `<details><summary>Evidence</summary>${o.evidence.map((e) => `<div>${e}</div>`).join("")}</details>` : ""}
+      </article>`).join("");
+  } catch (e) {
+    $("desk-list").innerHTML = `<p class="neg">${e.message}</p>`;
+  }
+}
+
+// ------------------------------------------------------------------ desk plan drawn on the chart
+
+let planLines = [];
+let currentPlan = null;
+function clearPlan() {
+  planLines.forEach((l) => candleSeries.removePriceLine(l));
+  planLines = [];
+  currentPlan = null;
+  $("desk-plan").innerHTML = "";
+}
+
+function renderPlan(res) {
+  clearPlan();
+  const d = decimals(res.price);
+  const line = (price, color, title, style = LW.LineStyle.Solid) =>
+    planLines.push(candleSeries.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: style, axisLabelVisible: true }));
+  res.levels.resistance.forEach((p, i) => line(p, "#5b6676", `R${i + 1}`, LW.LineStyle.Dotted));
+  res.levels.support.forEach((p, i) => line(p, "#5b6676", `S${i + 1}`, LW.LineStyle.Dotted));
+  const plan = res.plan;
+  if (!plan) return;
+  currentPlan = plan;
+  line(plan.entry, "#e6edf3", `Plan ${plan.side}`);
+  line(plan.stop_loss, "#f2545b", "Plan SL", LW.LineStyle.Dashed);
+  line(plan.take_profit, "#36d399", "Plan TP", LW.LineStyle.Dashed);
+  $("desk-plan").innerHTML = `
+    <div class="plan">
+      <b class="${plan.side === "BUY" ? "pos" : "neg"}">Proposed ${plan.side}</b>
+      <div class="grid">
+        <span>Entry</span><b>${fmt(plan.entry, d)}</b>
+        <span>Stop loss</span><b class="neg">${fmt(plan.stop_loss, d)}</b>
+        <span>Take profit</span><b class="pos">${fmt(plan.take_profit, d)}</b>
+        <span>Size</span><b>${fmt(plan.volume, 2)}</b>
+        <span>Risk</span><b>${fmt(plan.risk_cash, 2)} (${plan.reward_risk}R target)</b>
+      </div>
+      <div class="actions"><button class="accept" id="plan-accept">Accept</button><button id="plan-reject">Reject</button></div>
+    </div>`;
+  $("plan-accept").onclick = () => {
+    const price = account.price();
+    // Re-anchor the stop and target to the live price, keeping the plan's distances.
+    const shift = price - plan.entry;
+    account.open.push({ id: crypto.randomUUID().slice(0, 6), side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
+      stop: plan.stop_loss + shift, target: plan.take_profit + shift, volume: plan.volume, time: state.candles.at(-1).time });
+    account.save();
+    toast(`Accepted: ${plan.side} ${fmt(plan.volume, 2)} @ ${fmt(price, d)}`);
+    clearPlan();
+    renderAccount();
+  };
+  $("plan-reject").onclick = () => { clearPlan(); toast("Plan rejected"); };
+}
+
+// ------------------------------------------------------------------ auto-trader
+
+const bot = { on: false };
+function botLog(msg) {
+  const el = $("bot-log");
+  if (el.querySelector("p")) el.innerHTML = "";
+  const when = new Date(state.candles.at(-1).time * 1000).toUTCString().slice(5, 22);
+  el.insertAdjacentHTML("afterbegin", `<div><span class="muted">${when}</span> ${msg}</div>`);
+  while (el.children.length > 50) el.lastChild.remove();
+}
+
+let lastBotSignalTime = 0;
+async function botOnBarClosed() {
+  if (!bot.on) return;
+  const sigs = knownSignals();
+  const sig = sigs.at(-1), prev = sigs.at(-2);
+  if (!sig || sig.time === lastBotSignalTime || sig.signal === "HOLD" || sig.signal === prev?.signal) return;
+  lastBotSignalTime = sig.time;
+  const dir = sig.signal === "BUY" ? 1 : -1;
+  for (const t of [...account.open]) {
+    if (t.dir === dir) return botLog(`${sig.signal} signal, already in a ${t.side}. Holding.`);
+    account.close(t.id, account.price(), "opposite signal");
+    botLog(`Closed ${t.side} on opposite signal.`);
+  }
+  await account.trade(sig.signal);
+  botLog(`Opened ${sig.signal} (score ${sig.score.toFixed(2)}).`);
+}
+
+// ------------------------------------------------------------------ practice account (client side)
+
+const account = {
+  start: 10_000,
+  balance: 10_000,
+  open: [],
+  closed: [],
+  price() { return state.candles.at(-1)?.close; },
+  equity() {
+    const p = this.price();
+    return this.balance + this.open.reduce((s, t) => s + (p - t.entry) * t.volume * t.dir, 0);
+  },
+  async trade(side) {
+    const price = this.price();
+    const sig = currentSignal();
+    if (!price || !sig?.atr) return toast("Waiting for data...");
+    const dir = side === "BUY" ? 1 : -1;
+    const r = state.config.risk;
+    const stopDist = sig.atr * r.stop_atr_multiple;
+    const stop = price - dir * stopDist;
+    const target = price + dir * stopDist * r.reward_risk_ratio;
+    const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
+    const { volume, risk_cash } = await api("/api/risk/size", { equity: this.equity(), entry: price, stop, risk_pct: riskPct });
+    this.open.push({ id: crypto.randomUUID().slice(0, 6), side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
+    toast(`${side} ${fmt(volume, 2)} @ ${fmt(price, decimals(price))}, risking ${fmt(risk_cash, 2)}`);
+    this.save();
+    renderAccount();
+  },
+  close(id, price = this.price(), reason = "manual", time = state.candles.at(-1).time) {
+    const i = this.open.findIndex((t) => t.id === id);
+    if (i < 0) return;
+    const [t] = this.open.splice(i, 1);
+    const pnl = (price - t.entry) * t.volume * t.dir;
+    this.balance += pnl;
+    this.closed.push({ ...t, exit: price, exitTime: time, pnl, reason });
+    this.save();
+    renderAccount();
+    renderSignals();
+  },
+  onBar(bar) {
+    // Same rule as the Python PaperBroker: if stop and target are both inside the bar, the stop wins.
+    for (const t of [...this.open]) {
+      const hitStop = t.dir > 0 ? bar.low <= t.stop : bar.high >= t.stop;
+      const hitTarget = t.dir > 0 ? bar.high >= t.target : bar.low <= t.target;
+      if (hitStop) this.close(t.id, t.stop, "stop loss", bar.time);
+      else if (hitTarget) this.close(t.id, t.target, "take profit", bar.time);
+    }
+    renderAccount();
+  },
+  reset() { this.balance = this.start; this.open = []; this.closed = []; this.save(); renderAccount(); renderSignals(); },
+  save() { if (!state.replay) localStorage.setItem("apex-account", JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed })); },
+  load() { try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ } },
+};
+
+let positionLines = [];
+function drawPositionLines() {
+  positionLines.forEach((l) => candleSeries.removePriceLine(l));
+  positionLines = [];
+  for (const t of account.open) {
+    const add = (price, color, title) => positionLines.push(candleSeries.createPriceLine({ price, color, title, lineWidth: 2, lineStyle: LW.LineStyle.Solid, axisLabelVisible: true }));
+    add(t.entry, "#7c9cff", `${t.side} ${fmt(t.volume, 2)}`);
+    add(t.stop, "#f2545b", "SL");
+    add(t.target, "#36d399", "TP");
+  }
+}
+
+function renderAccount() {
+  const eq = account.equity();
+  $("equity").textContent = fmt(eq, 2);
+  const upnl = eq - account.balance;
+  $("upnl").textContent = fmt(upnl, 2);
+  $("upnl").className = upnl > 0 ? "pos" : upnl < 0 ? "neg" : "";
+  const ids = account.open.map((t) => t.id).join();
+  if (ids !== renderAccount.ids) { renderAccount.ids = ids; drawPositionLines(); }
+  const wins = account.closed.filter((t) => t.pnl > 0).length;
+  const pnl = account.closed.reduce((s, t) => s + t.pnl, 0);
+  $("acct").innerHTML = [
+    ["Balance", fmt(account.balance, 2)], ["Equity", fmt(eq, 2)],
+    ["Closed P&L", fmt(pnl, 2), pnl >= 0 ? "pos" : "neg"], ["Win rate", account.closed.length ? `${Math.round((100 * wins) / account.closed.length)}%` : "-"],
+  ].map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
+  const p = account.price();
+  $("positions").innerHTML = account.open.length ? account.open.map((t) => {
+    const u = p ? (p - t.entry) * t.volume * t.dir : 0;
+    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${fmt(t.volume, 2)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
+  }).join("") : `<p class="muted">No open positions.</p>`;
+  $("history").innerHTML = account.closed.slice(-10).reverse().map((t) =>
+    `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
+}
+
+function updatePrices() {
+  const p = account.price();
+  if (!p) return;
+  const d = decimals(p);
+  $("bid").textContent = fmt(p, d);
+  $("ask").textContent = fmt(p, d);
+  const sig = currentSignal();
+  if (sig?.atr && state.config) {
+    const dist = sig.atr * state.config.risk.stop_atr_multiple;
+    $("sltp").textContent = `SL ${fmt(dist, d)} · TP ${fmt(dist * state.config.risk.reward_risk_ratio, d)} away`;
+  }
+  renderAccount();
+}
+
+// ------------------------------------------------------------------ replay
+
+let liveAccount = null;
+
+function setupReplayDates() {
+  const input = $("replay-date");
+  const days = [...new Set(state.allCandles.map((c) => isoDay(c.time)))];
+  // Keep at least ~3 days of history before the replay start so indicators are warmed up.
+  input.min = days[Math.min(3, days.length - 1)];
+  input.max = days.at(-2) ?? days.at(-1);
+  input.value = days.at(-4) ?? input.max;
+}
+
+function startReplay() {
+  clearPlan();
+  const day = $("replay-date").value;
+  const startIdx = state.allCandles.findIndex((c) => isoDay(c.time) >= day);
+  if (startIdx < 50) return toast("Pick a later date so there is enough history.");
+  state.ws?.close();
+  liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
+  Object.assign(account, { balance: account.start, open: [], closed: [] });
+  state.replay = { cursor: startIdx, timer: null };
+  state.candles = state.allCandles.slice(0, startIdx);
+  $("mode").className = "badge replay";
+  $("mode").textContent = "Replay";
+  $("replay-bar").classList.remove("hidden");
+  $("replay-summary").innerHTML = "";
+  renderChart(true);
+  renderSignalPanel();
+  renderAccount();
+  replayTime();
+}
+
+function replayStep() {
+  const r = state.replay;
+  if (!r) return;
+  if (r.cursor >= state.allCandles.length) { pauseReplay(); toast("End of data"); return finishReplay(); }
+  const bar = state.allCandles[r.cursor++];
+  state.candles.push(bar);
+  account.onBar(bar);
+  const shown = aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1);
+  showBar(shown);
+  renderSignals();
+  renderSignalPanel();
+  updatePrices();
+  replayTime();
+  botOnBarClosed();
+}
+
+const replayTime = () => ($("rb-time").textContent = new Date(state.candles.at(-1).time * 1000).toUTCString().slice(5, 22));
+function playReplay() { const r = state.replay; if (!r || r.timer) return; r.timer = setInterval(replayStep, +$("rb-speed").value); $("rb-play").textContent = "⏸"; }
+function pauseReplay() { const r = state.replay; if (!r?.timer) return; clearInterval(r.timer); r.timer = null; $("rb-play").textContent = "▶"; }
+
+function finishReplay() {
+  const n = account.closed.length;
+  const pnl = account.closed.reduce((s, t) => s + t.pnl, 0);
+  const wins = account.closed.filter((t) => t.pnl > 0).length;
+  $("replay-summary").innerHTML = `<div class="metrics"><div><small>Trades</small><b>${n}</b></div><div><small>P&L</small><b class="${pnl >= 0 ? "pos" : "neg"}">${fmt(pnl, 2)}</b></div><div><small>Win rate</small><b>${n ? Math.round((100 * wins) / n) : 0}%</b></div><div><small>Final equity</small><b>${fmt(account.equity(), 2)}</b></div></div>`;
+}
+
+function exitReplay(reload = true) {
+  if (!state.replay) return;
+  pauseReplay();
+  finishReplay();
+  state.replay = null;
+  if (liveAccount) Object.assign(account, liveAccount);
+  liveAccount = null;
+  $("replay-bar").classList.add("hidden");
+  state.candles = state.allCandles;
+  if (reload) {
+    $("mode").className = `badge ${state.symbol.startsWith("BINANCE:") ? "live" : ""}`;
+    $("mode").textContent = state.symbol.startsWith("BINANCE:") ? "Live" : "Demo data";
+    renderChart(true);
+    renderSignalPanel();
+    renderAccount();
+    openLiveStream(state.symbol);
+  }
+}
+
+// ------------------------------------------------------------------ backtest
+
+let equityChart = null;
+async function runBacktest() {
+  $("bt-metrics").innerHTML = `<p class="muted">Running...</p>`;
+  try {
+    const res = await api("/api/backtest", { symbol: state.symbol, candles: state.allCandles.map(toApi), spread: +$("bt-spread").value || 0 });
+    const m = res.metrics;
+    const cell = (k, v, cls = "") => `<div><small>${k}</small><b class="${cls}">${v}</b></div>`;
+    $("bt-metrics").innerHTML = [
+      cell("Return", `${m.total_return_pct}%`, m.total_return_pct >= 0 ? "pos" : "neg"),
+      cell("Trades", m.trades), cell("Win rate", `${m.win_rate_pct}%`), cell("Profit factor", m.profit_factor ?? "-"),
+      cell("Max drawdown", `${m.max_drawdown_pct}%`, "neg"), cell("Sharpe", m.sharpe),
+      cell("Avg win", fmt(m.avg_win, 2), "pos"), cell("Avg loss", fmt(m.avg_loss, 2), "neg"),
+    ].join("") + (m.halted_reason ? `<div style="grid-column: span 2"><small>Loss protection</small><b class="neg">${m.halted_reason}</b></div>` : "");
+    if (!equityChart) {
+      equityChart = LW.createChart($("bt-equity"), { autoSize: true, layout: { background: { color: "#121821" }, textColor: "#8b98a8", attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: "#1b2430" } }, timeScale: { visible: false, minBarSpacing: 0.01 }, rightPriceScale: { borderVisible: false } });
+      equityChart.line = equityChart.addSeries(LW.AreaSeries, { lineColor: "#7c9cff", topColor: "rgba(124,156,255,.35)", bottomColor: "rgba(124,156,255,0)", lineWidth: 2 });
+    }
+    equityChart.line.setData(res.equity);
+    requestAnimationFrame(() => equityChart.timeScale().fitContent());
+  } catch (e) {
+    $("bt-metrics").innerHTML = `<p class="neg">${e.message}</p>`;
+  }
+}
+
+// ------------------------------------------------------------------ wiring
+
+function openPanel(name) {
+  document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("on", b.dataset.open === name));
+  document.querySelectorAll(".panel-body").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
+  $("panel").classList.remove("closed");
+  if (name === "desk") runDesk();
+  if (name === "account") renderAccount();
+}
+
+document.querySelectorAll(".rail button").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
+document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("#tf button").forEach((x) => x.classList.toggle("on", x === b));
+  state.displayMin = +b.dataset.tf;
+  renderChart(true);
+}));
+$("symbol").addEventListener("change", (e) => loadSymbol(e.target.value));
+$("buy").addEventListener("click", () => account.trade("BUY"));
+$("sell").addEventListener("click", () => account.trade("SELL"));
+$("risk-up").addEventListener("click", () => ($("risk").value = Math.min(2, +$("risk").value + 0.1).toFixed(1)));
+$("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, +$("risk").value - 0.1).toFixed(1)));
+$("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); });
+$("acct-reset").addEventListener("click", () => account.reset());
+$("desk-run").addEventListener("click", runDesk);
+document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener("click", () => {
+  bot.on = b.dataset.mode === "on";
+  document.querySelectorAll("#bot-mode button").forEach((x) => x.classList.toggle("on", x === b));
+  toast(bot.on ? "Auto-trader on (practice account)" : "Auto-trader off");
+  botLog(bot.on ? "Auto-trader switched on." : "Auto-trader switched off.");
+}));
+$("bt-run").addEventListener("click", runBacktest);
+$("replay-start").addEventListener("click", startReplay);
+$("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay() : playReplay()));
+$("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
+$("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
+$("rb-exit").addEventListener("click", () => exitReplay());
+$("tool-line").addEventListener("click", () => { state.lineTool = !state.lineTool; $("tool-line").classList.toggle("on", state.lineTool); });
+$("tool-clear").addEventListener("click", () => { state.userLines.forEach((l) => candleSeries.removePriceLine(l)); state.userLines = []; });
+document.addEventListener("keydown", (e) => {
+  if (!state.replay || e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") { pauseReplay(); replayStep(); }
+  if (e.key === " ") { e.preventDefault(); state.replay.timer ? pauseReplay() : playReplay(); }
+});
+
+(async function init() {
+  state.config = await api("/api/config");
+  const { symbols } = await api("/api/symbols");
+  const all = [...BINANCE, ...symbols];
+  $("symbol").innerHTML = all.map((s) => `<option value="${s}">${s.replace("BINANCE:", "").replace("DEMO:", "Demo · ")}</option>`).join("");
+  account.load();
+  renderAccount();
+  await loadSymbol(all[0]);
+})();

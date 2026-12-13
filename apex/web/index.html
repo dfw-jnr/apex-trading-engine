@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>APEX · Signal terminal</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%2336d399'/></svg>" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><svg viewBox="0 0 32 32" width="20" height="20"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>APEX</div>
+    <select id="symbol" aria-label="Market"></select>
+    <div class="tf" id="tf" role="group" aria-label="Chart timeframe">
+      <button data-tf="15" class="on">15m</button><button data-tf="60">1h</button><button data-tf="240">4h</button>
+    </div>
+    <button id="tool-line" class="ghost" title="Click the chart to add a horizontal line">― Line</button>
+    <button id="tool-clear" class="ghost" title="Remove your lines">Clear</button>
+    <div class="spacer"></div>
+    <div id="mode" class="badge">Demo data</div>
+    <div id="signal-pill" class="pill p-hold">HOLD <span>0.00</span></div>
+  </header>
+
+  <main class="layout">
+    <section class="chart-wrap">
+      <div id="legend" class="legend"></div>
+      <div id="chart"></div>
+      <div id="replay-bar" class="replay-bar hidden">
+        <span class="rb-label">Replay</span>
+        <button id="rb-play" title="Play / pause">▶</button>
+        <button id="rb-step" title="Next bar">⏭</button>
+        <select id="rb-speed" aria-label="Speed"><option value="1000">1x</option><option value="400">2x</option><option value="150" selected>5x</option><option value="50">20x</option></select>
+        <span id="rb-time"></span>
+        <button id="rb-exit" class="ghost">Exit replay</button>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="panel-body" data-panel="signals">
+        <h2>Signal</h2>
+        <div class="gauge"><div id="gauge-fill"></div><div class="gauge-mid"></div></div>
+        <div class="gauge-scale"><span>Sell</span><span>Hold</span><span>Buy</span></div>
+        <div id="tf-scores" class="tf-scores"></div>
+        <h3>Indicator votes <small id="vote-count"></small></h3>
+        <div id="votes" class="votes"></div>
+      </div>
+
+      <div class="panel-body hidden" data-panel="desk">
+        <h2>The Desk <button id="desk-run" class="small">Ask again</button></h2>
+        <p class="muted">Six analysts argue the current bar before you trade.</p>
+        <div id="desk-verdict" class="verdict"></div>
+        <div id="desk-plan"></div>
+        <div id="desk-list"></div>
+      </div>
+
+      <div class="panel-body hidden" data-panel="replay">
+        <h2>Replay</h2>
+        <p class="muted">Pick a day, then trade it bar by bar. The future stays hidden and APEX's signals appear only once each bar closes.</p>
+        <label>Start date <input type="date" id="replay-date" /></label>
+        <button id="replay-start" class="primary">Start replay</button>
+        <div id="replay-summary"></div>
+      </div>
+
+      <div class="panel-body hidden" data-panel="backtest">
+        <h2>Backtest</h2>
+        <p class="muted">Runs the full strategy (signals, half-Kelly sizing, ATR stops, loss protection) over the loaded history.</p>
+        <label>Spread (price units) <input type="number" id="bt-spread" value="0" step="0.00001" min="0" /></label>
+        <button id="bt-run" class="primary">Run backtest</button>
+        <div id="bt-metrics" class="metrics"></div>
+        <div id="bt-equity" class="mini-chart"></div>
+      </div>
+
+      <div class="panel-body hidden" data-panel="bot">
+        <h2>Auto-trader</h2>
+        <p class="muted">When it's on, APEX trades its own signals in the practice account (live and in Replay): it enters when a BUY or SELL appears, flips on an opposite signal and uses ATR stops.</p>
+        <div class="seg" id="bot-mode"><button data-mode="off" class="on">Off</button><button data-mode="on">Execute</button></div>
+        <h3>Activity</h3>
+        <div id="bot-log" class="log"><p class="muted">Nothing yet.</p></div>
+      </div>
+
+      <div class="panel-body hidden" data-panel="account">
+        <h2>Practice account</h2>
+        <div id="acct" class="metrics"></div>
+        <h3>Open positions</h3>
+        <div id="positions" class="table"></div>
+        <h3>History</h3>
+        <div id="history" class="table"></div>
+        <button id="acct-reset" class="ghost">Reset account</button>
+      </div>
+    </aside>
+
+    <nav class="rail" aria-label="Panels">
+      <button data-open="signals" class="on"><i>◎</i>Signals</button>
+      <button data-open="desk"><i>☷</i>Desk</button>
+      <button data-open="replay"><i>↺</i>Replay</button>
+      <button data-open="backtest"><i>∿</i>Backtest</button>
+      <button data-open="bot"><i>⚙</i>Bot</button>
+      <button data-open="account"><i>◫</i>Account</button>
+    </nav>
+  </main>
+
+  <footer class="tradebar">
+    <div class="acct-mini"><small class="muted">Equity</small><b id="equity">10,000.00</b></div>
+    <div class="acct-mini"><small class="muted">Open P/L</small><b id="upnl">0.00</b></div>
+    <button id="sell" class="sell">SELL<br /><span id="bid">-</span></button>
+    <div class="risk">
+      <button id="risk-down" aria-label="Less risk">−</button>
+      <input id="risk" type="number" value="1" min="0.1" max="2" step="0.1" aria-label="Risk percent" />
+      <span>%</span>
+      <button id="risk-up" aria-label="More risk">+</button>
+      <small class="muted">risk / trade</small>
+    </div>
+    <button id="buy" class="buy">BUY<br /><span id="ask">-</span></button>
+    <div class="sltp muted" id="sltp">SL / TP from ATR</div>
+    <div class="spacer"></div>
+    <div id="toast" class="toast"></div>
+    <a class="muted attribution" href="https://www.tradingview.com/" target="_blank" rel="noopener">Charts by TradingView</a>
+  </footer>
+
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

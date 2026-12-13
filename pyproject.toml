@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apex-trading"
+version = "2.0.0"
+description = "Multi-timeframe algorithmic trading engine with risk management, backtesting, a Flask API and a MetaTrader 5 adapter."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Victor Sunu" }]
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "flask>=3.0",
+]
+
+[project.optional-dependencies]
+mt5 = ["MetaTrader5>=5.0.45; platform_system == 'Windows'"]
+server = ["gunicorn>=22"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.5"]
+
+[project.scripts]
+apex = "apex.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["apex*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.setuptools.package-data]
+apex = ["web/*", "web/vendor/*"]

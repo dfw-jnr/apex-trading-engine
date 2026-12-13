@@ -4,12 +4,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from apex.backtest import Backtester
 from apex.config import Settings
 from apex.data import generate_sample, load_csv
 from apex.signals import SignalEngine
+
+
+def load_dotenv(path: str = ".env") -> None:
+    """Minimal .env reader (KEY=VALUE lines) so start.bat users can configure APEX without exporting vars."""
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.split(" #", 1)[0].strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                if value.strip():
+                    os.environ.setdefault(key.strip(), value.strip())
 
 
 def _load(path: str | None):
@@ -40,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     sample.add_argument("--seed", type=int, default=42)
 
     args = parser.parse_args(argv)
+    load_dotenv()
     settings = Settings.from_env()
     engine = SignalEngine(settings.timeframes, settings.timeframe_weights, settings.signal_threshold)
 

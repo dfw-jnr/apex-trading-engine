@@ -17,6 +17,7 @@ from apex.broker import BrokerError, Side, create_broker
 from apex.config import Settings
 from apex.data import from_records, generate_sample, load_csv, resample
 from apex.desk import convene
+from apex.providers import MarketData, ProviderError
 from apex.risk import LossProtection, PositionSizer
 from apex.signals import VOTES, SignalEngine
 
@@ -60,8 +61,18 @@ def create_app(settings: Settings | None = None) -> Flask:
     guard = LossProtection(settings.risk)
     sizer = PositionSizer(settings.risk)
 
-    @lru_cache(maxsize=16)
+    market = MarketData()
+
     def _market(symbol: str) -> pd.DataFrame:
+        return _market_meta(symbol)[0]
+
+    def _market_meta(symbol: str) -> tuple[pd.DataFrame, dict]:
+        if symbol in DEMO_MARKETS or symbol not in {i["symbol"] for i in market.catalogue()}:
+            return _local(symbol), {"source": "demo" if symbol in DEMO_MARKETS else "csv", "realtime": False}
+        return market.fetch(symbol)
+
+    @lru_cache(maxsize=16)
+    def _local(symbol: str) -> pd.DataFrame:
         if symbol in DEMO_MARKETS:
             cfg = DEMO_MARKETS[symbol]
             # End the sample "now" so the demo looks current.
@@ -74,13 +85,17 @@ def create_app(settings: Settings | None = None) -> Flask:
             raise KeyError(symbol)
         return load_csv(path)
 
+    def _csvs() -> list[str]:
+        folder = Path(settings.data_dir)
+        return sorted(p.stem for p in folder.glob("*.csv")) if folder.is_dir() else []
+
     def _symbols() -> list[str]:
-        csvs = (
-            sorted(p.stem for p in Path(settings.data_dir).glob("*.csv"))
-            if Path(settings.data_dir).is_dir()
-            else []
-        )
-        return list(DEMO_MARKETS) + csvs
+        return list(DEMO_MARKETS) + _csvs()
+
+    def _symbol_list() -> list[dict]:
+        demo = [{"symbol": s, "name": f"{s[5:]} (synthetic)", "category": "Demo"} for s in DEMO_MARKETS]
+        files = [{"symbol": s, "name": f"{s} (CSV)", "category": "Your files"} for s in _csvs()]
+        return market.catalogue() + demo + files
 
     def _engine(body: dict) -> SignalEngine:
         tfs = tuple(body.get("timeframes") or settings.timeframes)
@@ -102,6 +117,10 @@ def create_app(settings: Settings | None = None) -> Flask:
     @app.errorhandler(BrokerError)
     def _bad_request(exc):
         return jsonify(error=str(exc)), 400
+
+    @app.errorhandler(ProviderError)
+    def _upstream(exc):
+        return jsonify(error=str(exc)), 502
 
     @app.errorhandler(KeyError)
     def _not_found(exc):
@@ -142,18 +161,20 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     @app.get("/api/symbols")
     def symbols():
-        return {"symbols": _symbols()}
+        return {"symbols": _symbol_list()}
 
     @app.get("/api/candles")
     def candles():
         symbol = request.args.get("symbol") or _symbols()[0]
         tf = request.args.get("timeframe", settings.timeframes[0])
-        df = resample(_market(symbol), tf)
+        raw, meta = _market_meta(symbol)
+        df = resample(raw, tf)
         limit = int(request.args.get("limit", 2000))
         df = df.iloc[-limit:]
         return {
             "symbol": symbol,
             "timeframe": tf,
+            "meta": meta,
             "candles": [
                 {"time": int(t.timestamp()), **{k: float(v) for k, v in row.items()}}
                 for t, row in df.iterrows()

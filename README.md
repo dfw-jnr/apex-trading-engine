@@ -20,11 +20,31 @@ APEX reads **30 technical indicators across three timeframes**, blends them into
 | **Auto-trader** | When it's switched on, APEX trades its own signals in the practice account, both live and in Replay. |
 | **Backtester** | An event-driven backtester with spread and commission. It reports return, win rate, profit factor, max drawdown, Sharpe ratio and the equity curve. |
 | **Brokers** | A `PaperBroker` for simulation (pessimistic fills: when stop and target fall inside the same bar, the stop wins, and a gap through the stop fills at the open). An `MT5Broker` for MetaTrader 5, tested against a fake terminal. |
-| **Live data** | BTC, ETH and SOL 15-minute candles from Binance's public REST API and WebSocket, plus built-in demo markets and any OHLCV CSV you drop into `data/`. |
+| **31 live markets** | Forex majors and crosses, gold, silver, platinum, oil, gas, copper, US30/NAS100/SPX500/GER40, and 8 cryptocurrencies. Plus demo markets and any OHLCV CSV you drop into `data/`. |
 
 | Replay + auto-trader | Backtest |
 |---|---|
 | ![Replay](docs/replay-autotrader.png) | ![Backtest](docs/backtest.png) |
+
+## Markets and data sources
+
+| Category | Symbols |
+|---|---|
+| Forex | EURUSD, GBPUSD, USDJPY, USDCHF, AUDUSD, USDCAD, NZDUSD, EURGBP, EURJPY, GBPJPY, AUDJPY, EURCHF |
+| Commodities | XAUUSD (gold), XAGUSD (silver), XPTUSD (platinum), USOIL, UKOIL, NATGAS, COPPER |
+| Indices | US30, NAS100, SPX500, GER40 |
+| Crypto | BTCUSD, ETHUSD, SOLUSD, XRPUSD, BNBUSD, DOGEUSD, ADAUSD, LTCUSD |
+
+For each symbol APEX picks the best source available and falls back to the next one if it fails:
+
+| Source | Used for | Key needed | Notes |
+|---|---|---|---|
+| **MetaTrader 5** (`APEX_DATA_SOURCE=mt5`) | Everything your broker offers | No (needs the MT5 terminal on Windows) | Your broker's exact prices |
+| **Twelve Data** (`TWELVEDATA_API_KEY`) | Spot gold and silver, forex | Free key at twelvedata.com | Real-time spot prices |
+| **Binance** | Crypto | No | Real time, with WebSocket ticks in the browser |
+| **Yahoo Finance** | Forex, commodity futures, index futures | No | About 15 minutes delayed. Without a key, gold and oil come from **futures** (GC=F, CL=F), which sit slightly above spot |
+
+The badge in the top bar shows which source and ticker is in use, and whether the data is live or delayed. Non-crypto charts refresh every 30 seconds.
 
 ## Architecture
 
@@ -34,6 +54,7 @@ apex/
 ├── signals.py      votes -> per-timeframe score -> blended BUY/SELL/HOLD (look-ahead safe)
 ├── risk.py         Kelly position sizer + LossProtection guard
 ├── desk.py         rule-based analyst panel, trade plan, key levels
+├── providers.py    market catalogue + MT5 / Twelve Data / Binance / Yahoo feeds with fallback and caching
 ├── backtest.py     event loop reusing SignalEngine, PositionSizer, LossProtection, PaperBroker
 ├── broker/         Broker interface, PaperBroker, MT5Broker
 ├── api.py          Flask app factory, JSON API + web app
@@ -101,6 +122,8 @@ Settings are read from environment variables (see `.env.example`):
 | Variable | Default | |
 |---|---|---|
 | `APEX_BROKER` | `paper` | `paper` or `mt5` |
+| `APEX_DATA_SOURCE` | `auto` | `mt5` makes MetaTrader 5 the first data source |
+| `TWELVEDATA_API_KEY` | | Optional. Enables real-time spot gold, silver and forex |
 | `APEX_TIMEFRAMES` | `15min,1h,4h` | First entry is the base timeframe |
 | `APEX_TIMEFRAME_WEIGHTS` | `0.5,0.3,0.2` | One per timeframe |
 | `APEX_SIGNAL_THRESHOLD` | `0.25` | Minimum blended score for a trade |
@@ -122,7 +145,7 @@ Always start with a demo account.
 ## Testing
 
 ```bash
-pytest --cov=apex     # 55+ tests, ~94% coverage
+pytest --cov=apex     # 69 tests, ~93% coverage
 ruff check . && ruff format --check .
 ```
 

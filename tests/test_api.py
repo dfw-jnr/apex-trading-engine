@@ -17,8 +17,8 @@ def test_health_and_index(client):
 
 
 def test_symbols_include_demo_and_csv(client):
-    syms = client.get("/api/symbols").json["symbols"]
-    assert "DEMO:EURUSD" in syms and "MYCSV" in syms
+    syms = [s["symbol"] for s in client.get("/api/symbols").json["symbols"]]
+    assert "DEMO:EURUSD" in syms and "MYCSV" in syms and "XAUUSD" in syms
 
 
 def test_candles(client):
@@ -93,3 +93,16 @@ def test_cli_signal_and_backtest(capsys, tmp_path):
     assert '"signal"' in capsys.readouterr().out
     assert main(["backtest", "--csv", str(csv)]) == 0
     assert "total_return_pct" in capsys.readouterr().out
+
+
+def test_dotenv_loader(tmp_path, monkeypatch):
+    from apex.cli import load_dotenv
+
+    env = tmp_path / ".env"
+    env.write_text("# comment\nAPEX_TEST_A=1   # trailing\nAPEX_TEST_B=\n")
+    monkeypatch.delenv("APEX_TEST_A", raising=False)
+    load_dotenv(str(env))
+    import os
+
+    assert os.environ["APEX_TEST_A"] == "1" and "APEX_TEST_B" not in os.environ
+    monkeypatch.delenv("APEX_TEST_A")

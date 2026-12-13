@@ -40,6 +40,7 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .badge { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .badge.live { color: var(--up); border-color: var(--up); }
 .badge.live::before { content: "● "; }
+.badge.delayed { color: var(--warn); border-color: var(--warn); }
 .badge.replay { color: var(--warn); border-color: var(--warn); }
 .pill { font-weight: 700; padding: 6px 12px; border-radius: 999px; min-width: 110px; text-align: center; }
 .pill span { font-weight: 400; opacity: .8; margin-left: 6px; }
@@ -143,3 +144,5 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .seg button.on { background: var(--accent); color: #0b0f14; font-weight: 600; }
 .log { font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .log div { padding: 6px 8px; background: var(--surface-2); border-radius: 6px; }
+
+#symbol { max-width: 260px; }

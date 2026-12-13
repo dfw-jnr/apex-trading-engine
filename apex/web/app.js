@@ -2,7 +2,6 @@
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
 
-const BINANCE = ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT"];
 const BASE_MIN = 15; // the engine's base timeframe, in minutes
 
 const state = {
@@ -73,7 +72,10 @@ function renderChart(fit = false) {
   const d = decimals(bars.at(-1)?.close ?? 1);
   candleSeries.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 1 / 10 ** d } });
   candleSeries.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
-  volumeSeries.setData(bars.map((b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" })));
+  // Spot forex has no real volume (the server sends a constant), so hide the histogram.
+  state.noVolume = bars.length > 1 && bars.every((b) => b.volume === bars[0].volume);
+  if (state.noVolume) volumeSeries.setData([]);
+  else volumeSeries.setData(bars.map((b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" })));
   renderSignals();
   if (fit) chart.timeScale().scrollToRealTime();
   updatePrices();
@@ -81,7 +83,7 @@ function renderChart(fit = false) {
 
 function showBar(b) {
   candleSeries.update({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
-  volumeSeries.update({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" });
+  if (!state.noVolume) volumeSeries.update({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" });
 }
 
 function knownSignals() {
@@ -136,60 +138,91 @@ chart.subscribeClick((p) => {
 
 // ------------------------------------------------------------------ data loading
 
-async function fetchBinance(symbol) {
-  const pair = symbol.split(":")[1];
-  const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=15m&limit=1000`);
-  if (!res.ok) throw new Error("Binance is unreachable");
-  const rows = await res.json();
-  return rows.map((k) => ({ time: k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
+function onLiveBar(c, closedPrev) {
+  if (state.replay) return;
+  const last = state.candles.at(-1);
+  if (last && last.time === c.time) state.candles[state.candles.length - 1] = c;
+  else if (!last || c.time > last.time) state.candles.push(c);
+  else return;
+  state.allCandles = state.candles;
+  showBar(aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1));
+  account.onBar(c);
+  updatePrices();
+  if (closedPrev) analyze().then(botOnBarClosed); // a bar closed: re-run the engine
 }
 
-function openLiveStream(symbol) {
+function stopLive() {
   state.ws?.close();
   state.ws = null;
-  if (!symbol.startsWith("BINANCE:")) return;
-  const pair = symbol.split(":")[1].toLowerCase();
-  const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${pair}@kline_15m`);
-  ws.onmessage = (ev) => {
-    if (state.replay) return;
-    const k = JSON.parse(ev.data).k;
-    const c = { time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v };
-    const last = state.candles.at(-1);
-    if (last && last.time === c.time) state.candles[state.candles.length - 1] = c;
-    else state.candles.push(c);
-    state.allCandles = state.candles;
-    const shown = aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1);
-    showBar(shown);
-    account.onBar(c);
-    updatePrices();
-    if (k.x) analyze().then(botOnBarClosed); // bar closed: re-run the engine
-  };
-  state.ws = ws;
+  clearInterval(state.poll);
+  state.poll = null;
 }
+
+function startLive(symbol, meta) {
+  stopLive();
+  if (meta.source === "binance") {
+    // Real-time crypto ticks straight from Binance's public stream.
+    const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${meta.ticker.toLowerCase()}@kline_15m`);
+    ws.onmessage = (ev) => {
+      const k = JSON.parse(ev.data).k;
+      onLiveBar({ time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v }, k.x);
+    };
+    state.ws = ws;
+  } else if (meta.source !== "demo" && meta.source !== "csv") {
+    // Other feeds: poll the server (it caches for 30s).
+    state.poll = setInterval(async () => {
+      if (state.replay || state.symbol !== symbol) return;
+      try {
+        const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`);
+        const before = state.candles.at(-1)?.time;
+        candles.forEach((c) => onLiveBar(c, false));
+        if (state.candles.at(-1)?.time !== before) analyze().then(botOnBarClosed);
+      } catch { /* keep the last data on a failed poll */ }
+    }, 30_000);
+  }
+}
+
+const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5" };
 
 async function loadSymbol(symbol) {
   exitReplay(false);
   clearPlan();
+  stopLive();
   state.symbol = symbol;
   state.analysis = null;
+  $("mode").className = "badge";
   $("mode").textContent = "Loading...";
+  let meta;
   try {
-    state.allCandles = symbol.startsWith("BINANCE:")
-      ? await fetchBinance(symbol)
-      : (await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=4000`)).candles;
+    const res = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=6000`);
+    state.allCandles = res.candles;
+    meta = res.meta;
   } catch (e) {
     toast(e.message);
-    $("mode").textContent = "Offline";
+    $("mode").textContent = "No data";
     return;
   }
+  if (state.symbol !== symbol) return; // the user switched again while loading
+  state.meta = meta;
   state.candles = state.allCandles;
-  const live = symbol.startsWith("BINANCE:");
-  $("mode").className = `badge ${live ? "live" : ""}`;
-  $("mode").textContent = live ? "Live" : "Demo data";
+  setModeBadge();
   renderChart(true);
   setupReplayDates();
-  openLiveStream(symbol);
+  startLive(symbol, meta);
   await analyze();
+}
+
+function setModeBadge() {
+  const m = state.meta || {};
+  const badge = $("mode");
+  if (m.source === "demo" || m.source === "csv") {
+    badge.className = "badge";
+    badge.textContent = m.source === "demo" ? "Demo data" : "CSV file";
+  } else {
+    badge.className = `badge ${m.realtime ? "live" : "delayed"}`;
+    badge.textContent = `${m.realtime ? "Live" : "Delayed"} · ${SOURCE_LABEL[m.source] ?? m.source}`;
+  }
+  badge.title = m.note || (m.ticker ? `Source ticker: ${m.ticker}` : "");
 }
 
 // ------------------------------------------------------------------ analysis + panels
@@ -469,7 +502,7 @@ function startReplay() {
   const day = $("replay-date").value;
   const startIdx = state.allCandles.findIndex((c) => isoDay(c.time) >= day);
   if (startIdx < 50) return toast("Pick a later date so there is enough history.");
-  state.ws?.close();
+  stopLive();
   liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
   Object.assign(account, { balance: account.start, open: [], closed: [] });
   state.replay = { cursor: startIdx, timer: null };
@@ -521,12 +554,11 @@ function exitReplay(reload = true) {
   $("replay-bar").classList.add("hidden");
   state.candles = state.allCandles;
   if (reload) {
-    $("mode").className = `badge ${state.symbol.startsWith("BINANCE:") ? "live" : ""}`;
-    $("mode").textContent = state.symbol.startsWith("BINANCE:") ? "Live" : "Demo data";
+    setModeBadge();
     renderChart(true);
     renderSignalPanel();
     renderAccount();
-    openLiveStream(state.symbol);
+    startLive(state.symbol, state.meta || {});
   }
 }
 
@@ -572,7 +604,7 @@ document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click
   state.displayMin = +b.dataset.tf;
   renderChart(true);
 }));
-$("symbol").addEventListener("change", (e) => loadSymbol(e.target.value));
+$("symbol").addEventListener("change", (e) => { localStorage.setItem("apex-symbol", e.target.value); loadSymbol(e.target.value); });
 $("buy").addEventListener("click", () => account.trade("BUY"));
 $("sell").addEventListener("click", () => account.trade("SELL"));
 $("risk-up").addEventListener("click", () => ($("risk").value = Math.min(2, +$("risk").value + 0.1).toFixed(1)));
@@ -603,9 +635,14 @@ document.addEventListener("keydown", (e) => {
 (async function init() {
   state.config = await api("/api/config");
   const { symbols } = await api("/api/symbols");
-  const all = [...BINANCE, ...symbols];
-  $("symbol").innerHTML = all.map((s) => `<option value="${s}">${s.replace("BINANCE:", "").replace("DEMO:", "Demo · ")}</option>`).join("");
+  const groups = {};
+  for (const s of symbols) (groups[s.category] ??= []).push(s);
+  $("symbol").innerHTML = Object.entries(groups).map(([cat, list]) =>
+    `<optgroup label="${cat}">${list.map((s) => `<option value="${s.symbol}" title="${s.name}">${s.symbol.replace("DEMO:", "")} · ${s.name}</option>`).join("")}</optgroup>`).join("");
   account.load();
   renderAccount();
-  await loadSymbol(all[0]);
+  const saved = localStorage.getItem("apex-symbol");
+  const first = symbols.find((s) => s.symbol === saved)?.symbol ?? "XAUUSD";
+  $("symbol").value = first;
+  await loadSymbol(first);
 })();

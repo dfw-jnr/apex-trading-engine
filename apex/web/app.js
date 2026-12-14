@@ -358,7 +358,8 @@ function renderPlan(res) {
     const price = account.price();
     // Re-anchor the stop and target to the live price, keeping the plan's distances.
     const shift = price - plan.entry;
-    account.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
+    account.sync();
+    account.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by: "you", side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
       stop: plan.stop_loss + shift, target: plan.take_profit + shift, volume: plan.volume, time: state.candles.at(-1).time });
     account.save();
     toast(`Accepted: ${plan.side} ${fmt(plan.volume, 2)} @ ${fmt(price, d)}`);
@@ -379,27 +380,47 @@ function botLog(msg) {
   while (el.children.length > 50) el.lastChild.remove();
 }
 
-let lastBotSignalTime = 0;
+// Signals of bars that have finished. The newest live bar is still forming, so its signal keeps
+// changing until it closes; the backtest only ever acts on closed bars, and so does the bot.
+function closedSignals() {
+  const sigs = knownSignals();
+  if (state.replay) return sigs;
+  const now = Date.now() / 1000;
+  return sigs.filter((s) => s.time + BASE_MIN * 60 <= now);
+}
+
+let lastBotSignal = null;
+let botBusy = false;
 // `joinNow` (when the bot is switched on or the page reopens) acts on the signal already showing,
 // instead of waiting for the next change of signal, which can take hours.
 async function botOnBarClosed(joinNow = false) {
-  if (!bot.on || !state.candles.length) return;
-  const sigs = knownSignals();
-  const sig = sigs.at(-1), prev = sigs.at(-2);
-  if (!sig || sig.signal === "HOLD") {
-    if (joinNow) botLog("No BUY or SELL right now. Waiting for the next signal.");
-    return;
+  if (!bot.on || !state.candles.length || botBusy) return;
+  // One decision at a time: two overlapping runs used to open the same trade twice.
+  botBusy = true;
+  try {
+    const sigs = closedSignals();
+    const sig = sigs.at(-1), prev = sigs.at(-2);
+    if (!sig || sig.signal === "HOLD") {
+      if (joinNow) botLog("No BUY or SELL right now. Waiting for the next signal.");
+      return;
+    }
+    // Remembered in localStorage too, so a second open tab doesn't act on the same signal again.
+    const key = `${state.symbol}:${sig.time}`;
+    const seen = state.replay ? lastBotSignal : localStorage.getItem("apex-bot-last");
+    if (!joinNow && (key === seen || sig.signal === prev?.signal)) return;
+    lastBotSignal = key;
+    if (!state.replay) localStorage.setItem("apex-bot-last", key);
+    account.sync();
+    const dir = sig.signal === "BUY" ? 1 : -1;
+    for (const t of account.open.filter((t) => t.symbol === state.symbol)) {
+      if (t.dir === dir) return botLog(`${sig.signal} signal, already in a ${t.side}. Holding.`);
+      account.close(t.id, account.price(), "opposite signal");
+      botLog(`Closed ${t.side} on opposite signal.`);
+    }
+    if (await account.trade(sig.signal, "bot")) botLog(`Opened ${sig.signal} (score ${sig.score.toFixed(2)}).`);
+  } finally {
+    botBusy = false;
   }
-  if (!joinNow && (sig.time === lastBotSignalTime || sig.signal === prev?.signal)) return;
-  lastBotSignalTime = sig.time;
-  const dir = sig.signal === "BUY" ? 1 : -1;
-  for (const t of account.open.filter((t) => t.symbol === state.symbol)) {
-    if (t.dir === dir) return botLog(`${sig.signal} signal, already in a ${t.side}. Holding.`);
-    account.close(t.id, account.price(), "opposite signal");
-    botLog(`Closed ${t.side} on opposite signal.`);
-  }
-  await account.trade(sig.signal, "bot");
-  botLog(`Opened ${sig.signal} (score ${sig.score.toFixed(2)}).`);
 }
 
 // ------------------------------------------------------------------ practice account (client side)
@@ -425,20 +446,24 @@ const account = {
   async trade(side, by = "you") {
     const price = this.price();
     const sig = currentSignal();
-    if (!price || !sig?.atr) return toast("Waiting for data...");
+    if (!price || !sig?.atr) { toast("Waiting for data..."); return false; }
     const dir = side === "BUY" ? 1 : -1;
     const r = state.config.risk;
     const stopDist = sig.atr * r.stop_atr_multiple;
     const stop = price - dir * stopDist;
     const target = price + dir * stopDist * r.reward_risk_ratio;
     const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
+    this.sync();
     const { volume, risk_cash } = await api("/api/risk/size", { equity: this.equity(), entry: price, stop, risk_pct: riskPct });
+    this.sync(); // another tab may have traded while the size was being worked out
     this.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by, side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
     toast(`${side} ${fmt(volume, 2)} @ ${fmt(price, decimals(price))}, risking ${fmt(risk_cash, 2)}`);
     this.save();
     renderAccount();
+    return true;
   },
   close(id, price, reason = "closed by you", time = Math.floor(Date.now() / 1000)) {
+    this.sync();
     const i = this.open.findIndex((t) => t.id === id);
     if (i < 0) return;
     const [t] = this.open.splice(i, 1);
@@ -453,17 +478,32 @@ const account = {
     renderAccount();
     renderSignals();
   },
-  onBar(bar) {
-    // Same rule as the Python PaperBroker: if stop and target are both inside the bar, the stop wins.
-    for (const t of this.open.filter((t) => t.symbol === state.symbol)) {
-      const hitStop = t.dir > 0 ? bar.low <= t.stop : bar.high >= t.stop;
-      const hitTarget = t.dir > 0 ? bar.high >= t.target : bar.low <= t.target;
-      if (hitStop) this.close(t.id, t.stop, "stop loss", bar.time);
+  onBar(bar, symbol = state.symbol) {
+    // Same rules as the Python PaperBroker: if stop and target are both inside the bar the stop wins,
+    // and a bar that opens beyond the stop fills at the open.
+    for (const t of this.open.filter((t) => t.symbol === symbol)) {
+      if (bar.time < t.time) continue; // a bar from before the trade was opened
+      // In the bar the trade was opened in, the high and low may have come before the entry,
+      // so only the current price counts there.
+      const fresh = bar.time === t.time;
+      const high = fresh ? bar.close : bar.high, low = fresh ? bar.close : bar.low;
+      const hitStop = t.dir > 0 ? low <= t.stop : high >= t.stop;
+      const hitTarget = t.dir > 0 ? high >= t.target : low <= t.target;
+      const gapped = !fresh && (bar.open - t.stop) * t.dir < 0;
+      if (hitStop) this.close(t.id, gapped ? bar.open : t.stop, "stop loss", bar.time);
       else if (hitTarget) this.close(t.id, t.target, "take profit", bar.time);
     }
     renderAccount();
   },
   reset() { this.balance = this.start; this.open = []; this.closed = []; this.save(); renderAccount(); renderSignals(); },
+  // Pick up changes another open tab saved, so two tabs never overwrite each other's trades.
+  sync() {
+    if (state.replay) return;
+    try {
+      const s = JSON.parse(localStorage.getItem("apex-account"));
+      if (s) Object.assign(this, { balance: s.balance, open: s.open, closed: s.closed, prices: { ...s.prices, ...this.prices } });
+    } catch { /* ignore */ }
+  },
   save() { if (!state.replay) localStorage.setItem("apex-account", JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, prices: this.prices })); },
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ }
@@ -529,11 +569,12 @@ function renderAccount() {
   $("upnl").className = upnl > 0 ? "pos" : upnl < 0 ? "neg" : "";
   const ids = state.symbol + account.open.map((t) => t.id).join();
   if (ids !== renderAccount.ids) { renderAccount.ids = ids; drawPositionLines(); }
-  const wins = account.closed.filter((t) => t.pnl > 0).length;
-  const pnl = account.closed.reduce((s, t) => s + t.pnl, 0);
+  const counted = account.closed.filter((t) => !t.voided); // cancelled trades are not wins or losses
+  const wins = counted.filter((t) => t.pnl > 0).length;
+  const pnl = counted.reduce((s, t) => s + t.pnl, 0);
   $("acct").innerHTML = [
     ["Balance", fmt(account.balance, 2)], ["Equity", fmt(eq, 2)],
-    ["Closed P&L", fmt(pnl, 2), pnl >= 0 ? "pos" : "neg"], ["Win rate", account.closed.length ? `${Math.round((100 * wins) / account.closed.length)}%` : "-"],
+    ["Closed P&L", fmt(pnl, 2), pnl >= 0 ? "pos" : "neg"], ["Win rate", counted.length ? `${Math.round((100 * wins) / counted.length)}%` : "-"],
   ].map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
   $("positions").innerHTML = account.open.length ? account.open.map((t) => {
     const u = account.unrealized(t);
@@ -542,6 +583,30 @@ function renderAccount() {
   $("history").innerHTML = account.closed.slice(-10).reverse().map((t) =>
     `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${t.by ? `${t.by === "bot" ? "bot" : "you"} · ` : ""}${t.reason === "manual" ? "closed" : t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
 }
+
+// Positions on markets that aren't on screen still need their stops and targets watched,
+// and their profit valued at a fresh price.
+async function watchOtherMarkets() {
+  if (state.replay) return;
+  const symbols = [...new Set(account.open.map((t) => t.symbol).filter((s) => s && s !== state.symbol))];
+  for (const symbol of symbols) {
+    try {
+      const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`);
+      if (state.replay || symbol === state.symbol || !candles.length) continue;
+      account.prices[symbol] = candles.at(-1).close;
+      for (const c of candles) account.onBar(c, symbol);
+      account.save();
+    } catch { /* try again on the next round */ }
+  }
+  renderAccount();
+}
+
+window.addEventListener("storage", (e) => {
+  if (e.key !== "apex-account" || state.replay) return;
+  account.sync();
+  renderAccount();
+  renderSignals();
+});
 
 function updatePrices() {
   const p = account.price();
@@ -785,6 +850,8 @@ document.addEventListener("keydown", (e) => {
   const first = symbols.find((s) => s.symbol === saved)?.symbol ?? "XAUUSD";
   $("symbol").value = first;
   await loadSymbol(first);
+  watchOtherMarkets();
+  setInterval(watchOtherMarkets, 30_000);
   if (localStorage.getItem("apex-bot") === "on") {
     setBot(true, { quiet: true });
     botLog("Auto-trader resumed.");

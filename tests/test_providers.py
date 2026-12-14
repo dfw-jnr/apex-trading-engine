@@ -136,6 +136,58 @@ def test_mt5_source(monkeypatch):
     assert df.iloc[0]["volume"] == 7
 
 
+@pytest.mark.parametrize(
+    ("ticker", "names", "expected"),
+    [
+        ("EURUSD", ["EURUSD", "EURUSDm"], "EURUSD"),
+        ("BTCUSD", ["btcusd", "ethusd"], "btcusd"),
+        ("XAUUSD", ["XAUUSDm", "XAGUSDm"], "XAUUSDm"),
+        ("XAUUSD", ["XAUUSD.pro"], "XAUUSD.pro"),
+        ("NAS100", ["USTECm", "US30m"], "USTECm"),
+        ("GER40", ["EURUSD"], None),
+    ],
+)
+def test_resolve_mt5_symbol_handles_broker_names(ticker, names, expected):
+    assert providers.resolve_mt5_symbol(ticker, names) == expected
+
+
+def test_mt5_uses_broker_symbol_and_interval():
+    providers._mt5_names.clear()
+    seen = {}
+
+    class Sym:
+        def __init__(self, name):
+            self.name = name
+
+    class FakeMT5:
+        TIMEFRAME_M5 = 5
+
+        def symbols_get(self):
+            return [Sym("xauusdm"), Sym("eurusdm")]
+
+        def symbol_select(self, s, on):
+            return True
+
+        def copy_rates_from_pos(self, s, tf, start, n):
+            seen.update(symbol=s, tf=tf)
+            return [{"time": 1700000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "tick_volume": 7}]
+
+        def last_error(self):
+            return (0, "")
+
+    providers.fetch_mt5("XAUUSD", mt5=FakeMT5(), interval="5min")
+    assert seen == {"symbol": "xauusdm", "tf": 5}
+    providers._mt5_names.clear()
+
+
+@pytest.mark.parametrize(
+    ("tfs", "base"),
+    [(("15min", "1h", "4h"), "15min"), (("5min", "15min", "1h", "4h"), "5min"), (("1min", "5min"), "1min")],
+)
+def test_base_interval_is_the_smallest_buildable_candle(tfs, base):
+    assert providers.base_interval(tfs) == base
+
+
 def test_api_symbols_and_live_candles(fake_http, tmp_path):
     from apex.api import create_app
     from apex.config import Settings

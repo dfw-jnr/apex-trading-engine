@@ -191,20 +191,84 @@ def fetch_twelvedata(ticker: str, api_key: str, interval: str = "15min", size: i
     )  # fmt: skip
 
 
-def fetch_mt5(ticker: str, bars: int = 5000, mt5=None) -> pd.DataFrame:
+# Base candle size per source. APEX fetches the smallest configured timeframe and resamples upwards.
+INTERVALS = {
+    "1min": {"binance": "1m", "yahoo": "1m", "twelvedata": "1min", "mt5": "TIMEFRAME_M1"},
+    "5min": {"binance": "5m", "yahoo": "5m", "twelvedata": "5min", "mt5": "TIMEFRAME_M5"},
+    "15min": {"binance": "15m", "yahoo": "15m", "twelvedata": "15min", "mt5": "TIMEFRAME_M15"},
+}
+YAHOO_RANGE = {"1min": "7d", "5min": "60d", "15min": "60d"}
+
+# Names some brokers use instead of the usual ticker (checked after exact and suffix matches).
+MT5_ALIASES = {
+    "NAS100": ("USTEC", "NDX100", "US100"),
+    "SPX500": ("US500", "SPX"),
+    "GER40": ("DE40", "DE30", "GER30"),
+    "NATGAS": ("XNGUSD", "NGAS"),
+    "COPPER": ("XCUUSD",),
+    "USOIL": ("WTI", "XTIUSD"),
+    "UKOIL": ("BRENT", "XBRUSD"),
+}
+
+
+def resolve_mt5_symbol(ticker: str, names: list[str]) -> str | None:
+    """Find the broker's name for a ticker: exact, any case, or with a suffix (EURUSDm, XAUUSD.pro)."""
+    by_upper = {n.upper(): n for n in names}
+    for candidate in (ticker, *MT5_ALIASES.get(ticker, ())):
+        c = candidate.upper()
+        if c in by_upper:
+            return by_upper[c]
+        suffixed = sorted(
+            (n for u, n in by_upper.items() if u.startswith(c) and len(u) - len(c) <= 4), key=len
+        )
+        if suffixed:
+            return suffixed[0]
+    return None
+
+
+_mt5_names: dict[str, str | None] = {}
+
+
+def fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min") -> pd.DataFrame:
     if mt5 is None:
         try:
             import MetaTrader5 as mt5  # type: ignore[import-not-found]
         except ImportError as exc:
             raise ProviderError("MetaTrader5 package not installed (Windows only)") from exc
         if not mt5.initialize():
-            raise ProviderError(f"MT5 initialize failed: {mt5.last_error()}")
-    mt5.symbol_select(ticker, True)
-    rates = mt5.copy_rates_from_pos(ticker, mt5.TIMEFRAME_M15, 0, bars)
+            raise ProviderError(
+                f"MT5 initialize failed, is the terminal open and logged in? {mt5.last_error()}"
+            )
+    if ticker not in _mt5_names:
+        symbols = (mt5.symbols_get() if hasattr(mt5, "symbols_get") else None) or []
+        _mt5_names[ticker] = resolve_mt5_symbol(ticker, [s.name for s in symbols]) if symbols else ticker
+    name = _mt5_names[ticker]
+    if not name:
+        raise ProviderError(f"mt5: your broker has no symbol like {ticker}")
+    mt5.symbol_select(name, True)
+    rates = mt5.copy_rates_from_pos(name, getattr(mt5, INTERVALS[interval]["mt5"]), 0, bars)
     if rates is None or len(rates) == 0:
-        raise ProviderError(f"mt5: no data for {ticker} ({mt5.last_error()})")
+        raise ProviderError(f"mt5: no data for {name} ({mt5.last_error()})")
     r = pd.DataFrame(rates)
     return _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
+
+
+def base_interval(timeframes: tuple[str, ...]) -> str:
+    """Smallest supported candle size that every configured timeframe can be built from."""
+    minutes = [pd.Timedelta(tf).total_seconds() / 60 for tf in timeframes]
+    for name, size in (("15min", 15), ("5min", 5)):
+        if all(m % size == 0 for m in minutes):
+            return name
+    return "1min"
+
+
+def _env_base_interval() -> str:
+    raw = os.getenv("APEX_TIMEFRAMES", "15min,1h,4h")
+    tfs = tuple(t.strip() for t in raw.split(",") if t.strip())
+    try:
+        return base_interval(tfs)
+    except ValueError:
+        return "15min"
 
 
 # ---------------------------------------------------------------------------- facade
@@ -216,6 +280,7 @@ class MarketData:
 
     data_source: str = field(default_factory=lambda: os.getenv("APEX_DATA_SOURCE", "auto").lower())
     twelvedata_key: str | None = field(default_factory=lambda: os.getenv("TWELVEDATA_API_KEY") or None)
+    interval: str = field(default_factory=_env_base_interval)
     ttl_seconds: float = 30.0
     _cache: dict[str, tuple[float, pd.DataFrame, dict]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -243,20 +308,21 @@ class MarketData:
         for source in self.sources_for(inst):
             ticker = inst.tickers[source]
             try:
+                iv = INTERVALS[self.interval]
                 if source == "binance":
-                    df = fetch_binance(ticker)
+                    df = fetch_binance(ticker, interval=iv["binance"])
                 elif source == "yahoo":
-                    df = fetch_yahoo(ticker)
+                    df = fetch_yahoo(ticker, interval=iv["yahoo"], range_=YAHOO_RANGE[self.interval])
                 elif source == "twelvedata":
-                    df = fetch_twelvedata(ticker, self.twelvedata_key or "")
+                    df = fetch_twelvedata(ticker, self.twelvedata_key or "", interval=iv["twelvedata"])
                 else:
-                    df = fetch_mt5(ticker)
+                    df = fetch_mt5(ticker, interval=self.interval)
             except ProviderError as exc:
                 errors.append(str(exc))
                 continue
             meta = {
                 "source": source,
-                "ticker": ticker,
+                "ticker": _mt5_names.get(ticker) or ticker if source == "mt5" else ticker,
                 "realtime": source in ("binance", "mt5", "twelvedata"),
                 "note": YAHOO_NOTES.get(ticker, "") if source == "yahoo" else "",
             }

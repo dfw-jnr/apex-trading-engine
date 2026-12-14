@@ -39,7 +39,8 @@ class MT5Broker(Broker):
         mt5: Any = None,
     ):
         self.mt5 = mt5 or _load_mt5()
-        login = login or int(os.getenv("MT5_LOGIN", "0") or 0)
+        raw_login = os.getenv("MT5_LOGIN", "").strip()
+        login = login or (int(raw_login) if raw_login.isdigit() else 0)
         password = password or os.getenv("MT5_PASSWORD")
         server = server or os.getenv("MT5_SERVER")
         kwargs = {"login": login, "password": password, "server": server} if login else {}
@@ -78,6 +79,15 @@ class MT5Broker(Broker):
             )
         return result
 
+    def _resolve(self, symbol: str) -> str:
+        """Use the broker's own name for a symbol (e.g. Exness EURUSDm or btcusd)."""
+        from apex.providers import resolve_mt5_symbol
+
+        symbols = self.mt5.symbols_get() if hasattr(self.mt5, "symbols_get") else None
+        if not symbols:
+            return symbol
+        return resolve_mt5_symbol(symbol, [s.name for s in symbols]) or symbol
+
     def _price(self, symbol: str, side: Side) -> float:
         tick = self.mt5.symbol_info_tick(symbol)
         if tick is None:
@@ -103,6 +113,7 @@ class MT5Broker(Broker):
     ) -> Position:
         """`volume` is in lots, as MT5 expects."""
         side = Side(side)
+        symbol = self._resolve(symbol)
         if not self.mt5.symbol_select(symbol, True):
             raise BrokerError(f"symbol {symbol} not available")
         price = self._price(symbol, side)

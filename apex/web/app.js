@@ -78,7 +78,13 @@ function renderChart(fit = false) {
   if (state.noVolume) volumeSeries.setData([]);
   else volumeSeries.setData(bars.map((b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" })));
   renderSignals();
-  if (fit) chart.timeScale().scrollToRealTime();
+  if (fit) {
+    // A new market (or timeframe): undo any manual zoom or drag of the price axis, which would
+    // otherwise keep the old market's price range and leave the chart looking empty.
+    chart.priceScale("right").applyOptions({ autoScale: true });
+    chart.timeScale().resetTimeScale();
+    chart.timeScale().scrollToRealTime();
+  }
   updatePrices();
 }
 
@@ -175,6 +181,7 @@ function startLive(symbol, meta) {
       if (state.replay || state.symbol !== symbol) return;
       try {
         const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`);
+        if (state.replay || state.symbol !== symbol) return; // switched market while this poll was in flight
         const before = state.candles.at(-1)?.time;
         candles.forEach((c) => onLiveBar(c, false));
         if (state.candles.at(-1)?.time !== before) analyze().then(botOnBarClosed);
@@ -229,8 +236,10 @@ function setModeBadge() {
 // ------------------------------------------------------------------ analysis + panels
 
 async function analyze() {
+  const symbol = state.symbol;
   try {
-    const res = await api("/api/analyze", { symbol: state.symbol, candles: state.allCandles.map(toApi) });
+    const res = await api("/api/analyze", { symbol, candles: state.allCandles.map(toApi) });
+    if (state.symbol !== symbol) return; // an older market's answer arriving after a switch
     state.analysis = res;
   } catch (e) {
     toast(`Analysis failed: ${e.message}`);

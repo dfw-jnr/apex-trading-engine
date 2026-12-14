@@ -398,7 +398,7 @@ async function botOnBarClosed(joinNow = false) {
     account.close(t.id, account.price(), "opposite signal");
     botLog(`Closed ${t.side} on opposite signal.`);
   }
-  await account.trade(sig.signal);
+  await account.trade(sig.signal, "bot");
   botLog(`Opened ${sig.signal} (score ${sig.score.toFixed(2)}).`);
 }
 
@@ -422,7 +422,7 @@ const account = {
     const p = state.candles.at(-1)?.close;
     if (p && state.symbol && !state.replay) this.prices[state.symbol] = p;
   },
-  async trade(side) {
+  async trade(side, by = "you") {
     const price = this.price();
     const sig = currentSignal();
     if (!price || !sig?.atr) return toast("Waiting for data...");
@@ -433,16 +433,18 @@ const account = {
     const target = price + dir * stopDist * r.reward_risk_ratio;
     const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
     const { volume, risk_cash } = await api("/api/risk/size", { equity: this.equity(), entry: price, stop, risk_pct: riskPct });
-    this.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
+    this.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by, side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
     toast(`${side} ${fmt(volume, 2)} @ ${fmt(price, decimals(price))}, risking ${fmt(risk_cash, 2)}`);
     this.save();
     renderAccount();
   },
-  close(id, price, reason = "manual", time = Math.floor(Date.now() / 1000)) {
+  close(id, price, reason = "closed by you", time = Math.floor(Date.now() / 1000)) {
     const i = this.open.findIndex((t) => t.id === id);
     if (i < 0) return;
     const [t] = this.open.splice(i, 1);
     price ??= this.price(t.symbol) ?? t.entry;
+    // Never settle a trade at another market's price (e.g. gold closed at a Nasdaq quote).
+    if (!plausible(t.entry, price)) price = this.price(t.symbol) ?? t.entry;
     if (t.symbol === state.symbol && state.candles.length) time = state.candles.at(-1).time;
     const pnl = (price - t.entry) * t.volume * t.dir;
     this.balance += pnl;
@@ -465,10 +467,45 @@ const account = {
   save() { if (!state.replay) localStorage.setItem("apex-account", JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, prices: this.prices })); },
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ }
-    // Trades saved before markets were recorded: their market is unknown, so they are held at entry price.
-    for (const t of [...this.open, ...this.closed]) t.symbol ??= null;
+    if (repairAccount(this)) this.save();
   },
 };
+
+// A price more than 25% away from the entry cannot be the same market a few hours later.
+function plausible(entry, price) { return price > 0 && entry > 0 && price / entry < 1.25 && entry / price < 1.25; }
+
+// Trades saved by older versions had no market recorded ("?"), and some were closed at another
+// market's price. Work out each one's market from the last known prices, and cancel closes whose
+// price clearly belongs to a different market, taking their made-up profit back out of the balance.
+// A copy of the account from before the repair is kept under "apex-account-backup".
+function repairAccount(acct) {
+  const known = Object.entries(acct.prices || {}).filter(([, p]) => p > 0);
+  const guess = (entry) => {
+    let best = null, gap = Infinity;
+    for (const [sym, p] of known) {
+      const g = Math.abs(Math.log(p / entry));
+      if (g < gap) { gap = g; best = sym; }
+    }
+    return plausible(entry, entry * Math.exp(gap)) ? best : null;
+  };
+  let changed = false;
+  const before = JSON.stringify({ balance: acct.balance, open: acct.open, closed: acct.closed, prices: acct.prices });
+  for (const t of [...acct.open, ...acct.closed]) {
+    if (!t.symbol) { const s = guess(t.entry); if (s) { t.symbol = s; changed = true; } else t.symbol = null; }
+  }
+  for (const t of acct.closed) {
+    if (t.voided || typeof t.exit !== "number" || plausible(t.entry, t.exit)) continue;
+    acct.balance -= t.pnl;
+    t.voidedPnl = t.pnl;
+    t.pnl = 0;
+    t.exit = t.entry;
+    t.voided = true;
+    t.reason = "cancelled: closed at another market's price";
+    changed = true;
+  }
+  if (changed && !localStorage.getItem("apex-account-backup")) localStorage.setItem("apex-account-backup", before);
+  return changed;
+}
 
 let positionLines = [];
 function drawPositionLines() {
@@ -500,10 +537,10 @@ function renderAccount() {
   ].map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
   $("positions").innerHTML = account.open.length ? account.open.map((t) => {
     const u = account.unrealized(t);
-    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${fmt(t.volume, 2)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
+    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${fmt(t.volume, 2)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
   }).join("") : `<p class="muted">No open positions.</p>`;
   $("history").innerHTML = account.closed.slice(-10).reverse().map((t) =>
-    `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
+    `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${t.by ? `${t.by === "bot" ? "bot" : "you"} · ` : ""}${t.reason === "manual" ? "closed" : t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
 }
 
 function updatePrices() {

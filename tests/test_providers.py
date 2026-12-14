@@ -1,3 +1,4 @@
+import pandas as pd
 import pytest
 
 from apex import providers
@@ -208,3 +209,13 @@ def test_api_upstream_failure_is_502(monkeypatch, tmp_path):
     )
     client = create_app(Settings(data_dir=str(tmp_path))).test_client()
     assert client.get("/api/candles?symbol=XAUUSD").status_code == 502
+
+
+def test_mt5_server_time_is_shifted_to_utc():
+    now = pd.Timestamp("2026-01-05 12:07", tz="UTC")
+    idx = pd.date_range("2026-01-05 13:30", periods=3, freq="15min", tz="UTC")  # broker at UTC+2
+    df = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}, index=idx)
+    out = providers._to_utc(df, now)
+    assert out.index[-1] == pd.Timestamp("2026-01-05 12:00", tz="UTC")
+    utc = providers._to_utc(out, now)  # already UTC: unchanged
+    assert utc.index.equals(out.index)

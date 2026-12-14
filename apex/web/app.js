@@ -626,7 +626,19 @@ async function runEvaluate() {
 
 // ------------------------------------------------------------------ wiring
 
+const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
+
+function closePanel() {
+  $("panel").classList.add("closed");
+  document.querySelectorAll(".rail button").forEach((b) => b.classList.remove("on"));
+}
+
 function openPanel(name) {
+  // On a phone the panel is a sheet over the chart: tapping the open tab again closes it.
+  if (isPhone() && !$("panel").classList.contains("closed") && document.querySelector(`.rail button.on[data-open="${name}"]`)) {
+    closePanel();
+    return;
+  }
   document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("on", b.dataset.open === name));
   document.querySelectorAll(".panel-body").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
   $("panel").classList.remove("closed");
@@ -655,6 +667,8 @@ document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener(
   botLog(bot.on ? "Auto-trader switched on." : "Auto-trader switched off.");
 }));
 $("bt-run").addEventListener("click", runBacktest);
+$("panel-close").addEventListener("click", closePanel);
+if (isPhone()) closePanel(); // start with the chart in full view
 $("ev-run").addEventListener("click", runEvaluate);
 $("replay-start").addEventListener("click", startReplay);
 $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay() : playReplay()));

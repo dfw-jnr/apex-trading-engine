@@ -155,3 +155,59 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .ev-verdict.bad { border-color: var(--down); }
 .table.ev .row { grid-template-columns: 22px 1fr 52px 64px 44px; }
 .table.ev .row.head { color: var(--muted); font-size: 11px; }
+
+/* ---------- phones ---------- */
+.panel-close { display: none; }
+@media (max-width: 700px) {
+  html, body { height: 100dvh; }
+  body { grid-template-rows: auto minmax(0, 1fr) auto; padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
+
+  .topbar { flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; }
+  .brand { font-size: 13px; margin-right: 0; letter-spacing: .08em; }
+  .brand svg { width: 16px; height: 16px; }
+  #symbol { flex: 1 1 150px; min-width: 0; max-width: none; padding: 6px; }
+  .pill { min-width: 0; padding: 5px 10px; font-size: 13px; }
+  .tf { order: 5; }
+  .tf button { padding: 5px 12px; }
+  #mode { order: 6; margin-left: auto; }
+  .topbar .spacer, #tool-line, #tool-clear { display: none; }
+
+  .layout { display: block; position: relative; min-height: 0; }
+  .chart-wrap { position: absolute; inset: 0; }
+  .legend { font-size: 11px; top: 6px; left: 8px; right: 60px; }
+  .replay-bar { bottom: 12px; max-width: calc(100vw - 16px); flex-wrap: wrap; justify-content: center; border-radius: 16px; }
+
+  /* tabs along the bottom */
+  .rail { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; height: calc(58px + env(safe-area-inset-bottom));
+          padding: 4px 4px env(safe-area-inset-bottom); flex-direction: row; gap: 0; border-left: 0; border-top: 1px solid var(--line); overflow-x: auto; }
+  .rail button { flex: 1 0 52px; padding: 2px 0; font-size: 10px; gap: 2px; }
+  .rail button i { width: 30px; height: 30px; font-size: 15px; }
+
+  /* panels become a sheet that slides over the chart */
+  .panel { position: fixed; z-index: 15; left: 0; right: 0; top: auto; bottom: calc(58px + env(safe-area-inset-bottom)); width: auto;
+           max-height: 68dvh; border-left: 0; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.5); }
+  .panel.closed { display: none; }
+  .panel-close { display: block; position: sticky; top: 8px; float: right; margin: 8px 10px 0 0; z-index: 2; width: 34px; height: 34px; padding: 0;
+                 border-radius: 50%; font-size: 20px; line-height: 1; }
+  .panel-body { padding: 14px 14px 20px; }
+  .panel h2 { padding-right: 44px; }
+  .votes { grid-template-columns: 1fr; }
+
+  /* trade bar: account + risk on one row, big SELL / BUY below */
+  .tradebar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px 8px; padding: 8px 10px; }
+  .acct-mini { min-width: 0; grid-column: span 2; }
+  .acct-mini b { font-size: 14px; }
+  .risk { grid-column: span 2; justify-content: flex-end; }
+  .risk small { display: none; }
+  .risk input { width: 44px; padding: 4px; }
+  .risk button { padding: 4px 8px; }
+  .sell { grid-row: 2; grid-column: 1 / span 3; }
+  .buy { grid-row: 2; grid-column: 4 / span 3; }
+  .sell, .buy { min-width: 0; height: 48px; font-size: 15px; }
+  .tradebar .spacer, .sltp, .attribution { display: none; }
+  .toast { position: fixed; z-index: 30; top: 100px; left: 50%; transform: translateX(-50%); background: var(--surface); padding: 0; border-radius: 8px; }
+  .toast:not(:empty) { padding: 8px 12px; border: 1px solid var(--warn); }
+
+  .table .row { grid-template-columns: 44px 1fr 1fr 54px; }
+  .plan .grid { grid-template-columns: 1fr 1fr; }
+}

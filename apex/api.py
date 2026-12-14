@@ -228,6 +228,23 @@ def create_app(settings: Settings | None = None) -> Flask:
             "trades": [t.to_dict() for t in result.trades],
         }
 
+    @app.post("/api/evaluate")
+    def evaluate():
+        from apex.evaluate import Evaluator
+
+        body = request.get_json(silent=True) or {}
+        symbol, df = _frame(body)
+        ev = Evaluator(
+            engine=_engine(body),
+            risk=settings.risk,
+            starting_balance=settings.starting_balance,
+            spread=float(body.get("spread", 0.0)),
+            commission=float(body.get("commission", 0.0)),
+            folds=int(body.get("folds", 5)),
+            random_runs=min(int(body.get("random_runs", 20)), 50),
+        )
+        return ev.run(df, symbol)
+
     @app.post("/api/risk/size")
     def risk_size():
         body = request.get_json(silent=True) or {}

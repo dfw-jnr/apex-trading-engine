@@ -83,6 +83,14 @@
         <div id="bt-equity" class="mini-chart"></div>
       </div>
 
+      <div class="panel-body hidden" data-panel="accuracy">
+        <h2>Accuracy report</h2>
+        <p class="muted">How APEX really does on this market's loaded history, after costs. It trades each time window on its own, checks whether its direction calls beat chance, and compares it with the same trades placed at random times. No strategy wins every time; this shows whether it has an edge at all.</p>
+        <label>Spread (price units) <input type="number" id="ev-spread" value="0" step="0.00001" min="0" /></label>
+        <button id="ev-run" class="primary">Run report</button>
+        <div id="ev-out"></div>
+      </div>
+
       <div class="panel-body hidden" data-panel="bot">
         <h2>Auto-trader</h2>
         <p class="muted">When it's on, APEX trades its own signals in the practice account (live and in Replay): it enters when a BUY or SELL appears, flips on an opposite signal and uses ATR stops.</p>
@@ -107,6 +115,7 @@
       <button data-open="desk"><i>☷</i>Desk</button>
       <button data-open="replay"><i>↺</i>Replay</button>
       <button data-open="backtest"><i>∿</i>Backtest</button>
+      <button data-open="accuracy"><i>✓</i>Accuracy</button>
       <button data-open="bot"><i>⚙</i>Bot</button>
       <button data-open="account"><i>◫</i>Account</button>
     </nav>

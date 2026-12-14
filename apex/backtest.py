@@ -63,8 +63,11 @@ class Backtester:
     commission: float = 0.0
     exit_on_opposite_signal: bool = True
 
-    def run(self, df: pd.DataFrame, symbol: str = "SYMBOL") -> BacktestResult:
-        signals = self.engine.evaluate(df)
+    def run(
+        self, df: pd.DataFrame, symbol: str = "SYMBOL", signals: pd.DataFrame | None = None
+    ) -> BacktestResult:
+        """Backtest over df. Optional `signals`: precomputed SignalEngine.evaluate output to reuse."""
+        signals = self.engine.evaluate(df) if signals is None else signals
         bars = resample(df, self.engine.timeframes[0])  # base timeframe candles
 
         broker = PaperBroker(self.starting_balance, spread=self.spread, commission=self.commission)

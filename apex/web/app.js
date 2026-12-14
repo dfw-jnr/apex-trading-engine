@@ -2,7 +2,7 @@
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
 
-const BASE_MIN = 15; // the engine's base timeframe, in minutes
+let BASE_MIN = 15; // the engine's base timeframe in minutes, read from /api/config at start-up
 
 const state = {
   symbol: null,
@@ -28,6 +28,7 @@ const api = async (path, body) => {
 const fmt = (v, d) => (v == null || Number.isNaN(v) ? "-" : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
 const decimals = (p) => (p >= 1000 ? 2 : p >= 10 ? 3 : 5);
 const toast = (msg) => { $("toast").textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000); };
+const parseTf = (tf) => { const m = /^(\d+)\s*(min|h|d)$/i.exec(tf) || [0, 15, "min"]; return +m[1] * ({ min: 1, h: 60, d: 1440 })[m[2].toLowerCase()]; };
 const isoDay = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
 
 function aggregate(candles, minutes) {
@@ -162,7 +163,7 @@ function startLive(symbol, meta) {
   stopLive();
   if (meta.source === "binance") {
     // Real-time crypto ticks straight from Binance's public stream.
-    const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${meta.ticker.toLowerCase()}@kline_15m`);
+    const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${meta.ticker.toLowerCase()}@kline_${BASE_MIN}m`);
     ws.onmessage = (ev) => {
       const k = JSON.parse(ev.data).k;
       onLiveBar({ time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v }, k.x);
@@ -588,6 +589,41 @@ async function runBacktest() {
   }
 }
 
+// ------------------------------------------------------------------ accuracy report
+
+async function runEvaluate() {
+  const out = $("ev-out");
+  if (!state.allCandles.length) { out.innerHTML = `<p class="muted">Load a market first.</p>`; return; }
+  out.innerHTML = `<p class="muted">Testing ${state.allCandles.length.toLocaleString()} candles. This takes 10 to 30 seconds...</p>`;
+  $("ev-run").disabled = true;
+  try {
+    const r = await api("/api/evaluate", { symbol: state.symbol, candles: state.allCandles.map(toApi), spread: +$("ev-spread").value || 0 });
+    const o = r.overall;
+    const cell = (k, v, cls = "") => `<div><small>${k}</small><b class="${cls}">${v}</b></div>`;
+    const ret = (v) => `<span class="${v >= 0 ? "pos" : "neg"}">${v}%</span>`;
+    const rows = r.walk_forward.map((w) => `<div class="row"><b>${w.window}</b><span>${w.from} to ${w.to}</span><span>${w.fixed.trades}</span>${ret(w.fixed.total_return_pct)}<span>${w.tuned ? ret(w.tuned.total_return_pct) : "-"}</span></div>`).join("");
+    const hits = r.hit_rates.map((h) => cell(`Direction right after ${h.horizon_bars} bars`, `${h.hit_rate_pct ?? "-"}% <small style="display:inline">vs ${h.chance_pct}% chance</small>`, h.significant ? "pos" : "")).join("");
+    out.innerHTML = `
+      <div class="ev-verdict ${r.verdict.level}"><b>${r.verdict.label}</b>${r.verdict.detail}</div>
+      <div class="metrics">
+        ${cell("Return (all windows)", `${o.total_return_pct}%`, o.total_return_pct >= 0 ? "pos" : "neg")}
+        ${cell("Buy and hold", `${r.buy_and_hold_pct}%`)}
+        ${cell("Trades", o.trades)}${cell("Win rate", `${o.win_rate_pct}%`)}
+        ${cell("Profit factor", o.profit_factor ?? "-")}${cell("Max drawdown", `${o.max_drawdown_pct}%`, "neg")}
+        ${cell("Beats random entries", `${r.random_baseline.beats_pct ?? "-"}% of ${r.random_baseline.runs} runs`)}
+        ${cell("Random median return", `${r.random_baseline.median_return_pct ?? "-"}%`)}
+        ${hits}
+      </div>
+      <h3>Walk-forward windows</h3>
+      <div class="table ev"><div class="row head"><span>#</span><span>Period</span><span>Trades</span><span>Return</span><span>Tuned</span></div>${rows}</div>
+      <p class="muted" style="font-size:11px">"Tuned" picks the signal threshold on the previous window only, then trades this one. Every trade risks the same amount, so the signals are judged on their own. Past results don't guarantee future ones.</p>`;
+  } catch (e) {
+    out.innerHTML = `<p class="neg">${e.message}</p>`;
+  } finally {
+    $("ev-run").disabled = false;
+  }
+}
+
 // ------------------------------------------------------------------ wiring
 
 function openPanel(name) {
@@ -619,6 +655,7 @@ document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener(
   botLog(bot.on ? "Auto-trader switched on." : "Auto-trader switched off.");
 }));
 $("bt-run").addEventListener("click", runBacktest);
+$("ev-run").addEventListener("click", runEvaluate);
 $("replay-start").addEventListener("click", startReplay);
 $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay() : playReplay()));
 $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
@@ -634,6 +671,16 @@ document.addEventListener("keydown", (e) => {
 
 (async function init() {
   state.config = await api("/api/config");
+  BASE_MIN = Math.round(parseTf(state.config.timeframes[0]));
+  if (BASE_MIN < 15) {
+    $("tf").insertAdjacentHTML("afterbegin", `<button data-tf="${BASE_MIN}">${BASE_MIN}m</button>`);
+    const b = $("tf").firstElementChild;
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#tf button").forEach((x) => x.classList.toggle("on", x === b));
+      state.displayMin = BASE_MIN;
+      renderChart(true);
+    });
+  }
   const { symbols } = await api("/api/symbols");
   const groups = {};
   for (const s of symbols) (groups[s.category] ??= []).push(s);

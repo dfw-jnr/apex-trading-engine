@@ -30,6 +30,47 @@ def _load(path: str | None):
     return load_csv(path) if path else generate_sample()
 
 
+def _evaluate(args, settings: Settings, engine: SignalEngine) -> None:
+    from apex.evaluate import Evaluator
+    from apex.providers import CATALOGUE, MarketData, ProviderError
+
+    evaluator = Evaluator(
+        engine, settings.risk, settings.starting_balance, args.spread, folds=args.folds, random_runs=args.runs
+    )
+    if args.symbol or args.all:
+        market = MarketData()
+        symbols = list(CATALOGUE) if args.all else [args.symbol.upper()]
+        jobs = []
+        for sym in symbols:
+            try:
+                jobs.append((sym, market.fetch(sym)[0]))
+            except (ProviderError, KeyError) as exc:
+                print(f"{sym:<8} skipped: {exc}")
+    else:
+        jobs = [(args.csv or "SAMPLE", _load(args.csv))]
+
+    reports = [evaluator.run(df, sym) for sym, df in jobs]
+    if args.json:
+        print(json.dumps(reports if len(reports) > 1 else reports[0], indent=2, default=str))
+        return
+    print(
+        f"{'market':<9}{'verdict':<20}{'trades':>7}{'return%':>9}{'PF':>7}"
+        f"{'windows+':>10}{'vs random':>11}{'hit rate':>10}"
+    )
+    for r in reports:
+        o = r["overall"]
+        wins = sum(1 for w in r["walk_forward"] if w["fixed"]["total_return_pct"] > 0)
+        hit = r["hit_rates"][0]
+        windows = f"{wins}/{len(r['walk_forward'])}"
+        print(
+            f"{r['symbol']:<9}{r['verdict']['label']:<20}{o['trades']:>7}{o['total_return_pct']:>9}"
+            f"{o['profit_factor'] or '-':>7}{windows:>10}"
+            f"{str(r['random_baseline']['beats_pct']) + '%':>11}{str(hit['hit_rate_pct']) + '%':>10}"
+        )
+    if len(reports) == 1:
+        print("\n" + reports[0]["verdict"]["detail"])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="apex", description="APEX trading engine")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -47,6 +88,16 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--symbol", default="SAMPLE")
     bt.add_argument("--balance", type=float, default=10_000)
     bt.add_argument("--spread", type=float, default=0.0)
+
+    ev = sub.add_parser("evaluate", help="honest accuracy report on unseen data (walk-forward)")
+    src = ev.add_mutually_exclusive_group()
+    src.add_argument("--csv", help="OHLCV CSV (default: synthetic sample)")
+    src.add_argument("--symbol", help="a market from the catalogue, e.g. XAUUSD (uses live data sources)")
+    src.add_argument("--all", action="store_true", help="every market in the catalogue")
+    ev.add_argument("--spread", type=float, default=0.0, help="cost per trade in price units")
+    ev.add_argument("--folds", type=int, default=5)
+    ev.add_argument("--runs", type=int, default=20, help="random-entry baseline runs")
+    ev.add_argument("--json", action="store_true", help="print the full report as JSON")
 
     sample = sub.add_parser("sample-data", help="write a synthetic OHLCV CSV")
     sample.add_argument("--out", default="data/SAMPLE.csv")
@@ -69,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
             _load(args.csv), args.symbol
         )
         print(json.dumps(result.metrics(), indent=2))
+    elif args.cmd == "evaluate":
+        _evaluate(args, settings, engine)
     elif args.cmd == "sample-data":
         generate_sample(bars=args.bars, seed=args.seed).to_csv(args.out)
         print(f"wrote {args.out}")

@@ -146,3 +146,12 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .log div { padding: 6px 8px; background: var(--surface-2); border-radius: 6px; }
 
 #symbol { max-width: 260px; }
+
+/* accuracy report */
+.ev-verdict { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border-left: 4px solid var(--muted); }
+.ev-verdict b { display: block; font-size: 15px; margin-bottom: 4px; }
+.ev-verdict.good { border-color: var(--up); }
+.ev-verdict.mixed, .ev-verdict.unknown { border-color: var(--warn); }
+.ev-verdict.bad { border-color: var(--down); }
+.table.ev .row { grid-template-columns: 22px 1fr 52px 64px 44px; }
+.table.ev .row.head { color: var(--muted); font-size: 11px; }

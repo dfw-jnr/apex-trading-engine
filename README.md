@@ -46,6 +46,23 @@ For each symbol APEX picks the best source available and falls back to the next 
 
 The badge in the top bar shows which source and ticker is in use, and whether the data is live or delayed. Non-crypto charts refresh every 30 seconds.
 
+## Accuracy report: does it actually work?
+
+No strategy predicts the market every time. The **Accuracy** panel (and `apex evaluate`) measures how APEX does on data it has not seen, after costs, so you know where it has an edge and where it doesn't:
+
+- **Walk-forward windows.** History is cut into 5 consecutive windows, each traded on its own. "Tuned" picks the signal threshold on the previous window only, then trades the next, which is how it would work live.
+- **Direction hit rate.** After each new BUY or SELL, was price higher or lower 4 and 16 bars later? Compared with how often price moves that way anyway, with a 95% confidence interval.
+- **Random baseline.** The same number of trades and directions, entered at random times. Beating most random runs is the difference between skill and luck.
+- Every trade risks the same amount (Kelly and loss limits off), so every signal is judged.
+
+The verdict is *Possible edge*, *Mixed results*, *No reliable edge* or *Not enough trades*. A test proves a pure random walk never gets *Possible edge*.
+
+```bash
+apex evaluate --symbol XAUUSD --spread 0.3   # one market, with a 0.3 spread
+apex evaluate --all                          # every market in the catalogue
+apex evaluate --csv data/EURUSD.csv --json   # full report as JSON
+```
+
 ## Architecture
 
 ```

@@ -130,11 +130,13 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     @app.get("/")
     def index():
-        return send_from_directory(STATIC_DIR, "index.html")
+        return send_from_directory(STATIC_DIR, "index.html", max_age=0)
 
+    # max_age=0: browsers (phones especially) must check for a newer app.js on every visit,
+    # so a fix to the app reaches them instead of an old cached copy running on.
     @app.get("/static/<path:name>")
     def static_files(name: str):
-        return send_from_directory(STATIC_DIR, name)
+        return send_from_directory(STATIC_DIR, name, max_age=0)
 
     # ------------------------------------------------------------------ meta
 

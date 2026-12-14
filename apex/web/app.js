@@ -121,6 +121,7 @@ function renderSignals() {
     prev = s.signal;
   }
   for (const t of account.closed) {
+    if (t.symbol !== state.symbol) continue; // only this market's trades belong on this chart
     out.push({ time: Math.floor(t.exitTime / size) * size, position: "inBar", color: t.pnl >= 0 ? "#36d399" : "#f2545b", shape: "circle", text: `${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(0)}` });
   }
   out.sort((a, b) => a.time - b.time);
@@ -198,6 +199,9 @@ async function loadSymbol(symbol) {
   stopLive();
   state.symbol = symbol;
   state.analysis = null;
+  state.candles = []; // never price the new market with the old market's candles
+  state.allCandles = [];
+  renderAccount(); // drop the old market's position lines right away
   $("mode").className = "badge";
   $("mode").textContent = "Loading...";
   let meta;
@@ -215,6 +219,7 @@ async function loadSymbol(symbol) {
   state.candles = state.allCandles;
   setModeBadge();
   renderChart(true);
+  renderAccount();
   setupReplayDates();
   startLive(symbol, meta);
   await analyze();
@@ -353,7 +358,7 @@ function renderPlan(res) {
     const price = account.price();
     // Re-anchor the stop and target to the live price, keeping the plan's distances.
     const shift = price - plan.entry;
-    account.open.push({ id: crypto.randomUUID().slice(0, 6), side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
+    account.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
       stop: plan.stop_loss + shift, target: plan.take_profit + shift, volume: plan.volume, time: state.candles.at(-1).time });
     account.save();
     toast(`Accepted: ${plan.side} ${fmt(plan.volume, 2)} @ ${fmt(price, d)}`);
@@ -388,7 +393,7 @@ async function botOnBarClosed(joinNow = false) {
   if (!joinNow && (sig.time === lastBotSignalTime || sig.signal === prev?.signal)) return;
   lastBotSignalTime = sig.time;
   const dir = sig.signal === "BUY" ? 1 : -1;
-  for (const t of [...account.open]) {
+  for (const t of account.open.filter((t) => t.symbol === state.symbol)) {
     if (t.dir === dir) return botLog(`${sig.signal} signal, already in a ${t.side}. Holding.`);
     account.close(t.id, account.price(), "opposite signal");
     botLog(`Closed ${t.side} on opposite signal.`);
@@ -404,10 +409,18 @@ const account = {
   balance: 10_000,
   open: [],
   closed: [],
-  price() { return state.candles.at(-1)?.close; },
-  equity() {
-    const p = this.price();
-    return this.balance + this.open.reduce((s, t) => s + (p - t.entry) * t.volume * t.dir, 0);
+  prices: {}, // last known price of every market, so positions on other markets are valued correctly
+  price(symbol = state.symbol) {
+    if (symbol === state.symbol && state.candles.length) return state.candles.at(-1).close;
+    return this.prices[symbol];
+  },
+  // Each position is valued at its own market's price. Without a known price (or for old positions
+  // saved before markets were recorded) it counts at its entry price, so it adds nothing.
+  unrealized(t) { const p = this.price(t.symbol) ?? t.entry; return (p - t.entry) * t.volume * t.dir + 0; },
+  equity() { return this.balance + this.open.reduce((s, t) => s + this.unrealized(t), 0); },
+  mark() {
+    const p = state.candles.at(-1)?.close;
+    if (p && state.symbol && !state.replay) this.prices[state.symbol] = p;
   },
   async trade(side) {
     const price = this.price();
@@ -420,15 +433,17 @@ const account = {
     const target = price + dir * stopDist * r.reward_risk_ratio;
     const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
     const { volume, risk_cash } = await api("/api/risk/size", { equity: this.equity(), entry: price, stop, risk_pct: riskPct });
-    this.open.push({ id: crypto.randomUUID().slice(0, 6), side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
+    this.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
     toast(`${side} ${fmt(volume, 2)} @ ${fmt(price, decimals(price))}, risking ${fmt(risk_cash, 2)}`);
     this.save();
     renderAccount();
   },
-  close(id, price = this.price(), reason = "manual", time = state.candles.at(-1).time) {
+  close(id, price, reason = "manual", time = Math.floor(Date.now() / 1000)) {
     const i = this.open.findIndex((t) => t.id === id);
     if (i < 0) return;
     const [t] = this.open.splice(i, 1);
+    price ??= this.price(t.symbol) ?? t.entry;
+    if (t.symbol === state.symbol && state.candles.length) time = state.candles.at(-1).time;
     const pnl = (price - t.entry) * t.volume * t.dir;
     this.balance += pnl;
     this.closed.push({ ...t, exit: price, exitTime: time, pnl, reason });
@@ -438,7 +453,7 @@ const account = {
   },
   onBar(bar) {
     // Same rule as the Python PaperBroker: if stop and target are both inside the bar, the stop wins.
-    for (const t of [...this.open]) {
+    for (const t of this.open.filter((t) => t.symbol === state.symbol)) {
       const hitStop = t.dir > 0 ? bar.low <= t.stop : bar.high >= t.stop;
       const hitTarget = t.dir > 0 ? bar.high >= t.target : bar.low <= t.target;
       if (hitStop) this.close(t.id, t.stop, "stop loss", bar.time);
@@ -447,15 +462,19 @@ const account = {
     renderAccount();
   },
   reset() { this.balance = this.start; this.open = []; this.closed = []; this.save(); renderAccount(); renderSignals(); },
-  save() { if (!state.replay) localStorage.setItem("apex-account", JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed })); },
-  load() { try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ } },
+  save() { if (!state.replay) localStorage.setItem("apex-account", JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, prices: this.prices })); },
+  load() {
+    try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ }
+    // Trades saved before markets were recorded: their market is unknown, so they are held at entry price.
+    for (const t of [...this.open, ...this.closed]) t.symbol ??= null;
+  },
 };
 
 let positionLines = [];
 function drawPositionLines() {
   positionLines.forEach((l) => candleSeries.removePriceLine(l));
   positionLines = [];
-  for (const t of account.open) {
+  for (const t of account.open.filter((t) => t.symbol === state.symbol)) {
     const add = (price, color, title) => positionLines.push(candleSeries.createPriceLine({ price, color, title, lineWidth: 2, lineStyle: LW.LineStyle.Solid, axisLabelVisible: true }));
     add(t.entry, "#7c9cff", `${t.side} ${fmt(t.volume, 2)}`);
     add(t.stop, "#f2545b", "SL");
@@ -463,13 +482,15 @@ function drawPositionLines() {
   }
 }
 
+const marketName = (symbol) => (symbol ? symbol.replace("DEMO:", "") : "?");
+
 function renderAccount() {
   const eq = account.equity();
   $("equity").textContent = fmt(eq, 2);
   const upnl = eq - account.balance;
   $("upnl").textContent = fmt(upnl, 2);
   $("upnl").className = upnl > 0 ? "pos" : upnl < 0 ? "neg" : "";
-  const ids = account.open.map((t) => t.id).join();
+  const ids = state.symbol + account.open.map((t) => t.id).join();
   if (ids !== renderAccount.ids) { renderAccount.ids = ids; drawPositionLines(); }
   const wins = account.closed.filter((t) => t.pnl > 0).length;
   const pnl = account.closed.reduce((s, t) => s + t.pnl, 0);
@@ -477,18 +498,18 @@ function renderAccount() {
     ["Balance", fmt(account.balance, 2)], ["Equity", fmt(eq, 2)],
     ["Closed P&L", fmt(pnl, 2), pnl >= 0 ? "pos" : "neg"], ["Win rate", account.closed.length ? `${Math.round((100 * wins) / account.closed.length)}%` : "-"],
   ].map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
-  const p = account.price();
   $("positions").innerHTML = account.open.length ? account.open.map((t) => {
-    const u = p ? (p - t.entry) * t.volume * t.dir : 0;
-    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${fmt(t.volume, 2)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
+    const u = account.unrealized(t);
+    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${fmt(t.volume, 2)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
   }).join("") : `<p class="muted">No open positions.</p>`;
   $("history").innerHTML = account.closed.slice(-10).reverse().map((t) =>
-    `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
+    `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
 }
 
 function updatePrices() {
   const p = account.price();
   if (!p) return;
+  account.mark();
   const d = decimals(p);
   $("bid").textContent = fmt(p, d);
   $("ask").textContent = fmt(p, d);

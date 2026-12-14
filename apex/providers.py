@@ -250,7 +250,19 @@ def fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min") 
     if rates is None or len(rates) == 0:
         raise ProviderError(f"mt5: no data for {name} ({mt5.last_error()})")
     r = pd.DataFrame(rates)
-    return _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
+    df = _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
+    return _to_utc(df)
+
+
+def _to_utc(df: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """MT5 stamps candles in the broker's server time, which is often UTC+2 or +3, not UTC.
+    A newest candle that seems to start an hour or more in the future gives the offset away."""
+    now = now or pd.Timestamp.now(tz="UTC")
+    ahead_hours = round((df.index[-1] - now).total_seconds() / 3600)
+    if ahead_hours >= 1:
+        df = df.copy()
+        df.index = df.index - pd.Timedelta(hours=ahead_hours)
+    return df
 
 
 def base_interval(timeframes: tuple[str, ...]) -> str:

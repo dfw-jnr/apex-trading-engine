@@ -94,7 +94,7 @@
 
       <div class="panel-body hidden" data-panel="bot">
         <h2>Auto-trader</h2>
-        <p class="muted">When it's on, APEX trades its own signals in the practice account (live and in Replay): it enters when a BUY or SELL appears, flips on an opposite signal and uses ATR stops.</p>
+        <p class="muted">When it's on, APEX trades its own signals in the practice account (live and in Replay): it joins the current BUY or SELL straight away, flips on an opposite signal and uses ATR stops. It runs while this page is open, so keep APEX open in a browser tab.</p>
         <div class="seg" id="bot-mode"><button data-mode="off" class="on">Off</button><button data-mode="on">Execute</button></div>
         <h3>Activity</h3>
         <div id="bot-log" class="log"><p class="muted">Nothing yet.</p></div>
@@ -117,7 +117,7 @@
       <button data-open="replay"><i>↺</i>Replay</button>
       <button data-open="backtest"><i>∿</i>Backtest</button>
       <button data-open="accuracy"><i>✓</i>Accuracy</button>
-      <button data-open="bot"><i>⚙</i>Bot</button>
+      <button data-open="bot"><i>⚙</i>Bot <span id="bot-state" class="bot-state">OFF</span></button>
       <button data-open="account"><i>◫</i>Account</button>
     </nav>
   </main>

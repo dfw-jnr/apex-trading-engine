@@ -366,11 +366,17 @@ function botLog(msg) {
 }
 
 let lastBotSignalTime = 0;
-async function botOnBarClosed() {
-  if (!bot.on) return;
+// `joinNow` (when the bot is switched on or the page reopens) acts on the signal already showing,
+// instead of waiting for the next change of signal, which can take hours.
+async function botOnBarClosed(joinNow = false) {
+  if (!bot.on || !state.candles.length) return;
   const sigs = knownSignals();
   const sig = sigs.at(-1), prev = sigs.at(-2);
-  if (!sig || sig.time === lastBotSignalTime || sig.signal === "HOLD" || sig.signal === prev?.signal) return;
+  if (!sig || sig.signal === "HOLD") {
+    if (joinNow) botLog("No BUY or SELL right now. Waiting for the next signal.");
+    return;
+  }
+  if (!joinNow && (sig.time === lastBotSignalTime || sig.signal === prev?.signal)) return;
   lastBotSignalTime = sig.time;
   const dir = sig.signal === "BUY" ? 1 : -1;
   for (const t of [...account.open]) {
@@ -660,12 +666,18 @@ $("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, 
 $("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); });
 $("acct-reset").addEventListener("click", () => account.reset());
 $("desk-run").addEventListener("click", runDesk);
-document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener("click", () => {
-  bot.on = b.dataset.mode === "on";
-  document.querySelectorAll("#bot-mode button").forEach((x) => x.classList.toggle("on", x === b));
-  toast(bot.on ? "Auto-trader on (practice account)" : "Auto-trader off");
-  botLog(bot.on ? "Auto-trader switched on." : "Auto-trader switched off.");
-}));
+function setBot(on, { quiet = false } = {}) {
+  bot.on = on;
+  localStorage.setItem("apex-bot", on ? "on" : "off"); // stays on after a reload or when the phone wakes up
+  document.querySelectorAll("#bot-mode button").forEach((x) => x.classList.toggle("on", (x.dataset.mode === "on") === on));
+  $("bot-state").textContent = on ? "ON" : "OFF";
+  $("bot-state").className = on ? "bot-state on" : "bot-state";
+  if (quiet) return;
+  toast(on ? "Auto-trader on (practice account)" : "Auto-trader off");
+  botLog(on ? "Auto-trader switched on." : "Auto-trader switched off.");
+  if (on) botOnBarClosed(true);
+}
+document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener("click", () => setBot(b.dataset.mode === "on")));
 $("bt-run").addEventListener("click", runBacktest);
 $("panel-close").addEventListener("click", closePanel);
 if (isPhone()) closePanel(); // start with the chart in full view
@@ -706,4 +718,9 @@ document.addEventListener("keydown", (e) => {
   const first = symbols.find((s) => s.symbol === saved)?.symbol ?? "XAUUSD";
   $("symbol").value = first;
   await loadSymbol(first);
+  if (localStorage.getItem("apex-bot") === "on") {
+    setBot(true, { quiet: true });
+    botLog("Auto-trader resumed.");
+    botOnBarClosed(true);
+  }
 })();

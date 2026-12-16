@@ -31,7 +31,9 @@ def _levels(bars: pd.DataFrame) -> pd.DataFrame:
     daily = bars.groupby(day).agg(high=("high", "max"), low=("low", "min"))
     prev = daily.shift(1).reindex(day)
     hour = bars.index.hour
-    asia = bars[hour < 7].groupby(bars[hour < 7].index.normalize()).agg(high=("high", "max"), low=("low", "min"))
+    asia = (
+        bars[hour < 7].groupby(bars[hour < 7].index.normalize()).agg(high=("high", "max"), low=("low", "min"))
+    )
     asia = asia.reindex(day)
     known = hour >= 7  # the Asian range is only complete at 07:00
     return pd.DataFrame({
@@ -44,7 +46,7 @@ def setup_signals(kind: str, df: pd.DataFrame, evaluated: pd.DataFrame, timefram
     """A copy of SignalEngine.evaluate's output whose signal/score come from the setup `kind`."""
     bars = resample(df, timeframes[0]).reindex(evaluated.index)
     out = evaluated.copy()
-    o, h, l, c = bars["open"], bars["high"], bars["low"], bars["close"]
+    o, h, l, c = bars["open"], bars["high"], bars["low"], bars["close"]  # noqa: E741
     buy = pd.Series(False, index=bars.index)
     sell = pd.Series(False, index=bars.index)
     htf = [f"score_{tf}" for tf in list(timeframes)[1:] if f"score_{tf}" in evaluated]
@@ -55,7 +57,9 @@ def setup_signals(kind: str, df: pd.DataFrame, evaluated: pd.DataFrame, timefram
         swing_hi = h.shift(1).rolling(20).max()
         swing_lo = l.shift(1).rolling(20).min()
         for hi_col in (lv["pdh"], lv["ah"], swing_hi):
-            sell |= (h > hi_col) & (c < hi_col) & (c < o)  # took the stops above, closed back below, red candle
+            sell |= (
+                (h > hi_col) & (c < hi_col) & (c < o)
+            )  # took the stops above, closed back below, red candle
         for lo_col in (lv["pdl"], lv["al"], swing_lo):
             buy |= (l < lo_col) & (c > lo_col) & (c > o)
     elif kind == BREAKOUT:

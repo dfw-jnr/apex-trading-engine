@@ -32,8 +32,15 @@ def contract_size(symbol: str) -> float:
     s = plain(symbol)
     if s in CONTRACT:
         return CONTRACT[s]
-    return 100_000 if len(s) == 6 and s.isalpha() and s[:3] != s[3:] and not s.endswith("USD") or s in {
-        "EURUSD", "GBPUSD", "AUDUSD", "NZDUSD"} else 1
+    return (
+        100_000
+        if len(s) == 6
+        and s.isalpha()
+        and s[:3] != s[3:]
+        and not s.endswith("USD")
+        or s in {"EURUSD", "GBPUSD", "AUDUSD", "NZDUSD"}
+        else 1
+    )
 
 
 def is_forex(symbol: str) -> bool:
@@ -88,7 +95,9 @@ class Fx:
         return self.usd_per(quote_currency(symbol))
 
 
-def size(equity: float, risk_pct: float, entry: float, stop: float, symbol: str, usd_per_unit: float = 1.0) -> dict:
+def size(
+    equity: float, risk_pct: float, entry: float, stop: float, symbol: str, usd_per_unit: float = 1.0
+) -> dict:
     """Units for a trade risking `risk_pct` of equity between entry and stop, in whole 0.01 lots."""
     dist = abs(entry - stop)
     want = equity * risk_pct / 100

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gzip
-import json
 import math
 import os
 import threading
@@ -16,27 +15,25 @@ import pandas as pd
 from flask import Flask, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 
-from apex import __version__
+from apex import __version__, ai_analyst, money
+from apex.autobot import AutoBot, BotBook
 from apex.backtest import Backtester
 from apex.broker import BrokerError, Side, create_broker
 from apex.config import Settings
 from apex.data import from_records, generate_sample, load_csv, resample
-from apex import ai_analyst
-from apex.autobot import AutoBot, BotBook
-from apex.live import LiveAccount
-from apex.profiles import filter_signals, risk_for
-from apex.telegram import TelegramSignals
 from apex.desk import convene
+from apex.live import LiveAccount
 from apex.maps import MapBook
-from apex.news import GUARD as NEWS
-from apex import money
 from apex.money import Fx, contract_size, quote_currency
+from apex.news import GUARD as NEWS
 from apex.practice import PracticeBook, account_id
+from apex.profiles import filter_signals, risk_for
 from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, typical_spread
-from apex.risk import LossProtection, PositionSizer
 from apex.regime import describe as describe_regime
+from apex.risk import LossProtection, PositionSizer
 from apex.signals import VOTES, SignalEngine
 from apex.strategy import CHOOSER, NAMES
+from apex.telegram import TelegramSignals
 
 STATIC_DIR = Path(__file__).parent / "web"
 
@@ -171,9 +168,13 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def stale_service_worker():
         # APEX has no service worker. Browsers kept asking for /sw.js (one left on this address by
         # another app): this one removes itself, so the requests stop and nothing caches APEX.
-        body = "self.addEventListener('install',()=>self.skipWaiting());" \
-               "self.addEventListener('activate',()=>self.registration.unregister());"
-        return app.response_class(body, mimetype="application/javascript", headers={"Cache-Control": "no-store"})
+        body = (
+            "self.addEventListener('install',()=>self.skipWaiting());"
+            "self.addEventListener('activate',()=>self.registration.unregister());"
+        )
+        return app.response_class(
+            body, mimetype="application/javascript", headers={"Cache-Control": "no-store"}
+        )
 
     # max_age=0: browsers (phones especially) must check for a newer app.js on every visit,
     # so a fix to the app reaches them instead of an old cached copy running on.
@@ -266,7 +267,15 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         symbol, df = _frame(body)
         engine = _engine(body)
         # The same market asked again within the same candle (another device, a refresh): reuse the answer.
-        key = (symbol, bool(body.get("candles")), engine.timeframes, engine.weights, engine.threshold, len(df), df.index[-1])
+        key = (
+            symbol,
+            bool(body.get("candles")),
+            engine.timeframes,
+            engine.weights,
+            engine.threshold,
+            len(df),
+            df.index[-1],
+        )
         hit = analysis_cache.get(symbol)
         if hit and hit[0] == key and time.time() - hit[2] < 60:
             return {**hit[1], "news": _news(symbol)}
@@ -289,7 +298,12 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         ]
         latest = engine.latest(df)
         last = sigs.iloc[-1]
-        latest.update({"signal": last["signal"], "score": round(float(last["score"]), 4) if not pd.isna(last["score"]) else 0.0})
+        latest.update(
+            {
+                "signal": last["signal"],
+                "score": round(float(last["score"]), 4) if not pd.isna(last["score"]) else 0.0,
+            }
+        )
         mood = last.get("regime")
         return {
             "symbol": symbol,
@@ -298,8 +312,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             "strategy": info,
             "regime": {"now": mood, "text": describe_regime(mood) if isinstance(mood, str) else ""},
             "ml_score": _clean(last.get("ml_score")),
-            "risk": {"stop_atr_multiple": (r := risk_for(settings.risk, symbol)).stop_atr_multiple,
-                     "reward_risk_ratio": r.reward_risk_ratio},
+            "risk": {
+                "stop_atr_multiple": (r := risk_for(settings.risk, symbol)).stop_atr_multiple,
+                "reward_risk_ratio": r.reward_risk_ratio,
+            },
         }
 
     @app.post("/api/desk")
@@ -313,8 +329,17 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             "symbol": symbol,
             "strategy": info,
             **convene(
-                df, engine, settings.risk, equity, guard, signals=sigs, strategy=info, symbol=symbol,
-                news_events=NEWS.upcoming(symbol), news_block=NEWS.blocked(symbol), ai=ai_analyst.enabled(),
+                df,
+                engine,
+                settings.risk,
+                equity,
+                guard,
+                signals=sigs,
+                strategy=info,
+                symbol=symbol,
+                news_events=NEWS.upcoming(symbol),
+                news_block=NEWS.blocked(symbol),
+                ai=ai_analyst.enabled(),
             ),
         }
 
@@ -361,7 +386,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         body = request.get_json(silent=True) or {}
         equity, entry, stop = float(body["equity"]), float(body["entry"]), float(body["stop"])
         if body.get("symbol"):
-            pct = min(float(body.get("risk_pct", 100 * settings.risk.max_risk_per_trade)), 100 * settings.risk.max_risk_per_trade)
+            pct = min(
+                float(body.get("risk_pct", 100 * settings.risk.max_risk_per_trade)),
+                100 * settings.risk.max_risk_per_trade,
+            )
             return money.size(equity, pct, entry, stop, body["symbol"], fx.usd_per_unit(body["symbol"]))
         if "risk_pct" in body:
             risk_cash = equity * min(float(body["risk_pct"]) / 100, settings.risk.max_risk_per_trade)
@@ -456,14 +484,16 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.post("/api/live")
     def live_post():
-        if (no := _owner_only()):
+        if no := _owner_only():
             return no
         b = request.get_json(silent=True) or {}
         try:
             if b.get("forget"):
                 return live.forget(b.get("account"))
             if "login" in b:
-                return live.connect(b.get("broker", ""), b.get("server", ""), b.get("login", ""), b.get("password") or None)
+                return live.connect(
+                    b.get("broker", ""), b.get("server", ""), b.get("login", ""), b.get("password") or None
+                )
             if b.get("copy_open"):
                 return live.copy_open(b["copy_open"], list(app.config["BOT"].state["open"]))
             out = live.configure(b.get("account"), b.get("copy"), b.get("allow_real"), b.get("risk_pct"),
@@ -488,6 +518,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
         b = AutoBot(fetch=_market_meta, engine=bot_engine, risk=settings.risk, path=path,
                     notify_topic=topic, fx=fx, quote=lambda sym: _quote(sym))  # fmt: skip
+
         # The bot's trades also go into the person's own practice account, so they show up on the chart
         # and in the Account tab.
         def mirror(event, t, **kw):
@@ -503,7 +534,9 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                    account_id(owner_email), _make_bot)  # fmt: skip
     bot = bots.owner  # the owner's bot: its markets are the ones the maps follow
     # A running bot closes its own trades in the practice account, at its own exit price.
-    practice.bot_open = lambda acc: [t["id"] for t in bots.bots[acc].state["open"]] if acc in bots.bots else []
+    practice.bot_open = lambda acc: (
+        [t["id"] for t in bots.bots[acc].state["open"]] if acc in bots.bots else []
+    )
     app.config["BOTS"] = bots
     app.config["BOT"] = bot
 

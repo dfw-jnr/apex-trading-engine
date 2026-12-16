@@ -102,7 +102,7 @@ class Forecaster:
                 continue
             # Train only on bars whose outcome was known before `b`: label at t needs t + horizon < b.
             cut = X.index.searchsorted(b) - self.horizon
-            train = y.iloc[:max(cut, 0)].dropna()
+            train = y.iloc[: max(cut, 0)].dropna()
             if len(train) < self.min_train or train.nunique() < 2:
                 continue
             key = (symbol, rule, b)

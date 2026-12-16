@@ -79,8 +79,10 @@ class NewsGuard:
         """The release that blocks new trades right now, or None."""
         now = now or pd.Timestamp.now(tz="UTC")
         for e in self.upcoming(symbol, now, hours=1):
-            if e["time"] - pd.Timedelta(minutes=self.before_min) <= now <= e["time"] + pd.Timedelta(
-                minutes=self.after_min
+            if (
+                e["time"] - pd.Timedelta(minutes=self.before_min)
+                <= now
+                <= e["time"] + pd.Timedelta(minutes=self.after_min)
             ):
                 return e
         return None

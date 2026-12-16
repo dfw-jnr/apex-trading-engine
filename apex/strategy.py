@@ -75,7 +75,9 @@ class StrategyChooser:
         )  # fmt: skip
         return Backtester(engine, fixed)
 
-    def analyse(self, df: pd.DataFrame, engine: SignalEngine, symbol: str) -> tuple[pd.DataFrame, Choice, dict]:
+    def analyse(
+        self, df: pd.DataFrame, engine: SignalEngine, symbol: str
+    ) -> tuple[pd.DataFrame, Choice, dict]:
         """Signals of the chosen variant for every base bar, the choice, and the parts for display."""
         # The page, the bot and the maps all ask about the same markets: answer repeats from memory
         # until a new price arrives.
@@ -90,7 +92,9 @@ class StrategyChooser:
             self._recent[symbol] = (key, out, time.time())
         return out
 
-    def _analyse(self, df: pd.DataFrame, engine: SignalEngine, symbol: str) -> tuple[pd.DataFrame, Choice, dict]:
+    def _analyse(
+        self, df: pd.DataFrame, engine: SignalEngine, symbol: str
+    ) -> tuple[pd.DataFrame, Choice, dict]:
         evaluated = engine.evaluate(df)
         base = resample(df, engine.timeframes[0])
         regimes = regime.classify(base)
@@ -101,7 +105,9 @@ class StrategyChooser:
             except Exception:  # a model failure must never take the signals down
                 ml_score = None
         choice = self.choose(df, engine, symbol, evaluated, regimes, ml_score)
-        sigs = profiles.filter_signals(signals_for(choice.variant, evaluated, regimes, ml_score), symbol, engine.timeframes)
+        sigs = profiles.filter_signals(
+            signals_for(choice.variant, evaluated, regimes, ml_score), symbol, engine.timeframes
+        )
         sigs["ml_score"] = ml_score.reindex(sigs.index) if ml_score is not None else np.nan
         return sigs, choice, {"evaluated": evaluated, "regimes": regimes, "ml_score": ml_score}
 
@@ -125,7 +131,9 @@ class StrategyChooser:
             warm = min(200, len(evaluated) // 10)
             start = evaluated.index[warm] if len(evaluated) else None
         if start is None:
-            return Choice(RULES, "Not enough history to compare, using the indicator rules.", [], None, time.time())
+            return Choice(
+                RULES, "Not enough history to compare, using the indicator rules.", [], None, time.time()
+            )
         part = df[df.index >= start]
         bt = self._bt(engine)
         table = []

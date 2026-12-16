@@ -332,7 +332,9 @@ def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min")
     ref = r["close"].rolling(21, min_periods=1, center=True).median()
     ok = (r[["open", "high", "low", "close"]].div(ref, axis=0).sub(1).abs() <= 0.5).all(axis=1)
     if bid > 0:
-        ok.iloc[-1] = all(abs(float(r[c].iloc[-1]) / bid - 1) <= 0.5 for c in ("open", "high", "low", "close"))
+        ok.iloc[-1] = all(
+            abs(float(r[c].iloc[-1]) / bid - 1) <= 0.5 for c in ("open", "high", "low", "close")
+        )
     if (~ok).any():
         log.warning("mt5: dropped %d broken %s candle(s)", int((~ok).sum()), name)
         r = r[ok]
@@ -503,7 +505,9 @@ class MarketData:
                 tick = mt5.symbol_info_tick(name)
                 cut = _drop_broken_stretch(name, r, tick, days=21)
                 if len(cut) < len(r) and not cut.empty:
-                    r = _fill_from_ticks(mt5, name, cut, tick, {"1d": "1D", "1w": "7D"}.get(interval, interval))
+                    r = _fill_from_ticks(
+                        mt5, name, cut, tick, {"1d": "1D", "1w": "7D"}.get(interval, interval)
+                    )
             df = _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
             # Daily and weekly candles are stamped at the broker's midnight: keep the date, not the hour.
             df = _to_utc(df) if interval == "5min" else df

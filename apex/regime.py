@@ -31,7 +31,9 @@ def features(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def classify(df: pd.DataFrame, adx_trend: float = 25.0, er_trend: float = 0.3, vol_cut: float = 0.95) -> pd.Series:
+def classify(
+    df: pd.DataFrame, adx_trend: float = 25.0, er_trend: float = 0.3, vol_cut: float = 0.95
+) -> pd.Series:
     f = features(df)
     trending = (f["adx"] >= adx_trend) | (f["efficiency"] >= er_trend)
     volatile = f["atr_rank"] >= vol_cut

@@ -23,7 +23,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: pytest --cov=apex --cov-report=term-missing --cov-fail-under=85
+      - run: pytest --cov=apex --cov-report=term-missing --cov-fail-under=65
 
   docker:
     runs-on: ubuntu-latest

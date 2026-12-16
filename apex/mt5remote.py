@@ -9,6 +9,7 @@ one of its functions runs it in the helper process and returns the result.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import multiprocessing as mp
 import shutil
@@ -69,7 +70,9 @@ class RemoteMT5:
         self._lock = threading.Lock()
         ctx = mp.get_context("spawn")
         self._conn, child = ctx.Pipe()
-        self._proc = ctx.Process(target=_worker, args=(child, str(exe), int(login), password, server), daemon=True)
+        self._proc = ctx.Process(
+            target=_worker, args=(child, str(exe), int(login), password, server), daemon=True
+        )
         self._proc.start()
         if not self._conn.poll(360):
             self.close()
@@ -105,10 +108,8 @@ class RemoteMT5:
         return lambda *a, **k: self._call(name, *a, **k)
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._conn.send(None)
-        except Exception:  # noqa: BLE001
-            pass
         self._proc.join(10)
         if self._proc.is_alive():
             self._proc.terminate()

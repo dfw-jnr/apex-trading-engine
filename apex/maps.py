@@ -58,7 +58,9 @@ def zone_for(bars: pd.DataFrame, lean: str) -> dict | None:
     return None
 
 
-def make_map(symbol: str, df: pd.DataFrame, sigs: pd.DataFrame, strategy: str, rule: str = "15min") -> dict | None:
+def make_map(
+    symbol: str, df: pd.DataFrame, sigs: pd.DataFrame, strategy: str, rule: str = "15min"
+) -> dict | None:
     bars = resample(df, rule)
     if len(bars) < 100:
         return None
@@ -82,8 +84,11 @@ def make_map(symbol: str, df: pd.DataFrame, sigs: pd.DataFrame, strategy: str, r
     # Targets: liquidity resting at earlier swing lows (for a sell) or highs (for a buy) on the 1-hour chart.
     hourly = resample(df, "1h")
     hi1, lo1 = _pivots(hourly, window=3, lookback=200)
-    pool = sorted((float(v) for v in lo1["low"] if v < entry), reverse=True) if sell else sorted(
-        float(v) for v in hi1["high"] if v > entry)
+    pool = (
+        sorted((float(v) for v in lo1["low"] if v < entry), reverse=True)
+        if sell
+        else sorted(float(v) for v in hi1["high"] if v > entry)
+    )
     targets: list[dict] = []
     for level in pool:
         r = abs(level - entry) / risk if risk else 0
@@ -138,15 +143,29 @@ def grade(m: dict, bars: pd.DataFrame) -> dict | None:
             return {"status": "held", "at": t0.isoformat(), "target_at": ti.isoformat()}
         if ii is not None:
             return {"status": "broke", "at": t0.isoformat()}
-        return {"status": "reached", "at": t0.isoformat()} if bars.index[-1] >= t0 + pd.Timedelta(hours=24) else None
+        return (
+            {"status": "reached", "at": t0.isoformat()}
+            if bars.index[-1] >= t0 + pd.Timedelta(hours=24)
+            else None
+        )
     atr = float(ind.atr(bars).loc[:t0].iloc[-1])
     rest = after[after.index >= t0].iloc[:32]  # the next 8 hours
     if z["side"] == "sell":
         worked = (rest["low"] <= z["low"] - atr).idxmax() if (rest["low"] <= z["low"] - atr).any() else None
-        broke = (rest["close"] > z["high"] + 0.25 * atr).idxmax() if (rest["close"] > z["high"] + 0.25 * atr).any() else None
+        broke = (
+            (rest["close"] > z["high"] + 0.25 * atr).idxmax()
+            if (rest["close"] > z["high"] + 0.25 * atr).any()
+            else None
+        )
     else:
-        worked = (rest["high"] >= z["high"] + atr).idxmax() if (rest["high"] >= z["high"] + atr).any() else None
-        broke = (rest["close"] < z["low"] - 0.25 * atr).idxmax() if (rest["close"] < z["low"] - 0.25 * atr).any() else None
+        worked = (
+            (rest["high"] >= z["high"] + atr).idxmax() if (rest["high"] >= z["high"] + atr).any() else None
+        )
+        broke = (
+            (rest["close"] < z["low"] - 0.25 * atr).idxmax()
+            if (rest["close"] < z["low"] - 0.25 * atr).any()
+            else None
+        )
     if worked is not None and (broke is None or worked <= broke):
         return {"status": "held", "at": t0.isoformat()}
     if broke is not None:
@@ -209,12 +228,19 @@ class MapBook:
 
     def step(self, now: pd.Timestamp | None = None) -> None:
         now = now or pd.Timestamp.now(tz="UTC")
-        if now.dayofweek == 5 or (now.dayofweek == 6 and now.hour < 22):
-            only_crypto = True  # markets other than crypto are shut at the weekend
-        else:
-            only_crypto = False
+        # markets other than crypto are shut at the weekend
+        only_crypto = now.dayofweek == 5 or (now.dayofweek == 6 and now.hour < 22)
         for symbol in self.symbols():
-            crypto = symbol.endswith("USD") and symbol[:3] in {"BTC", "ETH", "SOL", "XRP", "BNB", "DOG", "ADA", "LTC"}
+            crypto = symbol.endswith("USD") and symbol[:3] in {
+                "BTC",
+                "ETH",
+                "SOL",
+                "XRP",
+                "BNB",
+                "DOG",
+                "ADA",
+                "LTC",
+            }
             if only_crypto and not crypto:
                 continue
             try:

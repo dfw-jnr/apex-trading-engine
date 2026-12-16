@@ -27,6 +27,7 @@ from typing import Any
 
 log = logging.getLogger("apex.live")
 from apex.providers import MT5_LOCK as LOCK  # noqa: E402 - one MetaTrader connection, one caller at a time
+
 MAGIC = 270_027
 # "Top-tier only": the markets where APEX's signals held up over 2.5 years of tests (see apex/profiles.py
 # and the 2026-12-15 research), and only strong signals there.
@@ -51,7 +52,9 @@ class _Blob(ctypes.Structure):
 
 def _dpapi(data: bytes, protect: bool) -> bytes:
     crypt = ctypes.windll.crypt32
-    src = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char)))
+    src = _Blob(
+        len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char))
+    )
     out = _Blob()
     fn = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
     if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):  # 0x1: no prompt
@@ -132,7 +135,9 @@ class LiveAccount:
         info = self._on()
         if info is None or int(info.login) != int(a["login"]) or info.server != a["server"]:
             if not a.get("password"):
-                raise RuntimeError(f"MetaTrader is on another account; save the password for {a['login']} so APEX can switch to it")
+                raise RuntimeError(
+                    f"MetaTrader is on another account; save the password for {a['login']} so APEX can switch to it"
+                )
             if not self.mt5.login(int(a["login"]), password=unseal(a["password"]), server=a["server"]):
                 raise RuntimeError(f"the broker refused the login for {a['login']}: {self.mt5.last_error()}")
             info = self.mt5.account_info()
@@ -215,7 +220,9 @@ class LiveAccount:
     def _start_one(self, a: dict) -> None:
         try:
             self._refresh(a, self._own(a))
-            self._log(f"{a['login']}: connected ({a['kind']}, balance {a['seen']['balance']:,.2f} {a['seen']['currency']}).")
+            self._log(
+                f"{a['login']}: connected ({a['kind']}, balance {a['seen']['balance']:,.2f} {a['seen']['currency']})."
+            )
         except Exception as e:  # noqa: BLE001
             self._log(f"{a['login']}: could not connect: {e}")
         self._save()
@@ -245,7 +252,16 @@ class LiveAccount:
                 # The main terminal never switches (that broke its price history on 2026-12-16): this
                 # account gets its own MetaTrader, started in the background (it takes up to a minute).
                 a.setdefault("kind", None)
-                a.setdefault("seen", {"company": a["broker"], "currency": "", "balance": None, "equity": None, "at": int(time.time())})
+                a.setdefault(
+                    "seen",
+                    {
+                        "company": a["broker"],
+                        "currency": "",
+                        "balance": None,
+                        "equity": None,
+                        "at": int(time.time()),
+                    },
+                )
             else:
                 self._login(a)
         if password and str(login) in self.terms:  # a new password: log its terminal in again
@@ -267,7 +283,11 @@ class LiveAccount:
     def configure(self, login: str | None = None, copy: bool | None = None, allow_real: bool | None = None,
                   risk_pct: float | None = None, top_only: bool | None = None, smart: bool | None = None,
                   max_risk_pct: float | None = None) -> dict:  # fmt: skip
-        a = self.state["accounts"].get(str(login)) if login else next(iter(self.state["accounts"].values()), None)
+        a = (
+            self.state["accounts"].get(str(login))
+            if login
+            else next(iter(self.state["accounts"].values()), None)
+        )
         if a is None:
             raise ValueError("Connect a broker account first.")
         if risk_pct is not None:
@@ -283,8 +303,13 @@ class LiveAccount:
         if copy is not None:
             a["copy"] = bool(copy)
             self._log(f"{a['login']}: copying the bot's trades " + ("on." if copy else "off."))
-            if copy and str(a["login"]) not in self.terms and a.get("password") and self._terminal is None \
-                    and not self._main_on(a, self._main_info()):
+            if (
+                copy
+                and str(a["login"]) not in self.terms
+                and a.get("password")
+                and self._terminal is None
+                and not self._main_on(a, self._main_info())
+            ):
                 threading.Thread(target=self._start_one, args=(a,), daemon=True).start()
         self._save()
         return self.status()
@@ -310,11 +335,17 @@ class LiveAccount:
             info = None
         out = []
         for k, a in self.state["accounts"].items():
-            row = {f: a.get(f) for f in ("broker", "server", "login", "kind", "copy", "allow_real", "risk_pct")}
+            row = {
+                f: a.get(f) for f in ("broker", "server", "login", "kind", "copy", "allow_real", "risk_pct")
+            }
             row["top_only"] = a.get("top_only", a.get("kind") == "real")
             row["smart"] = a.get("smart", True)
             row["max_risk_pct"] = a.get("max_risk_pct", 3.0)
-            row.update(home=k == self.state.get("home"), copying=len(a["tickets"]), has_password=bool(a.get("password")))
+            row.update(
+                home=k == self.state.get("home"),
+                copying=len(a["tickets"]),
+                has_password=bool(a.get("password")),
+            )
             own = self.terms.get(k)
             if own is not None and not self._main_on(a, info) and getattr(own, "alive", True):
                 try:
@@ -473,7 +504,11 @@ class LiveAccount:
         })  # fmt: skip
         if r is None or r.retcode != mt5.TRADE_RETCODE_DONE:
             raise RuntimeError(f"order rejected ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})")
-        a["tickets"][t["id"]] = {"ticket": int(r.order), "symbol": sym, "offset": float(r.price) - float(t["entry"])}
+        a["tickets"][t["id"]] = {
+            "ticket": int(r.order),
+            "symbol": sym,
+            "offset": float(r.price) - float(t["entry"]),
+        }
         self._log(f"{a['login']} {t['symbol']}: opened {t['side']} {lots:.2f} lots @ {r.price:g}, "
                   f"risking {pct:.2f}% ({why}).")  # fmt: skip
 
@@ -528,7 +563,9 @@ class LiveAccount:
         r = mt5.order_send({"action": mt5.TRADE_ACTION_SLTP, "symbol": pos.symbol, "position": pos.ticket,
                             "sl": sl, "tp": pos.tp, "magic": MAGIC})  # fmt: skip
         if r is None or r.retcode != mt5.TRADE_RETCODE_DONE:
-            raise RuntimeError(f"stop move rejected ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})")
+            raise RuntimeError(
+                f"stop move rejected ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})"
+            )
         self._log(f"{a['login']} {t['symbol']}: stop moved to {sl:g} to protect the trade.")
 
     def _close(self, a: dict, t: dict, m: Any = None) -> None:

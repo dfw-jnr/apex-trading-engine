@@ -32,8 +32,18 @@ from apex.strategy import CHOOSER, NAMES
 
 log = logging.getLogger("apex.telegram")
 TP_STEPS = (0.5, 1.0, 1.5, 2.0, 2.5)  # take-profits in multiples of the stop distance
-ICON = {"XAUUSD": "🥇", "BTCUSD": "₿", "XAGUSD": "🥈", "ETHUSD": "Ξ", "NAS100": "📈", "US30": "📈", "SPX500": "📈",
-        "GER40": "📈", "USOIL": "🛢", "UKOIL": "🛢"}
+ICON = {
+    "XAUUSD": "🥇",
+    "BTCUSD": "₿",
+    "XAGUSD": "🥈",
+    "ETHUSD": "Ξ",
+    "NAS100": "📈",
+    "US30": "📈",
+    "SPX500": "📈",
+    "GER40": "📈",
+    "USOIL": "🛢",
+    "UKOIL": "🛢",
+}
 CRYPTO = {"SOLUSD", "XRPUSD", "BNBUSD", "DOGEUSD", "ADAUSD", "LTCUSD"}
 
 
@@ -94,7 +104,11 @@ class TelegramSignals:
 
     @property
     def symbols(self) -> list[str]:
-        return [s.strip().upper() for s in os.getenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,BTCUSD").split(",") if s.strip()]
+        return [
+            s.strip().upper()
+            for s in os.getenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,BTCUSD").split(",")
+            if s.strip()
+        ]
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -162,7 +176,9 @@ class TelegramSignals:
         dirn = 1 if sig == BUY else -1
         stop = entry - dirn * float(atr) * risk_for(self.risk, symbol).stop_atr_multiple
         regime = row.get("regime")
-        reasons = f"{sig} signal · {NAMES[choice.variant]}" + (f" · {regime} market" if isinstance(regime, str) else "")
+        reasons = f"{sig} signal · {NAMES[choice.variant]}" + (
+            f" · {regime} market" if isinstance(regime, str) else ""
+        )
         news = NEWS.blocked(symbol, now)
         if news:
             reasons += f" · ⚠️ {news['currency']} {news['title']} due soon"
@@ -170,7 +186,9 @@ class TelegramSignals:
             reasons += f" · 🔁 4-hour update, running since {pd.Timestamp(when).strftime('%H:%M')} GMT"
         else:
             self.state["sent"][symbol] = when
-        return format_signal(symbol, sig, entry, stop, None if pd.isna(row["score"]) else float(row["score"]), reasons, now)
+        return format_signal(
+            symbol, sig, entry, stop, None if pd.isna(row["score"]) else float(row["score"]), reasons, now
+        )
 
     def step(self, now: pd.Timestamp | None = None) -> None:
         if not self.token:
@@ -192,7 +210,9 @@ class TelegramSignals:
                 elif pending:
                     self.state["pending"].pop(symbol, None)
                 msg = self.check(symbol, now)
-                if msg and not first:  # on the very first look, remember the current signal without sending an old one
+                if (
+                    msg and not first
+                ):  # on the very first look, remember the current signal without sending an old one
                     if not self.send(msg):
                         self.state["pending"][symbol] = {"text": msg, "at": now.isoformat()}
                 elif first:

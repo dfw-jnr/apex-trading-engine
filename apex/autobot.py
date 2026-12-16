@@ -35,8 +35,8 @@ from apex.strategy import CHOOSER, NAMES
 
 log = logging.getLogger("apex.autobot")
 
-from apex.money import contract_size, size as money_size  # noqa: E402,F401 (re-exported)
-
+from apex.money import contract_size  # noqa: E402,F401 (re-exported)
+from apex.money import size as money_size  # noqa: E402
 
 DEFAULT_STATE = {
     "enabled": False,
@@ -72,7 +72,9 @@ class AutoBot:
         self.status: dict[str, dict] = {}
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self.mirror = None  # (event, trade, **details) -> None: copies trades into the person's practice account
+        self.mirror = (
+            None  # (event, trade, **details) -> None: copies trades into the person's practice account
+        )
 
     def _mirror(self, event: str, t: dict, **details) -> None:
         if self.mirror:
@@ -140,7 +142,10 @@ class AutoBot:
         with self.lock:
             if protect is not None:
                 self.state["protect"] = bool(protect)
-                self._log("Profit protection " + ("on: stops trail 1.5 ATR behind price once a trade is 1.5R up." if protect else "off."))
+                self._log(
+                    "Profit protection "
+                    + ("on: stops trail 1.5 ATR behind price once a trade is 1.5R up." if protect else "off.")
+                )
             if symbols is not None:
                 self.state["symbols"] = [s for s in dict.fromkeys(symbols) if s][:8]
             if risk_pct is not None:
@@ -149,7 +154,9 @@ class AutoBot:
                 self.state["enabled"] = bool(enabled)
                 # Like the phone bot: join the signal already showing instead of waiting hours for a new one.
                 self.state["last_signal"] = {}
-                self._log(f"Bot switched {'on' if enabled else 'off'} for {', '.join(self.state['symbols'])}.", True)
+                self._log(
+                    f"Bot switched {'on' if enabled else 'off'} for {', '.join(self.state['symbols'])}.", True
+                )
             self._save()
         return self.snapshot()
 
@@ -196,8 +203,11 @@ class AutoBot:
                 "closed_pnl": round(sum(t["pnl"] for t in closed), 2),
                 "win_rate_pct": round(100 * wins / len(closed)) if closed else None,
                 "open": [
-                    {**t, "price": self.status.get(t["symbol"], {}).get("price"),
-                     "pnl": round(self._pnl(t), 2)}
+                    {
+                        **t,
+                        "price": self.status.get(t["symbol"], {}).get("price"),
+                        "pnl": round(self._pnl(t), 2),
+                    }
                     for t in self.state["open"]
                 ],  # fmt: skip
                 "closed": self.state["closed"][-30:][::-1],
@@ -251,7 +261,10 @@ class AutoBot:
         t["stop_at"] = int(time.time())  # the new stop only counts from now (see practice.settle)
         self._mirror("modify", t)
         locked = (new - t["entry"]) * d / risk
-        self._log(f"{t['symbol']}: stop moved {old:,.5g} -> {new:,.5g} ({'locks ' + format(locked, '.1f') + 'R profit' if locked > 0 else 'cuts the risk to ' + format(-locked, '.1f') + 'R'}).", True)
+        self._log(
+            f"{t['symbol']}: stop moved {old:,.5g} -> {new:,.5g} ({'locks ' + format(locked, '.1f') + 'R profit' if locked > 0 else 'cuts the risk to ' + format(-locked, '.1f') + 'R'}).",
+            True,
+        )
 
     def _safe_quote(self, symbol: str) -> dict | None:
         try:
@@ -333,7 +346,9 @@ class AutoBot:
             if any(t["dir"] == dirn for t in mine):
                 return
             for t in mine:
-                self._close(t, price + (float(t.get("spread") or 0) if t["dir"] < 0 else 0), "opposite signal")
+                self._close(
+                    t, price + (float(t.get("spread") or 0) if t["dir"] < 0 else 0), "opposite signal"
+                )
             if news:
                 self._log(f"{symbol}: {sig} signal skipped, {news['currency']} {news['title']} is due.", True)
                 return
@@ -350,7 +365,9 @@ class AutoBot:
             spread = max(0.0, q["ask"] - q["bid"]) if q else 0.0
             entry = price + spread if dirn > 0 else price  # buys fill at the ask, sells at the bid
             usd = self.fx.usd_per_unit(symbol) if self.fx else 1.0
-            sized = money_size(self.equity(), self.state["risk_pct"], entry, entry - dirn * stop_dist, symbol, usd)
+            sized = money_size(
+                self.equity(), self.state["risk_pct"], entry, entry - dirn * stop_dist, symbol, usd
+            )
             if sized["too_small"]:
                 self._log(f"{symbol}: {sig} signal skipped, even 0.01 lot would risk {sized['min_risk']:,.2f}, "
                           f"more than {self.state['risk_pct']}% of the account.")  # fmt: skip

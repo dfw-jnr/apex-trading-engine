@@ -76,7 +76,9 @@ def settle(t: dict, bars: pd.DataFrame) -> tuple[float, str, int] | None:
     since = bars[bars.index.as_unit("s").asi8 >= opened - rule_sec]
     entry = float(t["entry"])
     if len(since) and (since["low"].min() < entry * 0.75 or since["high"].max() > entry * 1.33):
-        return None  # a price 25%+ away from the entry is broken data, not a stop or target (USOIL 2026-12-16)
+        return (
+            None  # a price 25%+ away from the entry is broken data, not a stop or target (USOIL 2026-12-16)
+        )
     for when, bar in bars.iterrows():
         start = int(when.timestamp())
         if start + rule_sec <= opened:
@@ -162,7 +164,11 @@ class PracticeBook:
                 doc["restored"] = restored
                 open_ids = {t.get("id") for t in doc["open"]}
                 # Only the bad close itself (same exit price) is undone; a later real close stands.
-                bad = [t for t in doc["closed"] if t.get("id") in restored and t.get("exit") == restored[t["id"]]["bad_exit"]]
+                bad = [
+                    t
+                    for t in doc["closed"]
+                    if t.get("id") in restored and t.get("exit") == restored[t["id"]]["bad_exit"]
+                ]
                 for t in bad:
                     doc["closed"].remove(t)
                     doc["balance"] = float(doc.get("balance") or 0) - float(t.get("pnl") or 0)
@@ -248,7 +254,9 @@ class PracticeBook:
                         price, reason, when = hit
                         pnl = close_trade(doc, t, price, reason, when)
                         changed = True
-                        messages.append(f"{t['symbol']}: {t['side']} closed by {reason}, {'+' if pnl >= 0 else ''}{pnl:,.2f}.")
+                        messages.append(
+                            f"{t['symbol']}: {t['side']} closed by {reason}, {'+' if pnl >= 0 else ''}{pnl:,.2f}."
+                        )
                 for a in doc.get("alerts") or []:
                     if a.get("triggered"):
                         continue

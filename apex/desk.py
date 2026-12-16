@@ -217,9 +217,11 @@ def _mood_opinion(row: pd.Series, filtered: bool) -> Opinion:
     if not isinstance(mood, str):
         return Opinion("Market mood", "neutral", 0.0, "Not enough history to read the market's mood.", [])
     stance = "neutral" if mood != regime.TRENDING else _stance(float(row.get("rules_score", row["score"])))
-    note = " The mood filter is on for this market, so no new trades until it trends." if (
-        filtered and mood != regime.TRENDING
-    ) else ""
+    note = (
+        " The mood filter is on for this market, so no new trades until it trends."
+        if (filtered and mood != regime.TRENDING)
+        else ""
+    )
     return Opinion("Market mood", stance, 0.0, regime.describe(mood) + note, [f"Mood: {mood}"])
 
 
@@ -230,8 +232,10 @@ def _model_opinion(row: pd.Series, using_model: bool) -> Opinion | None:
     s = float(s)
     stance = _stance(s, dead_zone=0.1)
     lean = {"bullish": "a rise", "bearish": "a fall", "neutral": "no clear move"}[stance]
-    role = "It is in charge of signals on this market." if using_model else (
-        "It isn't in charge here: on unseen candles it didn't beat the indicator rules."
+    role = (
+        "It is in charge of signals on this market."
+        if using_model
+        else ("It isn't in charge here: on unseen candles it didn't beat the indicator rules.")
     )
     return Opinion(
         "Learning model", stance, round(abs(s), 3),
@@ -249,7 +253,9 @@ def _news_opinion(events: list[dict], blocked: dict | None) -> Opinion:
             [],
         )  # fmt: skip
     if not events:
-        return Opinion("News", "approve", 0.0, "No high-impact releases for this market in the next 24 hours.", [])
+        return Opinion(
+            "News", "approve", 0.0, "No high-impact releases for this market in the next 24 hours.", []
+        )
     nxt = events[0]
     return Opinion(
         "News", "approve", 0.0,

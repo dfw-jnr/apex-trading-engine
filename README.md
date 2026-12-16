@@ -181,3 +181,14 @@ This is an educational and portfolio project, not financial advice. The demo mar
 ## Credits
 
 Charts by [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/) (Apache 2.0, see `apex/web/vendor/LIGHTWEIGHT-CHARTS-LICENSE`).
+
+## Learning model, market mood, news guard and the always-on bot
+
+- **Market mood** (`apex/regime.py`): labels every candle trending, sideways or very volatile (ADX, efficiency ratio, ATR rank). The optional mood filter sits out everything but trends.
+- **Learning model** (`apex/ml.py`): a gradient-boosted tree model (scikit-learn) that learns which indicator votes, timeframe scores and mood readings came before a move of more than half an ATR over the next 4 hours. It is retrained every Monday and every day for the current week, only on candles whose outcome was already known, so every score it shows is out of sample.
+- **Strategy chooser** (`apex/strategy.py`): backtests the plain rules, rules + mood filter, the model and model + mood filter on the same unseen candles, with the same stops and fixed risk. The plain rules stay in charge unless another approach clearly does better (profit factor at least 10% higher, a better return and at least 20 trades). Rechecked every 6 hours, per market. The Accuracy panel shows the comparison.
+- **News guard** (`apex/news.py`): reads the free weekly economic calendar and blocks new bot trades from 30 minutes before to 30 minutes after high-impact releases for the currencies a market depends on.
+- **AI analyst** (`apex/ai_analyst.py`): with `ANTHROPIC_API_KEY` in `.env`, Claude reads the Desk's findings and adds a short second opinion. It explains and challenges; it never trades.
+- **Always-on bot** (`apex/autobot.py`): runs inside `apex serve`, trades several markets on paper only, acts on closed candles, watches every stop and target each minute, respects the news guard and loss limits, and keeps its account in `data/bot_account.json`. Set `APEX_NTFY_TOPIC` and subscribe to that topic in the free ntfy app to get a phone notification for every trade.
+
+Install the extras with `pip install -e ".[ml,ai]"` (start.bat does it for you).

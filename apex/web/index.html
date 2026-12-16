@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%2336d399'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v=20261216c" />
 </head>
 <body>
   <script>
@@ -25,11 +25,11 @@
     <div class="brand"><svg viewBox="0 0 32 32" width="20" height="20"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>APEX</div>
     <select id="symbol" aria-label="Market"></select>
     <div class="tf" id="tf" role="group" aria-label="Chart timeframe">
-      <button data-tf="15" class="on">15m</button><button data-tf="60">1h</button><button data-tf="240">4h</button>
+      <button data-tf="5">5m</button><button data-tf="15" class="on">15m</button><button data-tf="30">30m</button><button data-tf="60">1h</button><button data-tf="240">4h</button>
     </div>
-    <button id="tool-line" class="ghost" title="Click the chart to add a horizontal line">― Line</button>
-    <button id="tool-clear" class="ghost" title="Remove your lines">Clear</button>
     <div class="spacer"></div>
+    <button id="ind-btn" class="ghost" title="Indicators" aria-label="Indicators"><i>ƒx</i><span class="lbl"> Indicators</span></button>
+    <button id="theme" class="ghost" title="Colors and light/dark look" aria-label="Colors and light or dark look">🎨</button>
     <div id="mode" class="badge">Demo data</div>
     <div id="signal-pill" class="pill p-hold">HOLD <span>0.00</span></div>
   </header>
@@ -54,6 +54,7 @@
         <h2>Signal</h2>
         <div class="gauge"><div id="gauge-fill"></div><div class="gauge-mid"></div></div>
         <div class="gauge-scale"><span>Sell</span><span>Hold</span><span>Buy</span></div>
+        <div id="ai-box" class="ai-box"></div>
         <div id="tf-scores" class="tf-scores"></div>
         <h3>Indicator votes <small id="vote-count"></small></h3>
         <div id="votes" class="votes"></div>
@@ -61,7 +62,7 @@
 
       <div class="panel-body hidden" data-panel="desk">
         <h2>The Desk <button id="desk-run" class="small">Ask again</button></h2>
-        <p class="muted">Six analysts argue the current bar before you trade.</p>
+        <p class="muted">The analysts, the market mood, the learning model, the news calendar and (with an API key) an AI analyst argue the current bar before you trade.</p>
         <div id="desk-verdict" class="verdict"></div>
         <div id="desk-plan"></div>
         <div id="desk-list"></div>
@@ -89,15 +90,38 @@
         <p class="muted">How APEX really does on this market's loaded history, after costs. It trades each time window on its own, checks whether its direction calls beat chance, and compares it with the same trades placed at random times. No strategy wins every time; this shows whether it has an edge at all.</p>
         <label>Spread (price units) <input type="number" id="ev-spread" value="0" step="0.00001" min="0" /></label>
         <button id="ev-run" class="primary">Run report</button>
+        <h3>Which approach is in charge</h3>
+        <div id="strategy-table"></div>
         <div id="ev-out"></div>
       </div>
 
       <div class="panel-body hidden" data-panel="bot">
         <h2>Auto-trader</h2>
-        <p class="muted">When it's on, APEX trades its own signals in the practice account (live and in Replay): it joins the current BUY or SELL straight away, flips on an opposite signal and uses ATR stops. It runs while this page is open, so keep APEX open in a browser tab.</p>
-        <div class="seg" id="bot-mode"><button data-mode="off" class="on">Off</button><button data-mode="on">Execute</button></div>
+        <p class="muted">Runs on the laptop, so it keeps trading while your phone is closed. Practice money only: it never sends orders to a broker. It acts on closed candles, uses whichever approach tested best on each market, sits out big news releases and stops after the loss limits.</p>
+        <div id="bot-locked" class="bot-locked hidden">👀 You can watch this bot. Only the owner of this APEX can change it.</div>
+        <div class="seg" id="bot-mode"><button data-mode="off" class="on">Off</button><button data-mode="on">On</button></div>
+        <h3>Markets</h3>
+        <div id="bot-markets" class="chips"></div>
+        <label>Risk per trade (%) <input type="number" id="bot-risk" value="1" min="0.1" max="2" step="0.1" /></label>
+        <label class="switch-row"><input type="checkbox" id="bot-protect" checked> Protect profits: once a trade is 1.5R up, its stop trails 1.5 ATR behind the price (also on your MetaTrader accounts)</label>
+        <div id="bot-acct" class="metrics"></div>
+        <h3>Markets now</h3>
+        <div id="bot-status" class="table"></div>
+        <h3>Open positions</h3>
+        <div id="bot-positions" class="table"></div>
+        <h3>History</h3>
+        <div id="bot-history" class="table"></div>
         <h3>Activity</h3>
         <div id="bot-log" class="log"><p class="muted">Nothing yet.</p></div>
+        <p id="bot-notify" class="muted"></p>
+        <button id="bot-reset" class="ghost">Reset bot account</button>
+      </div>
+
+      <div class="panel-body hidden" data-panel="maps">
+        <h2>Maps <button id="map-now" class="small">Map now</button></h2>
+        <p class="muted">A zone to watch every 4 hours, for gold and the bot's markets. Tap a map for the full plan. Each one is scored afterwards.</p>
+        <div id="map-score" class="metrics"></div>
+        <div id="map-list" class="maps"></div>
       </div>
 
       <div class="panel-body hidden" data-panel="account">
@@ -105,7 +129,28 @@
         <div id="acct" class="metrics"></div>
         <h3>Open positions</h3>
         <div id="positions" class="table"></div>
-        <h3>History</h3>
+        <h3>Price alerts</h3>
+        <p class="muted small-note">Use the 🔔 tool on the chart, or add one here. The laptop watches them and tells your phone.</p>
+        <div class="alert-add"><input id="alert-price" type="number" step="any" placeholder="Price"><input id="alert-note" placeholder="Note (optional)"><button id="alert-add">Add</button></div>
+        <div id="alerts" class="table"></div>
+        <div id="ntfy-box"></div>
+        <div id="live-section">
+          <h3>Broker accounts</h3>
+          <p class="muted small-note">Add your MetaTrader 5 accounts. Every trade the auto-bot takes is copied to each account you switch on. Passwords are locked with Windows on the laptop and never shown again.</p>
+          <div id="live-status"></div>
+          <form id="live-form" class="live-form" autocomplete="off">
+            <input id="live-broker" placeholder="Broker / company (e.g. Exness)">
+            <input id="live-server" placeholder="Server (e.g. Exness-MT5Real8)">
+            <input id="live-login" inputmode="numeric" placeholder="Account number">
+            <input id="live-password" type="password" autocomplete="new-password" placeholder="Password">
+            <button id="live-connect" type="submit">Add account</button>
+          </form>
+          <div id="live-log" class="table"></div>
+        </div>
+        <h3>Journal</h3>
+        <div class="seg" id="j-range"><button data-days="7">7 days</button><button data-days="30" class="on">30 days</button><button data-days="0">All</button></div>
+        <div id="journal"></div>
+        <h3>Trades</h3>
         <div id="history" class="table"></div>
         <button id="acct-reset" class="ghost">Reset account</button>
       </div>
@@ -117,7 +162,8 @@
       <button data-open="replay"><i>↺</i>Replay</button>
       <button data-open="backtest"><i>∿</i>Backtest</button>
       <button data-open="accuracy"><i>✓</i>Accuracy</button>
-      <button data-open="bot"><i>⚙</i>Bot <span id="bot-state" class="bot-state">OFF</span></button>
+      <button data-open="bot"><i>⚙</i>Bot <span id="bot-state" class="bot-state">…</span></button>
+      <button data-open="maps"><i>⌖</i>Maps</button>
       <button data-open="account"><i>◫</i>Account</button>
     </nav>
   </main>
@@ -141,6 +187,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js" type="module"></script>
+  <script src="/static/app.js?v=20261216c" type="module"></script>
 </body>
 </html>

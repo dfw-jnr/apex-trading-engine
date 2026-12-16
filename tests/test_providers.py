@@ -128,7 +128,7 @@ def test_mt5_source(monkeypatch):
             return True
 
         def copy_rates_from_pos(self, s, tf, start, n):
-            return [{"time": 1700000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "tick_volume": 7}]
+            return [{"time": 1700000000, "open": 1.5, "high": 1.6, "low": 1.4, "close": 1.55, "tick_volume": 7}]
 
         def last_error(self):
             return (0, "")
@@ -171,7 +171,7 @@ def test_mt5_uses_broker_symbol_and_interval():
 
         def copy_rates_from_pos(self, s, tf, start, n):
             seen.update(symbol=s, tf=tf)
-            return [{"time": 1700000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "tick_volume": 7}]
+            return [{"time": 1700000000, "open": 1.5, "high": 1.6, "low": 1.4, "close": 1.55, "tick_volume": 7}]
 
         def last_error(self):
             return (0, "")

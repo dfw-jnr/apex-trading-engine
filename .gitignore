@@ -10,3 +10,15 @@ htmlcov/
 build/
 dist/
 reports/
+data/bot_account.json
+data/*.tmp
+data/live_account.json
+data/terminals/
+# Never commit runtime data, accounts, logs or secrets
+data/
+logs/
+*.log
+*.db
+*.sqlite
+.env.*
+!.env.example

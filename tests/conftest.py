@@ -26,3 +26,11 @@ def trending() -> pd.DataFrame:
         },
         index=idx,
     )
+
+
+@pytest.fixture(autouse=True)
+def no_network_news(monkeypatch):
+    """Tests never fetch the live economic calendar."""
+    from apex import news
+
+    monkeypatch.setattr(news.GUARD, "events", lambda: [])

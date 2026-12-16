@@ -52,7 +52,8 @@ def test_desk(client):
     res = client.post("/api/desk", json={"symbol": "MYCSV"}).json
     assert res["verdict"] in ("BUY", "SELL", "WAIT", "STAND ASIDE")
     names = [o["analyst"] for o in res["opinions"]]
-    assert names == ["Trend", "Momentum", "Volatility", "Volume", "Multi-timeframe", "Risk Manager"]
+    assert names[:5] == ["Trend", "Momentum", "Volatility", "Volume", "Multi-timeframe"]
+    assert "Market mood" in names and "News" in names and names[-1] == "Risk Manager"
 
 
 def test_backtest_endpoint(client):

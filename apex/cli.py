@@ -112,7 +112,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         from apex.api import create_app
 
-        create_app(settings).run(host=args.host, port=args.port, debug=args.debug)
+        create_app(settings, start_bot=True).run(
+            host=args.host, port=args.port, debug=args.debug, use_reloader=False, threaded=True
+        )
     elif args.cmd == "signal":
         print(json.dumps(engine.latest(_load(args.csv)), indent=2))
     elif args.cmd == "backtest":

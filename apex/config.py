@@ -21,8 +21,11 @@ class RiskSettings:
     min_trades_for_kelly: int = 20  # until then, use the prior below
     kelly_lookback: int = 50  # estimate the edge from the most recent trades only
     prior_win_rate: float = 0.5
-    stop_atr_multiple: float = 1.5
-    reward_risk_ratio: float = 2.0
+    # 2 ATR stop, 3R target: tested 2026-12-15 on 2.5 years of 15-minute MetaTrader data for gold, BTC,
+    # NAS100, silver, S&P 500, EURUSD and oil. It beat the old 1.5 ATR / 2R on every one of them, on
+    # the period used for picking and on the last 9 months kept back to check (see apex/profiles.py).
+    stop_atr_multiple: float = 2.0
+    reward_risk_ratio: float = 3.0
     daily_loss_limit: float = 0.05  # halt for the day after losing 5%
     max_drawdown: float = 0.20  # halt completely after a 20% drawdown from peak
     max_consecutive_losses: int = 5

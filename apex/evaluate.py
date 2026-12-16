@@ -22,6 +22,7 @@ import pandas as pd
 from apex.backtest import Backtester
 from apex.config import RiskSettings
 from apex.data import resample
+from apex.profiles import filter_signals, risk_for
 from apex.signals import BUY, HOLD, SELL, SignalEngine
 
 THRESHOLD_GRID = (0.15, 0.2, 0.25, 0.3, 0.35, 0.45, 0.55)
@@ -96,7 +97,8 @@ class Evaluator:
     def run(self, df: pd.DataFrame, symbol: str = "SYMBOL") -> dict:
         # Scores only ever use past bars (tests/test_signals.py proves it), so computing them once on the
         # full history is the same as computing them live, bar by bar.
-        signals = self.engine.evaluate(df)
+        signals = filter_signals(self.engine.evaluate(df), symbol, self.engine.timeframes)
+        self.risk = risk_for(self.risk, symbol)  # this market's stop and target sizes
         bars = resample(df, self.engine.timeframes[0])
         top_col = f"score_{self.engine.timeframes[-1]}"
         warmup = min(200, len(bars) // 10)  # let the slow indicators settle before judging anything

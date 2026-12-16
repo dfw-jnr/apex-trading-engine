@@ -1,0 +1,114 @@
+"""A second (third, ...) MetaTrader 5 terminal, each logged into its own account, all at once.
+
+The MetaTrader5 Python package talks to one terminal per process, and logging the laptop's main
+terminal into another account broke its price history (2026-12-16). So every extra account gets its
+own portable copy of MetaTrader (data/terminals/<login>/, made from the installed one) and its own
+helper process that talks only to that copy. `RemoteMT5` looks like the MetaTrader5 module: calling
+one of its functions runs it in the helper process and returns the result.
+"""
+
+from __future__ import annotations
+
+import logging
+import multiprocessing as mp
+import shutil
+import threading
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("apex.mt5remote")
+INSTALLED = Path(r"C:\Program Files\MetaTrader 5")
+COPY = ("terminal64.exe", "Config/servers.dat", "Config/terminal.lic", "Profiles", "Sounds")
+
+
+def make_terminal(folder: Path, source: Path = INSTALLED) -> Path:
+    """A portable MetaTrader in `folder` (copied once); returns its terminal64.exe."""
+    exe = folder / "terminal64.exe"
+    if exe.exists():
+        return exe
+    if not (source / "terminal64.exe").exists():
+        raise RuntimeError(f"MetaTrader 5 is not installed at {source}")
+    folder.mkdir(parents=True, exist_ok=True)
+    for part in COPY:  # not the main terminal's saved logins (Config/accounts.dat) or its price history
+        src, dst = source / part, folder / part
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        elif src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    return exe
+
+
+def _worker(conn, exe: str, login: int, password: str, server: str) -> None:
+    import MetaTrader5 as mt5  # type: ignore[import-not-found]
+
+    ok = mt5.initialize(path=exe, login=login, password=password, server=server, timeout=300_000)
+    conn.send(("ready", ok, None if ok else str(mt5.last_error())))
+    while True:
+        try:
+            msg = conn.recv()
+        except EOFError:
+            break
+        if msg is None:
+            break
+        name, args, kwargs = msg
+        try:
+            conn.send(("ok", getattr(mt5, name)(*args, **kwargs), None))
+        except Exception as e:  # noqa: BLE001
+            conn.send(("err", None, repr(e)))
+    mt5.shutdown()
+
+
+class RemoteMT5:
+    """The MetaTrader5 module, for one account in its own terminal."""
+
+    def __init__(self, exe: Path, login: int, password: str, server: str):
+        import MetaTrader5 as local  # type: ignore[import-not-found] - constants (ORDER_TYPE_BUY, ...) only
+
+        self._local = local
+        self._lock = threading.Lock()
+        ctx = mp.get_context("spawn")
+        self._conn, child = ctx.Pipe()
+        self._proc = ctx.Process(target=_worker, args=(child, str(exe), int(login), password, server), daemon=True)
+        self._proc.start()
+        if not self._conn.poll(360):
+            self.close()
+            raise RuntimeError("MetaTrader took too long to start")
+        _, ok, err = self._conn.recv()
+        if not ok:
+            self.close()
+            raise RuntimeError(f"MetaTrader could not log in: {err}")
+
+    @property
+    def alive(self) -> bool:
+        return self._proc.is_alive()
+
+    def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            if not self.alive:
+                raise RuntimeError("its MetaTrader stopped")
+            self._conn.send((name, args, kwargs))
+            if not self._conn.poll(60):
+                raise RuntimeError(f"MetaTrader did not answer {name}")
+            kind, value, err = self._conn.recv()
+        if kind == "err":
+            raise RuntimeError(err)
+        return value
+
+    def initialize(self, *_: Any, **__: Any) -> bool:
+        return self.alive  # already started and logged in
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self._local, name)
+        if not callable(attr):
+            return attr
+        return lambda *a, **k: self._call(name, *a, **k)
+
+    def close(self) -> None:
+        try:
+            self._conn.send(None)
+        except Exception:  # noqa: BLE001
+            pass
+        self._proc.join(10)
+        if self._proc.is_alive():
+            self._proc.terminate()

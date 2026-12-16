@@ -13,6 +13,7 @@ app can poll without hammering anyone:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -23,6 +24,8 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from apex.data import validate_ohlcv
+
+log = logging.getLogger("apex.providers")
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -197,6 +200,12 @@ INTERVALS = {
     "5min": {"binance": "5m", "yahoo": "5m", "twelvedata": "5min", "mt5": "TIMEFRAME_M5"},
     "15min": {"binance": "15m", "yahoo": "15m", "twelvedata": "15min", "mt5": "TIMEFRAME_M15"},
 }
+# Candle sizes only for looking at the chart (signals stay on the engine's own timeframes).
+VIEW_INTERVALS = {
+    "5min": {"binance": "5m", "yahoo": ("5m", "60d"), "mt5": "TIMEFRAME_M5", "ttl": 2},
+    "1d": {"binance": "1d", "yahoo": ("1d", "10y"), "mt5": "TIMEFRAME_D1", "ttl": 30},
+    "1w": {"binance": "1w", "yahoo": ("1wk", "10y"), "mt5": "TIMEFRAME_W1", "ttl": 60},
+}
 YAHOO_RANGE = {"1min": "7d", "5min": "60d", "15min": "60d"}
 
 # Names some brokers use instead of the usual ticker (checked after exact and suffix matches).
@@ -229,7 +238,69 @@ def resolve_mt5_symbol(ticker: str, names: list[str]) -> str | None:
 _mt5_names: dict[str, str | None] = {}
 
 
+def _drop_broken_stretch(name: str, r: pd.DataFrame, tick, days: int = 7) -> pd.DataFrame:
+    """Cut the candles from the first recent one that is wildly off the live price.
+
+    MetaTrader on the laptop has twice corrupted USOIL's candles while its ticks stayed right
+    (2026-12-16: every candle from 09:00 showed ~1,990 while oil traded at 76-78). A run of broken
+    candles is too long for the neighbour check below, so everything from the first broken candle in
+    the last `days` days is dropped, and _fill_from_ticks rebuilds those candles from the ticks."""
+    bid = float(getattr(tick, "bid", 0) or 0)
+    if bid <= 0 or r.empty:
+        return r
+    far = (r[["open", "high", "low", "close"]].div(bid).sub(1).abs() > 0.5).any(axis=1)
+    recent = r["time"] >= int(getattr(tick, "time", 0) or 0) - days * 86400
+    bad = far & recent
+    if not bad.any():
+        return r
+    first = int(r.loc[bad, "time"].min())
+    if _warned.get(name) != first:  # once per broken stretch, not on every fetch
+        _warned[name] = first
+        log.warning("mt5: %s candles from %s are broken (far from the live %g): rebuilt from ticks",
+                    name, pd.Timestamp(first, unit="s"), bid)  # fmt: skip
+    return r[r["time"] < first]
+
+
+_warned: dict[str, int] = {}
+
+
+def _fill_from_ticks(mt5, name: str, r: pd.DataFrame, tick, interval: str) -> pd.DataFrame:
+    """MetaTrader sometimes stops building a symbol's candles while its prices keep coming (USTEC on the
+    real account, 2026-12-16: candles stuck at 01:30 while ticks ran on). Rebuild the newest candles
+    from the ticks (from the start of the newest candle on)."""
+    step = int(pd.Timedelta(interval).total_seconds())
+    last = int(r["time"].iloc[-1])
+    if tick is None or not hasattr(mt5, "copy_ticks_range") or int(getattr(tick, "time", 0) or 0) < last + 60:
+        return r
+    try:
+        ticks = mt5.copy_ticks_range(name, last, int(tick.time) + 1, mt5.COPY_TICKS_ALL)
+    except Exception:  # noqa: BLE001
+        return r
+    if ticks is None or len(ticks) == 0:
+        return r
+    t = pd.DataFrame(ticks)
+    t = t[t["bid"] > 0]
+    if t.empty:
+        return r
+    t["slot"] = t["time"] // step * step
+    bars = t.groupby("slot")["bid"].agg(open="first", high="max", low="min", close="last")
+    bars["tick_volume"] = t.groupby("slot").size()
+    bars = bars.reset_index().rename(columns={"slot": "time"})
+    keep = r[r["time"] < bars["time"].iloc[0]]
+    return pd.concat([keep, bars[keep.columns.intersection(bars.columns)]], ignore_index=True)
+
+
+# The MetaTrader5 package is one connection per process and is not safe to call from several threads
+# at once: the charts, the bot, Telegram (21 markets) and the broker-account copier all share this lock.
+MT5_LOCK = threading.RLock()
+
+
 def fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min") -> pd.DataFrame:
+    with MT5_LOCK:
+        return _fetch_mt5(ticker, bars, mt5, interval)
+
+
+def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min") -> pd.DataFrame:
     if mt5 is None:
         try:
             import MetaTrader5 as mt5  # type: ignore[import-not-found]
@@ -250,6 +321,28 @@ def fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min") 
     if rates is None or len(rates) == 0:
         raise ProviderError(f"mt5: no data for {name} ({mt5.last_error()})")
     r = pd.DataFrame(rates)
+    tick = mt5.symbol_info_tick(name) if hasattr(mt5, "symbol_info_tick") else None
+    r = _drop_broken_stretch(name, r, tick)
+    if r.empty:
+        raise ProviderError(f"mt5: no usable candles for {name}")
+    r = _fill_from_ticks(mt5, name, r, tick, interval)
+    bid = float(getattr(tick, "bid", 0) or 0)
+    # Single candles with a stray price far from their neighbours (USOIL on 2026-12-16 had a candle
+    # whose high was 1990.8 among 75.5s) are broken ticks: drop them rather than trade on them.
+    ref = r["close"].rolling(21, min_periods=1, center=True).median()
+    ok = (r[["open", "high", "low", "close"]].div(ref, axis=0).sub(1).abs() <= 0.5).all(axis=1)
+    if bid > 0:
+        ok.iloc[-1] = all(abs(float(r[c].iloc[-1]) / bid - 1) <= 0.5 for c in ("open", "high", "low", "close"))
+    if (~ok).any():
+        log.warning("mt5: dropped %d broken %s candle(s)", int((~ok).sum()), name)
+        r = r[ok]
+    if r.empty:
+        raise ProviderError(f"mt5: no usable candles for {name}")
+    last = float(r["close"].iloc[-1])
+    if bid > 0 and abs(last / bid - 1) > 0.1:
+        # Seen 2026-12-16: after the terminal switched accounts, its whole USOIL history showed 5.08
+        # while the live price was 75.5. History that far from the live price is broken.
+        raise ProviderError(f"mt5: {name} candles ({last:g}) don't match the live price ({bid:g})")
     df = _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
     return _to_utc(df)
 
@@ -263,6 +356,21 @@ def _to_utc(df: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
         df = df.copy()
         df.index = df.index - pd.Timedelta(hours=ahead_hours)
     return df
+
+
+# Typical spreads at a retail broker in calm hours, in price units (used when the feed has no bid/ask).
+TYPICAL_SPREAD = {"XAUUSD": 0.20, "XAGUSD": 0.025, "NAS100": 1.5, "US30": 2.5, "SPX500": 0.5, "GER40": 1.5,
+                  "UK100": 1.2, "JP225": 8.0, "USOIL": 0.03, "UKOIL": 0.03, "NATGAS": 0.004, "BTCUSD": 15.0,
+                  "ETHUSD": 1.5}  # fmt: skip
+
+
+def typical_spread(symbol: str, price: float) -> float:
+    s = symbol.replace("DEMO:", "").upper()
+    if s in TYPICAL_SPREAD:
+        return TYPICAL_SPREAD[s]
+    if len(s) == 6 and s.isalpha():  # forex: about 1 pip (0.01 for yen pairs)
+        return 0.012 if s.endswith("JPY") else 0.00012
+    return price * 0.0005  # other crypto and anything else: 0.05%
 
 
 def base_interval(timeframes: tuple[str, ...]) -> str:
@@ -313,7 +421,10 @@ class MarketData:
         now = time.monotonic()
         with self._lock:
             hit = self._cache.get(symbol)
-            if hit and now - hit[0] < self.ttl_seconds:
+            # MetaTrader is on this laptop and answers in milliseconds, so keep its prices nearly live;
+            # web sources are rate-limited, so those stay cached for longer.
+            ttl = {"mt5": 2.0, "binance": 10.0}.get(hit[2]["source"], self.ttl_seconds) if hit else 0
+            if hit and now - hit[0] < ttl:
                 return hit[1], hit[2]
 
         errors = []
@@ -331,6 +442,12 @@ class MarketData:
                     df = fetch_mt5(ticker, interval=self.interval)
             except ProviderError as exc:
                 errors.append(str(exc))
+                if source == "mt5" and hit and hit[2]["source"] == "mt5":
+                    # MetaTrader stopped answering (market break, reconnect, terminal closed). Keep its
+                    # last prices instead of switching feeds: a backup feed can be a different
+                    # instrument (gold futures sit ~$20 above spot) and would trigger stops falsely.
+                    log.warning("mt5 unavailable for %s, keeping its last prices: %s", symbol, exc)
+                    return hit[1], {**hit[2], "stale": True}
                 continue
             meta = {
                 "source": source,
@@ -342,6 +459,64 @@ class MarketData:
                 self._cache[symbol] = (now, df, meta)
             return df, meta
         raise ProviderError(f"no data for {symbol}: " + "; ".join(errors))
+
+    def quote(self, symbol: str) -> dict:
+        """Live bid and ask. From MetaTrader when that is the source (the broker's real spread),
+        otherwise the last price with a typical spread for the market."""
+        df, meta = self.fetch(symbol)
+        last = float(df["close"].iloc[-1])
+        if meta["source"] == "mt5":
+            try:
+                import MetaTrader5 as mt5  # type: ignore[import-not-found]
+
+                with MT5_LOCK:
+                    tick = mt5.symbol_info_tick(meta["ticker"])
+                if tick and tick.bid > 0 and tick.ask > tick.bid:
+                    return {"bid": float(tick.bid), "ask": float(tick.ask), "source": "mt5"}
+            except Exception:  # noqa: BLE001 - fall back to the typical spread below
+                pass
+        half = typical_spread(symbol, last) / 2
+        return {"bid": last - half, "ask": last + half, "source": "typical"}
+
+    def fetch_view(self, symbol: str, interval: str) -> tuple[pd.DataFrame, dict]:
+        """Candles of another size for the chart: 5-minute, daily or weekly, from the same source."""
+        spec = VIEW_INTERVALS[interval]
+        _, meta = self.fetch(symbol)  # the market's usual source
+        key = f"{symbol}|{interval}"
+        now = time.monotonic()
+        ttl = spec["ttl"] if meta["source"] == "mt5" else max(spec["ttl"], 30)
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit and now - hit[0] < ttl:
+                return hit[1], hit[2]
+        inst = CATALOGUE[symbol]
+        ticker = inst.tickers[meta["source"]]
+        if meta["source"] == "mt5":
+            import MetaTrader5 as mt5  # type: ignore[import-not-found]
+
+            name = _mt5_names.get(ticker) or ticker
+            with MT5_LOCK:
+                rates = mt5.copy_rates_from_pos(name, getattr(mt5, spec["mt5"]), 0, 3000)
+                if rates is None or len(rates) == 0:
+                    raise ProviderError(f"mt5: no {interval} data for {name}")
+                r = pd.DataFrame(rates)
+                tick = mt5.symbol_info_tick(name)
+                cut = _drop_broken_stretch(name, r, tick, days=21)
+                if len(cut) < len(r) and not cut.empty:
+                    r = _fill_from_ticks(mt5, name, cut, tick, {"1d": "1D", "1w": "7D"}.get(interval, interval))
+            df = _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
+            # Daily and weekly candles are stamped at the broker's midnight: keep the date, not the hour.
+            df = _to_utc(df) if interval == "5min" else df
+        elif meta["source"] == "binance":
+            df = fetch_binance(ticker, interval=spec["binance"])
+        elif meta["source"] == "yahoo":
+            iv, rng = spec["yahoo"]
+            df = fetch_yahoo(ticker, interval=iv, range_=rng)
+        else:
+            raise ProviderError(f"{meta['source']} has no {interval} candles here")
+        with self._lock:
+            self._cache[key] = (now, df, meta)
+        return df, meta
 
     @staticmethod
     def catalogue() -> list[dict]:

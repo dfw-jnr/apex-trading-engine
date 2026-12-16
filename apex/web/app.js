@@ -1,3 +1,4 @@
+import { initDrawing } from "/static/draw.js";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -19,16 +20,33 @@ const state = {
 
 // ------------------------------------------------------------------ helpers
 
-const api = async (path, body) => {
-  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
+const api = async (path, body, tries = 3) => {
+  // A dropped phone connection or APEX restarting on the laptop shows up as a failed fetch or a
+  // non-JSON page from the tunnel: wait a moment and try again before giving up.
+  for (let i = 1; ; i++) {
+    let res, data;
+    try {
+      res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+      data = await res.json();
+    } catch {
+      if (i < tries) { await new Promise((r) => setTimeout(r, 2000 * i)); continue; }
+      throw new Error("Couldn't reach APEX on the laptop (connection dropped or it was restarting). Try again in a few seconds.");
+    }
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data;
+  }
 };
 const fmt = (v, d) => (v == null || Number.isNaN(v) ? "-" : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
 const decimals = (p) => (p >= 1000 ? 2 : p >= 10 ? 3 : 5);
 const toast = (msg) => { $("toast").textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000); };
 const parseTf = (tf) => { const m = /^(\d+)\s*(min|h|d)$/i.exec(tf) || [0, 15, "min"]; return +m[1] * ({ min: 1, h: 60, d: 1440 })[m[2].toLowerCase()]; };
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// A theme color made see-through, e.g. tint("--up", .25), for the chart library (which needs real colors).
+const tint = (name, alpha) => {
+  const h = cssVar(name).replace("#", "");
+  const n = parseInt(h.length === 3 ? h.replace(/./g, "$&$&") : h, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+};
 const isoDay = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
 
 function aggregate(candles, minutes) {
@@ -56,7 +74,7 @@ const chart = LW.createChart(chartEl, {
   layout: { background: { color: "#0b0f14" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
   grid: { vertLines: { color: "#141b24" }, horzLines: { color: "#141b24" } },
   rightPriceScale: { borderColor: "#232d3a" },
-  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false },
+  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, rightOffset: 30 },
   crosshair: { mode: LW.CrosshairMode.Normal },
 });
 const candleSeries = chart.addSeries(LW.CandlestickSeries, {
@@ -68,16 +86,45 @@ const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: fals
 chart.panes()[1]?.setHeight(110);
 const markers = LW.createSeriesMarkers(candleSeries, []);
 
+// 5-minute, daily and weekly candles come from the server as they are (they can't be built from
+// 15-minute candles); the others are built here from the engine's 15-minute candles.
+const VIEW_TF = { 5: "5min" };
+const tfLabel = (m) => (m >= 10080 ? "1W" : m >= 1440 ? "1D" : m >= 60 ? `${m / 60}h` : `${m}m`);
+function viewBars() {
+  const v = state.view;
+  if (!state.replay && VIEW_TF[state.displayMin] && v?.symbol === state.symbol && v.min === state.displayMin && v.candles.length) return v.candles;
+  return aggregate(state.candles, state.displayMin);
+}
+// The start of the shown candle that contains time t (daily and weekly candles don't start on round UTC times).
+function barStart(t, bars = viewBars()) {
+  if (!bars.length || t < bars[0].time) return null;
+  let lo = 0, hi = bars.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bars[mid].time <= t) lo = mid; else hi = mid - 1; }
+  return bars[lo].time;
+}
+let viewLoading = false;
+async function loadView() {
+  const min = state.displayMin, symbol = state.symbol, tf = VIEW_TF[min];
+  if (!tf || state.replay || viewLoading) return;
+  viewLoading = true;
+  try {
+    const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${tf}&limit=3000`);
+    if (state.symbol === symbol && state.displayMin === min) state.view = { symbol, min, candles };
+  } catch (e) { toast("Couldn't load 5m candles, trying again"); }
+  viewLoading = false;
+}
+
 function renderChart(fit = false) {
-  const bars = aggregate(state.candles, state.displayMin);
+  const bars = viewBars();
   const d = decimals(bars.at(-1)?.close ?? 1);
   candleSeries.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 1 / 10 ** d } });
   candleSeries.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
   // Spot forex has no real volume (the server sends a constant), so hide the histogram.
   state.noVolume = bars.length > 1 && bars.every((b) => b.volume === bars[0].volume);
   if (state.noVolume) volumeSeries.setData([]);
-  else volumeSeries.setData(bars.map((b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" })));
+  else volumeSeries.setData(bars.map((b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? tint("--up", .25) : tint("--down", .25) })));
   renderSignals();
+  renderIndicators();
   if (fit) {
     // A new market (or timeframe): undo any manual zoom or drag of the price axis, which would
     // otherwise keep the old market's price range and leave the chart looking empty.
@@ -90,7 +137,7 @@ function renderChart(fit = false) {
 
 function showBar(b) {
   candleSeries.update({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
-  if (!state.noVolume) volumeSeries.update({ time: b.time, value: b.volume, color: b.close >= b.open ? "rgba(54,211,153,.25)" : "rgba(242,84,91,.25)" });
+  if (!state.noVolume) volumeSeries.update({ time: b.time, value: b.volume, color: b.close >= b.open ? tint("--up", .25) : tint("--down", .25) });
 }
 
 function knownSignals() {
@@ -100,51 +147,337 @@ function knownSignals() {
 }
 
 function renderSignals() {
-  const size = state.displayMin * 60;
+  const bars = viewBars();
   const sigs = knownSignals();
   const scoreByBar = new Map();
-  for (const s of sigs) if (s.score != null) scoreByBar.set(Math.floor(s.time / size) * size, s.score);
-  scoreSeries.setData([...scoreByBar].map(([time, v]) => ({ time, value: v, color: v >= 0 ? "rgba(54,211,153,.7)" : "rgba(242,84,91,.7)" })));
+  for (const s of sigs) { const bt = barStart(s.time, bars); if (s.score != null && bt != null) scoreByBar.set(bt, s.score); }
+  scoreSeries.setData([...scoreByBar].map(([time, v]) => ({ time, value: v, color: v >= 0 ? tint("--up", .7) : tint("--down", .7) })));
 
   // A marker each time the signal flips into BUY or SELL.
   const out = [];
   let prev = "HOLD";
   for (const s of sigs) {
     if (s.signal !== prev && s.signal !== "HOLD") {
-      const time = Math.floor(s.time / size) * size;
-      if (out.at(-1)?.time !== time) {
+      const time = barStart(s.time, bars);
+      if (time != null && out.at(-1)?.time !== time) {
         out.push(s.signal === "BUY"
-          ? { time, position: "belowBar", color: "#36d399", shape: "arrowUp", text: "BUY" }
-          : { time, position: "aboveBar", color: "#f2545b", shape: "arrowDown", text: "SELL" });
+          ? { time, position: "belowBar", color: cssVar("--up"), shape: "arrowUp", text: "BUY" }
+          : { time, position: "aboveBar", color: cssVar("--down"), shape: "arrowDown", text: "SELL" });
       }
     }
     prev = s.signal;
   }
-  for (const t of account.closed) {
-    if (t.symbol !== state.symbol) continue; // only this market's trades belong on this chart
-    out.push({ time: Math.floor(t.exitTime / size) * size, position: "inBar", color: t.pnl >= 0 ? "#36d399" : "#f2545b", shape: "circle", text: `${t.pnl >= 0 ? "+" : ""}${t.pnl.toFixed(0)}` });
-  }
+  // Past trades are not drawn on the chart (they cluttered it); they are listed in the Account tab.
   out.sort((a, b) => a.time - b.time);
   markers.setMarkers(out);
 }
 
 chart.subscribeCrosshairMove((p) => {
-  const bar = p?.seriesData?.get(candleSeries) ?? aggregate(state.candles, state.displayMin).at(-1);
+  const bar = p?.seriesData?.get(candleSeries) ?? viewBars().at(-1);
   if (!bar) return;
   const d = decimals(bar.close);
   $("legend").innerHTML = `<b>${state.symbol ?? ""}</b> O ${fmt(bar.open, d)} H ${fmt(bar.high, d)} L ${fmt(bar.low, d)} C ${fmt(bar.close, d)}`;
 });
 
-chart.subscribeClick((p) => {
-  if (!state.lineTool || !p.point) return;
-  const price = candleSeries.coordinateToPrice(p.point.y);
-  if (price == null) return;
-  state.userLines.push(candleSeries.createPriceLine({ price, color: "#f5b942", lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: true }));
-  state.lineTool = false;
-  $("tool-line").classList.remove("on");
+// ------------------------------------------------------------------ look: light/dark and the person's own colors
+
+const CANDLES = [
+  ["Classic (blue / hollow)", "classic"],
+  ["Green / red", "#089981", "#f23645"],
+  ["Blue / grey", "#2962ff", "#787b86"],
+  ["Teal / orange", "#26a69a", "#ff7043"],
+  ["Blue / red", "#3d7bfd", "#e5484d"],
+  ["Green / purple", "#22c55e", "#a855f7"],
+  ["Black / white", "#131722", "#b2b5be"],
+];
+const ACCENTS = ["#4c7dff", "#7c5cff", "#0ea5e9", "#14b8a6", "#f59e0b", "#ec4899"];
+// "classic": the look of the big charting sites: solid blue rising candles and hollow falling ones.
+const lookDefault = { theme: "light", up: null, down: null, accent: null, candles: "classic" };
+let look = { ...lookDefault, theme: localStorage.getItem("apex-theme") || "light" };
+try { Object.assign(look, JSON.parse(localStorage.getItem("apex-look")) || {}); } catch { /* keep defaults */ }
+
+function applyLook(changes = {}) {
+  Object.assign(look, changes);
+  localStorage.setItem("apex-look", JSON.stringify(look));
+  localStorage.setItem("apex-theme", look.theme);
+  const root = document.documentElement;
+  root.dataset.theme = look.theme;
+  for (const k of ["up", "down", "accent"]) {
+    if (look[k]) root.style.setProperty(`--${k}`, look[k]);
+    else root.style.removeProperty(`--${k}`);
+  }
+  const light = look.theme === "light";
+  const up = cssVar("--up"), down = cssVar("--down");
+  chart.applyOptions({
+    layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--muted"), panes: { separatorColor: cssVar("--line") } },
+    grid: { vertLines: { color: light ? "#f3f4f7" : "#141b24" }, horzLines: { color: light ? "#f3f4f7" : "#141b24" } },
+    rightPriceScale: { borderColor: cssVar("--line") },
+    timeScale: { borderColor: cssVar("--line") },
+  });
+  // Black/white candles: draw rising candles hollow so they still read on a white chart.
+  const hollow = look.up && look.up.toLowerCase() === "#131722";
+  if (look.candles === "classic") {
+    // Only the candles change: buy/sell buttons and profit keep their green and red.
+    const ink = light ? "#131722" : "#d1d4dc", blue = light ? "#1e3fae" : "#3d6bff";
+    candleSeries.applyOptions({ upColor: blue, downColor: cssVar("--bg"), borderVisible: true, borderUpColor: blue, borderDownColor: ink, wickUpColor: ink, wickDownColor: ink });
+  } else {
+    candleSeries.applyOptions({
+      upColor: hollow && light ? "#ffffff" : up, downColor: down, borderVisible: hollow, borderUpColor: up, borderDownColor: down,
+      wickUpColor: up, wickDownColor: down,
+    });
+  }
+  // On first load the rest of the page isn't set up yet; later changes redraw everything in the new colors.
+  try { if (state.candles?.length) renderChart(); drawPositionLines(); } catch { /* still starting up */ }
+  renderLookMenu();
+}
+
+const lookMenu = document.createElement("div");
+lookMenu.className = "look-menu hidden";
+document.body.appendChild(lookMenu);
+function renderLookMenu() {
+  const cur = (k) => (look[k] || cssVar(`--${k}`)).toLowerCase();
+  lookMenu.innerHTML = `
+    <div class="lm-row"><b>Look</b><button class="lm-x" data-act="close" aria-label="Close">✕</button></div>
+    <div class="seg lm-theme">
+      <button data-theme="light" class="${look.theme === "light" ? "on" : ""}">☀ Light</button>
+      <button data-theme="dark" class="${look.theme === "dark" ? "on" : ""}">☾ Dark</button>
+    </div>
+    <h4>Candles</h4>
+    <div class="lm-candles">${CANDLES.map(([name, u, d]) => u === "classic" ? `
+      <button data-classic="1" class="${look.candles === "classic" ? "on" : ""}" title="${name}">
+        <i style="background:#1e3fae"></i><i style="background:#fff;border-color:#131722"></i><span>Classic</span></button>` : `
+      <button data-up="${u}" data-down="${d}" class="${look.candles !== "classic" && cur("up") === u && cur("down") === d ? "on" : ""}" title="${name}">
+        <i style="background:${u}"></i><i style="background:${d}"></i><span>${name}</span></button>`).join("")}
+    </div>
+    <div class="lm-custom">
+      <label>Rising <input type="color" data-pick="up" value="${cur("up")}"></label>
+      <label>Falling <input type="color" data-pick="down" value="${cur("down")}"></label>
+    </div>
+    <h4>Highlight color</h4>
+    <div class="lm-accents">${ACCENTS.map((c) => `<button data-accent="${c}" class="${cur("accent") === c ? "on" : ""}" style="background:${c}" aria-label="${c}"></button>`).join("")}
+      <input type="color" data-pick="accent" value="${cur("accent")}" title="Any color">
+    </div>
+    <button class="ghost lm-reset" data-act="reset">Back to the original colors</button>`;
+}
+lookMenu.addEventListener("click", (e) => {
+  e.stopPropagation(); // the menu re-draws itself, so the outside-click check below must not see this click
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.act === "close") lookMenu.classList.add("hidden");
+  else if (b.dataset.act === "reset") applyLook({ up: null, down: null, accent: null, candles: "classic" });
+  else if (b.dataset.theme) applyLook({ theme: b.dataset.theme });
+  else if (b.dataset.classic) applyLook({ candles: "classic" });
+  else if (b.dataset.up) applyLook({ up: b.dataset.up, down: b.dataset.down, candles: null });
+  else if (b.dataset.accent) applyLook({ accent: b.dataset.accent });
+});
+lookMenu.addEventListener("input", (e) => { const k = e.target.dataset.pick; if (k) applyLook({ [k]: e.target.value, ...(k === "accent" ? {} : { candles: null }) }); });
+$("theme").addEventListener("click", (e) => {
+  e.stopPropagation();
+  lookMenu.style.top = `${$("theme").getBoundingClientRect().bottom + 6}px`;
+  lookMenu.classList.toggle("hidden");
+});
+document.addEventListener("click", (e) => { if (!lookMenu.contains(e.target) && e.target !== $("theme")) lookMenu.classList.add("hidden"); });
+applyLook();
+
+// Drawing tools (trend line, rectangle, long/short position, ruler, text...), kept per market.
+let barsMemo = { key: "", bars: [] };
+const displayBars = () => {
+  const k = `${state.symbol}|${state.displayMin}|${state.candles.length}|${state.candles.at(-1)?.time}`;
+  if (k !== barsMemo.key || VIEW_TF[state.displayMin]) barsMemo = { key: k, bars: viewBars() };
+  return barsMemo.bars;
+};
+const drawing = initDrawing({
+  chart, series: candleSeries, wrap: chartEl.parentElement, chartEl, bars: displayBars,
+  symbol: () => state.symbol, minutes: () => state.displayMin, toast, decimals,
+  onAlert: (p) => { const d = decimals(p); addAlert(state.symbol, +p.toFixed(d)); },
 });
 
+// ------------------------------------------------------------------ indicators (drawn on the chart, worked out in the page)
+
+const IND = {
+  ema9: { name: "EMA 9", group: "Moving averages", color: "#f5a623" },
+  ema20: { name: "EMA 20", group: "Moving averages", color: "#2962ff" },
+  ema50: { name: "EMA 50", group: "Moving averages", color: "#9c27b0" },
+  ema200: { name: "EMA 200", group: "Moving averages", color: "#e91e63" },
+  sma20: { name: "SMA 20", group: "Moving averages", color: "#00897b" },
+  sma50: { name: "SMA 50", group: "Moving averages", color: "#795548" },
+  bb: { name: "Bollinger Bands (20, 2)", group: "Bands and levels", color: "#2196f3" },
+  vwap: { name: "VWAP (resets daily)", group: "Bands and levels", color: "#ff6d00" },
+  pdhl: { name: "Previous day high / low", group: "Bands and levels", color: "#787b86" },
+  rsi: { name: "RSI 14", group: "Below the chart", color: "#7e57c2", pane: true },
+  macd: { name: "MACD (12, 26, 9)", group: "Below the chart", color: "#2962ff", pane: true },
+  stoch: { name: "Stochastic (14, 3)", group: "Below the chart", color: "#00897b", pane: true },
+  atr: { name: "ATR 14", group: "Below the chart", color: "#ff6d00", pane: true },
+  volume: { name: "Volume", group: "Below the chart", color: "#787b86" },
+};
+const indOn = new Set(JSON.parse(localStorage.getItem("apex-indicators") || '["volume"]'));
+const indSeries = {}; // id -> [series...]
+const ema = (v, n) => { const k = 2 / (n + 1); const out = []; let e; v.forEach((x, i) => { e = i === 0 ? x : x * k + e * (1 - k); out.push(i >= n - 1 ? e : null); }); return out; };
+const sma = (v, n) => { const out = []; let s = 0; v.forEach((x, i) => { s += x; if (i >= n) s -= v[i - n]; out.push(i >= n - 1 ? s / n : null); }); return out; };
+const stdev = (v, n, m) => v.map((_, i) => { if (i < n - 1) return null; let s = 0; for (let j = i - n + 1; j <= i; j++) s += (v[j] - m[i]) ** 2; return Math.sqrt(s / n); });
+function rsi(v, n = 14) {
+  const out = [null]; let up = 0, dn = 0;
+  for (let i = 1; i < v.length; i++) {
+    const d = v[i] - v[i - 1], u = Math.max(d, 0), w = Math.max(-d, 0);
+    if (i <= n) { up += u / n; dn += w / n; out.push(i === n ? 100 - 100 / (1 + up / (dn || 1e-12)) : null); continue; }
+    up = (up * (n - 1) + u) / n; dn = (dn * (n - 1) + w) / n;
+    out.push(100 - 100 / (1 + up / (dn || 1e-12)));
+  }
+  return out;
+}
+function indicatorData(id, b) {
+  const c = b.map((x) => x.close), t = b.map((x) => x.time);
+  const pts = (vals) => vals.map((v, i) => (v == null || !Number.isFinite(v) ? { time: t[i] } : { time: t[i], value: v }));
+  if (id.startsWith("ema")) return [pts(ema(c, +id.slice(3)))];
+  if (id.startsWith("sma")) return [pts(sma(c, +id.slice(3)))];
+  if (id === "bb") { const m = sma(c, 20), s = stdev(c, 20, m); return [pts(m), pts(m.map((x, i) => x == null ? null : x + 2 * s[i])), pts(m.map((x, i) => x == null ? null : x - 2 * s[i]))]; }
+  if (id === "vwap") {
+    let day = null, pv = 0, vol = 0;
+    const out = b.map((x) => { const d = Math.floor(x.time / 86400); if (d !== day) { day = d; pv = 0; vol = 0; } const w = x.volume || 1; pv += ((x.high + x.low + x.close) / 3) * w; vol += w; return pv / vol; });
+    return [pts(out)];
+  }
+  if (id === "pdhl") {
+    const days = new Map(); for (const x of b) { const d = Math.floor(x.time / 86400); const r = days.get(d) || { h: -Infinity, l: Infinity }; r.h = Math.max(r.h, x.high); r.l = Math.min(r.l, x.low); days.set(d, r); }
+    const prev = (x) => days.get(Math.floor(x.time / 86400) - 1) || days.get(Math.floor(x.time / 86400) - 3); // Monday looks back to Friday
+    return [pts(b.map((x) => prev(x)?.h)), pts(b.map((x) => prev(x)?.l))];
+  }
+  if (id === "rsi") return [pts(rsi(c))];
+  if (id === "macd") {
+    const f = ema(c, 12), s = ema(c, 26), m = f.map((x, i) => (x == null || s[i] == null ? null : x - s[i]));
+    const first = m.findIndex((x) => x != null);
+    const sig = Array(first).fill(null).concat(ema(m.slice(first), 9));
+    const hist = m.map((x, i) => (x == null || sig[i] == null ? null : x - sig[i]));
+    return [hist.map((v, i) => (v == null ? { time: t[i] } : { time: t[i], value: v, color: v >= 0 ? tint("--up", .55) : tint("--down", .55) })), pts(m), pts(sig)];
+  }
+  if (id === "stoch") {
+    const k = b.map((x, i) => { if (i < 13) return null; let hi = -Infinity, lo = Infinity; for (let j = i - 13; j <= i; j++) { hi = Math.max(hi, b[j].high); lo = Math.min(lo, b[j].low); } return hi > lo ? (100 * (x.close - lo)) / (hi - lo) : 50; });
+    const ks = sma(k.map((x) => x ?? 0), 3).map((x, i) => (k[i] == null || i < 15 ? null : x));
+    const ds = sma(ks.map((x) => x ?? 0), 3).map((x, i) => (ks[i] == null || i < 17 ? null : x));
+    return [pts(ks), pts(ds)];
+  }
+  if (id === "atr") {
+    const tr = b.map((x, i) => (i ? Math.max(x.high - x.low, Math.abs(x.high - b[i - 1].close), Math.abs(x.low - b[i - 1].close)) : x.high - x.low));
+    return [pts(rsiLikeAvg(tr, 14))];
+  }
+  return [];
+}
+function rsiLikeAvg(v, n) { const out = []; let a = 0; v.forEach((x, i) => { a = i < n ? a + x / n : (a * (n - 1) + x) / n; out.push(i >= n - 1 ? a : null); }); return out; }
+function makeSeries(id) {
+  const spec = IND[id];
+  const line = (color, extra = {}, pane = 0) => chart.addSeries(LW.LineSeries, { color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, ...extra }, pane);
+  if (id === "volume") return [];
+  if (!spec.pane) {
+    if (id === "bb") return [line(spec.color, { lineStyle: LW.LineStyle.Dashed, lineWidth: 1 }), line(spec.color, { lineWidth: 1 }), line(spec.color, { lineWidth: 1 })];
+    if (id === "pdhl") return [line(cssVar("--up"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDH" }), line(cssVar("--down"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDL" })];
+    return [line(spec.color, { title: "" })];
+  }
+  const pane = chart.panes().length;
+  let out;
+  if (id === "macd") out = [chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, title: "MACD" }, pane), line("#2962ff", {}, pane), line("#ff6d00", {}, pane)];
+  else if (id === "stoch") out = [line("#2962ff", { title: "Stoch %K", lastValueVisible: true }, pane), line("#ff6d00", {}, pane)];
+  else out = [line(spec.color, { title: spec.name.split(" ")[0], lastValueVisible: true }, pane)];
+  if (id === "rsi" || id === "stoch") for (const lvl of [70, 30].map((v) => (id === "stoch" ? (v === 70 ? 80 : 20) : v))) out[0].createPriceLine({ price: lvl, color: cssVar("--muted"), lineStyle: LW.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+  chart.panes()[pane]?.setHeight(90);
+  return out;
+}
+function renderIndicators() {
+  const b = viewBars();
+  for (const id of Object.keys(IND)) {
+    const want = indOn.has(id);
+    if (!want && indSeries[id]) { indSeries[id].forEach((s) => chart.removeSeries(s)); delete indSeries[id]; }
+    if (want && !indSeries[id]) indSeries[id] = makeSeries(id);
+    if (want && b.length) indicatorData(id, b).forEach((data, i) => indSeries[id][i]?.setData(data));
+  }
+  volumeSeries.applyOptions({ visible: indOn.has("volume") });
+}
+const indMenu = document.createElement("div");
+indMenu.className = "look-menu ind-menu hidden";
+document.body.appendChild(indMenu);
+function renderIndMenu() {
+  const groups = {};
+  for (const [id, s] of Object.entries(IND)) (groups[s.group] ??= []).push([id, s]);
+  indMenu.innerHTML = `<div class="lm-row"><b>Indicators</b><button class="lm-x" data-act="close" aria-label="Close">✕</button></div>` +
+    Object.entries(groups).map(([g, list]) => `<h4>${g}</h4>${list.map(([id, s]) => `<label class="ind-row"><input type="checkbox" data-ind="${id}" ${indOn.has(id) ? "checked" : ""}><i style="background:${s.color}"></i>${s.name}</label>`).join("")}`).join("");
+}
+indMenu.addEventListener("click", (e) => { e.stopPropagation(); if (e.target.closest("[data-act=close]")) indMenu.classList.add("hidden"); });
+indMenu.addEventListener("change", (e) => {
+  const id = e.target.dataset.ind; if (!id) return;
+  if (e.target.checked) indOn.add(id); else indOn.delete(id);
+  localStorage.setItem("apex-indicators", JSON.stringify([...indOn]));
+  renderIndicators();
+});
+$("ind-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  renderIndMenu();
+  indMenu.style.top = `${$("ind-btn").getBoundingClientRect().bottom + 6}px`;
+  indMenu.classList.toggle("hidden");
+  lookMenu.classList.add("hidden");
+});
+document.addEventListener("click", (e) => { if (!indMenu.contains(e.target)) indMenu.classList.add("hidden"); });
+
+// ------------------------------------------------------------------ quick bar on top of the chart
+
+const chartBar = document.createElement("div");
+chartBar.className = "chart-bar";
+chartBar.innerHTML = `
+  <div class="cb-tf"><button data-cb="tf" title="Candle size"><b id="cb-tf-label">15m</b> ▾</button>
+    <div class="cb-menu hidden">${[5, 15, 30, 60, 240].map((m) => `<button data-tfmin="${m}">${tfLabel(m)}</button>`).join("")}</div></div>
+  <span class="cb-sep"></span>
+  <button data-cb="ind" title="Indicators"><i>ƒx</i></button>
+  <button data-cb="undo" title="Undo drawing (Ctrl+Z)">↶</button>
+  <button data-cb="fit" title="Back to the latest candles">⇥</button>
+  <button data-cb="full" title="Full screen">⛶</button>
+  <button data-cb="shot" title="Save a picture of the chart">📷</button>`;
+chartEl.parentElement.appendChild(chartBar);
+chartBar.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const b = e.target.closest("button"); if (!b) return;
+  const menu = chartBar.querySelector(".cb-menu");
+  if (b.dataset.cb === "tf") { menu.classList.toggle("hidden"); return; }
+  menu.classList.add("hidden");
+  if (b.dataset.tfmin) document.querySelector(`#tf button[data-tf="${b.dataset.tfmin}"]`)?.click();
+  else if (b.dataset.cb === "ind") $("ind-btn").click();
+  else if (b.dataset.cb === "undo") drawing.undo();
+  else if (b.dataset.cb === "fit") { chart.priceScale("right").applyOptions({ autoScale: true }); chart.timeScale().scrollToRealTime(); }
+  else if (b.dataset.cb === "full") {
+    const el = chartEl.parentElement;
+    if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen?.().catch(() => toast("Full screen isn't available here"));
+  } else if (b.dataset.cb === "shot") {
+    const a = document.createElement("a");
+    a.href = chart.takeScreenshot().toDataURL("image/png");
+    a.download = `${state.symbol}-${new Date().toISOString().slice(0, 16).replace(":", "")}.png`;
+    a.click();
+  }
+});
+document.addEventListener("click", () => chartBar.querySelector(".cb-menu").classList.add("hidden"));
+function syncChartBar() { $("cb-tf-label").textContent = tfLabel(state.displayMin); }
+
 // ------------------------------------------------------------------ data loading
+
+// On 5m / 1D / 1W charts, fold each live price into the shown candle (and refresh 5m candles).
+let viewBusy = false;
+async function updateViewBar(c) {
+  const v = state.view;
+  if (!v || v.symbol !== state.symbol || v.min !== state.displayMin) {
+    // The 5m candles didn't load (say the laptop was busy): keep trying instead of showing 15m ones.
+    loadView().then(() => { if (state.view?.min === state.displayMin) renderChart(true); });
+    return;
+  }
+  if (state.displayMin === 5 && !viewBusy) {
+    viewBusy = true;
+    try {
+      const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(v.symbol)}&timeframe=5min&limit=3`);
+      for (const n of candles) { const i = v.candles.findIndex((x) => x.time === n.time); if (i >= 0) v.candles[i] = n; else if (n.time > v.candles.at(-1).time) v.candles.push(n); }
+      showBar(v.candles.at(-1));
+    } catch { /* next time */ }
+    viewBusy = false;
+    return;
+  }
+  const last = v.candles.at(-1);
+  if (!last) return;
+  last.close = c.close; last.high = Math.max(last.high, c.high); last.low = Math.min(last.low, c.low);
+  showBar(last);
+}
 
 function onLiveBar(c, closedPrev) {
   if (state.replay) return;
@@ -153,9 +486,11 @@ function onLiveBar(c, closedPrev) {
   else if (!last || c.time > last.time) state.candles.push(c);
   else return;
   state.allCandles = state.candles;
-  showBar(aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1));
+  if (!VIEW_TF[state.displayMin]) showBar(aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1));
+  else updateViewBar(c);
   account.onBar(c);
   updatePrices();
+  clearTimeout(onLiveBar.ind); onLiveBar.ind = setTimeout(renderIndicators, 500); // keep indicators on the live candle
   if (closedPrev) analyze().then(botOnBarClosed); // a bar closed: re-run the engine
 }
 
@@ -177,18 +512,32 @@ function startLive(symbol, meta) {
     };
     state.ws = ws;
   } else if (meta.source !== "demo" && meta.source !== "csv") {
-    // Other feeds: poll the server (it caches for 30s).
+    // Other feeds: poll the server. MetaTrader runs on the laptop, so ask every 2 seconds; web feeds
+    // are cached on the server for 30 seconds, so asking more often would gain nothing.
+    let busy = false; // a slow answer must not pile up more requests behind it
     state.poll = setInterval(async () => {
-      if (state.replay || state.symbol !== symbol) return;
+      if (busy || document.hidden || state.replay || state.symbol !== symbol) return;
+      busy = true;
       try {
-        const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`);
+        const [{ candles }] = await Promise.all([
+          api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`),
+          refreshQuote(symbol),
+        ]);
         if (state.replay || state.symbol !== symbol) return; // switched market while this poll was in flight
         const before = state.candles.at(-1)?.time;
         candles.forEach((c) => onLiveBar(c, false));
         if (state.candles.at(-1)?.time !== before) analyze().then(botOnBarClosed);
       } catch { /* keep the last data on a failed poll */ }
-    }, 30_000);
+      busy = false;
+    }, meta.source === "mt5" ? 2_000 : 30_000);
   }
+}
+
+// Live bid/ask, so practice trades buy at the ask and sell at the bid like a real account.
+const quotes = {};
+async function refreshQuote(symbol) {
+  try { quotes[symbol] = { ...(await api(`/api/quote?symbol=${encodeURIComponent(symbol)}`)), at: Date.now() }; } catch { /* keep the old one */ }
+  return quotes[symbol];
 }
 
 const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5" };
@@ -199,6 +548,10 @@ async function loadSymbol(symbol) {
   stopLive();
   state.symbol = symbol;
   state.analysis = null;
+  // The first look at a market can take up to half a minute: say so instead of an empty panel.
+  $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…";
+  $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
+  $("votes").innerHTML = `<p class="muted">Working out the signal for ${escapeHtml(symbol)}… The first time a market is opened this can take up to 30 seconds.</p>`;
   state.candles = []; // never price the new market with the old market's candles
   state.allCandles = [];
   renderAccount(); // drop the old market's position lines right away
@@ -218,10 +571,16 @@ async function loadSymbol(symbol) {
   state.meta = meta;
   state.candles = state.allCandles;
   setModeBadge();
+  state.view = null;
+  if (VIEW_TF[state.displayMin]) await loadView();
+  if (state.symbol !== symbol) return;
   renderChart(true);
   renderAccount();
   setupReplayDates();
   startLive(symbol, meta);
+  refreshQuote(symbol).then(updatePrices);
+  drawing.load();
+  loadMaps();
   await analyze();
 }
 
@@ -243,7 +602,9 @@ function setModeBadge() {
 async function analyze() {
   const symbol = state.symbol;
   try {
-    const res = await api("/api/analyze", { symbol, candles: state.allCandles.map(toApi) });
+    // The server already has this market's candles: send only the name (uploading ~6,000 candles from a
+    // phone was the slowest part of opening a market).
+    const res = await api("/api/analyze", { symbol });
     if (state.symbol !== symbol) return; // an older market's answer arriving after a switch
     state.analysis = res;
   } catch (e) {
@@ -255,6 +616,15 @@ async function analyze() {
   updatePrices();
   if (!$("panel").querySelector('[data-panel="desk"]').classList.contains("hidden")) runDesk();
 }
+
+// Exness contract sizes (units per 1 lot), read from MetaTrader. Sizes are shown in lots.
+const CONTRACT = { XAUUSD: 100, XAGUSD: 5000, XPTUSD: 100, USOIL: 1000, UKOIL: 1000, NATGAS: 10000, COPPER: 1,
+  US30: 1, NAS100: 1, SPX500: 1, GER40: 1, BTCUSD: 1, ETHUSD: 1, SOLUSD: 10, XRPUSD: 1, BNBUSD: 10, DOGEUSD: 5000, ADAUSD: 1000, LTCUSD: 1 };
+function contractSize(symbol) {
+  const s = (symbol || "").replace("DEMO:", "");
+  return CONTRACT[s] ?? (/^[A-Z]{6}$/.test(s) ? 100000 : 1);
+}
+const lots = (symbol, volume) => `${fmt(volume / contractSize(symbol), 2)} lots`;
 
 const toApi = (c) => ({ time: new Date(c.time * 1000).toISOString(), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
 
@@ -271,6 +641,7 @@ function renderSignalPanel() {
   pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;
   $("gauge-fill").style.left = `calc(${((sig.score ?? 0) + 1) * 50}% - 2px)`;
 
+  renderAiBox();
   // The detailed breakdown is for the latest bar of the full analysis (live mode).
   const latest = state.replay ? null : state.analysis.latest;
   if (latest) {
@@ -288,6 +659,28 @@ function renderSignalPanel() {
   }
 }
 
+function renderAiBox() {
+  const a = state.analysis;
+  if (!a?.strategy || state.replay) { $("ai-box").innerHTML = ""; return; }
+  const n = a.news || {};
+  const next = n.blocked ?? n.upcoming?.[0];
+  const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  $("ai-box").innerHTML = [
+    `<div><small>In charge on this market</small><b>${a.strategy.name}</b><br><span class="muted">${a.strategy.reason}</span></div>`,
+    a.regime?.now ? `<div><small>Market mood</small>${a.regime.text}</div>` : "",
+    a.ml_score != null ? `<div><small>Learning model</small>Leans <b class="${a.ml_score > 0.1 ? "pos" : a.ml_score < -0.1 ? "neg" : ""}">${a.ml_score > 0.1 ? "up" : a.ml_score < -0.1 ? "down" : "nowhere"}</b> over the next 4 hours (${a.ml_score >= 0 ? "+" : ""}${a.ml_score.toFixed(2)})</div>` : "",
+    next ? `<div><small>${n.blocked ? "News: no new trades now" : "Next big release"}</small>${next.currency} ${next.title}, ${when(next.time)}</div>` : `<div><small>News</small>No high-impact releases in the next 24 hours.</div>`,
+  ].join("");
+  renderStrategyTable();
+}
+
+function renderStrategyTable() {
+  const st = state.analysis?.strategy;
+  if (!st) return;
+  const rows = st.table.map((r) => `<div class="row ${r.variant === st.variant ? "chosen" : ""}"><span>${r.name}</span><span>${r.trades}</span><span class="${r.return_pct >= 0 ? "pos" : "neg"}">${r.return_pct}%</span><span>${r.profit_factor ?? "-"}</span></div>`).join("");
+  $("strategy-table").innerHTML = rows ? `<p class="muted" style="font-size:11px">Each approach traded the same unseen candles${st.tested_from ? ` since ${st.tested_from.slice(0, 10)}` : ""}, with the same stops and risk. The plain rules stay in charge unless another clearly does better. Rechecked every 6 hours.</p><div class="table st-table"><div class="row head"><span>Approach</span><span>Trades</span><span>Return</span><span>PF</span></div>${rows}</div>` : "";
+}
+
 const LABELS = {
   sma_20_50_cross: "SMA 20/50", ema_9_21_cross: "EMA 9/21", price_vs_ema_200: "EMA 200", price_vs_wma_20: "WMA 20",
   hma_21_slope: "Hull MA", dema_21_slope: "DEMA", tema_21_slope: "TEMA", macd_signal_cross: "MACD cross",
@@ -302,7 +695,7 @@ const label = (n) => LABELS[n] ?? n;
 async function runDesk() {
   $("desk-list").innerHTML = `<p class="muted">The analysts are reading the chart...</p>`;
   try {
-    const res = await api("/api/desk", { symbol: state.symbol, candles: state.candles.map(toApi), equity: account.equity() });
+    const res = await api("/api/desk", { symbol: state.symbol, ...(state.replay ? { candles: state.candles.map(toApi) } : {}), equity: account.equity() });
     const cls = { BUY: "v-buy", SELL: "v-sell", WAIT: "v-wait", "STAND ASIDE": "v-stand" }[res.verdict];
     $("desk-verdict").className = `verdict ${cls}`;
     $("desk-verdict").innerHTML = `<small class="muted">Verdict at ${new Date(res.time).toLocaleString()}</small><b>${res.verdict}</b>${res.summary}`;
@@ -339,9 +732,9 @@ function renderPlan(res) {
   const plan = res.plan;
   if (!plan) return;
   currentPlan = plan;
-  line(plan.entry, "#e6edf3", `Plan ${plan.side}`);
-  line(plan.stop_loss, "#f2545b", "Plan SL", LW.LineStyle.Dashed);
-  line(plan.take_profit, "#36d399", "Plan TP", LW.LineStyle.Dashed);
+  line(plan.entry, cssVar("--text"), `Plan ${plan.side}`);
+  line(plan.stop_loss, cssVar("--down"), "Plan SL", LW.LineStyle.Dashed);
+  line(plan.take_profit, cssVar("--up"), "Plan TP", LW.LineStyle.Dashed);
   $("desk-plan").innerHTML = `
     <div class="plan">
       <b class="${plan.side === "BUY" ? "pos" : "neg"}">Proposed ${plan.side}</b>
@@ -349,7 +742,7 @@ function renderPlan(res) {
         <span>Entry</span><b>${fmt(plan.entry, d)}</b>
         <span>Stop loss</span><b class="neg">${fmt(plan.stop_loss, d)}</b>
         <span>Take profit</span><b class="pos">${fmt(plan.take_profit, d)}</b>
-        <span>Size</span><b>${fmt(plan.volume, 2)}</b>
+        <span>Size</span><b>${lots(state.symbol, plan.volume)}</b>
         <span>Risk</span><b>${fmt(plan.risk_cash, 2)} (${plan.reward_risk}R target)</b>
       </div>
       <div class="actions"><button class="accept" id="plan-accept">Accept</button><button id="plan-reject">Reject</button></div>
@@ -362,7 +755,7 @@ function renderPlan(res) {
     account.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by: "you", side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
       stop: plan.stop_loss + shift, target: plan.take_profit + shift, volume: plan.volume, time: state.candles.at(-1).time });
     account.save();
-    toast(`Accepted: ${plan.side} ${fmt(plan.volume, 2)} @ ${fmt(price, d)}`);
+    toast(`Accepted: ${plan.side} ${lots(state.symbol, plan.volume)} @ ${fmt(price, d)}`);
     clearPlan();
     renderAccount();
   };
@@ -394,6 +787,9 @@ let botBusy = false;
 // `joinNow` (when the bot is switched on or the page reopens) acts on the signal already showing,
 // instead of waiting for the next change of signal, which can take hours.
 async function botOnBarClosed(joinNow = false) {
+  // Live trading is done by the always-on bot on the laptop (see the Bot panel). This page-side
+  // bot only trades Replay, where the laptop bot can't follow you back in time.
+  if (!state.replay) return;
   if (!bot.on || !state.candles.length || botBusy) return;
   // One decision at a time: two overlapping runs used to open the same trade twice.
   botBusy = true;
@@ -431,33 +827,51 @@ const account = {
   open: [],
   closed: [],
   prices: {}, // last known price of every market, so positions on other markets are valued correctly
+  alerts: [], // price alerts, watched by the laptop and sent to your phone
+  ntfy: null, // your own ntfy topic for phone notifications (the owner's comes from the laptop)
   price(symbol = state.symbol) {
     if (symbol === state.symbol && state.candles.length) return state.candles.at(-1).close;
     return this.prices[symbol];
   },
   // Each position is valued at its own market's price. Without a known price (or for old positions
   // saved before markets were recorded) it counts at its entry price, so it adds nothing.
-  unrealized(t) { const p = this.price(t.symbol) ?? t.entry; return (p - t.entry) * t.volume * t.dir + 0; },
+  // Candles are bid prices. A long sells back at the bid; a short buys back at the ask (bid + spread).
+  // Profit on a non-dollar market (yen, euros) is turned into dollars with the rate saved at entry.
+  exitPrice(t, bid) { return bid + (t.dir < 0 ? (t.spread || 0) : 0); },
+  pnlAt(t, exit) { return (exit - t.entry) * t.volume * t.dir * (t.usd || 1); },
+  unrealized(t) { const p = this.price(t.symbol); return p == null ? 0 : this.pnlAt(t, this.exitPrice(t, p)); },
   equity() { return this.balance + this.open.reduce((s, t) => s + this.unrealized(t), 0); },
   mark() {
     const p = state.candles.at(-1)?.close;
     if (p && state.symbol && !state.replay) this.prices[state.symbol] = p;
   },
   async trade(side, by = "you") {
-    const price = this.price();
+    const bid = this.price();
     const sig = currentSignal();
-    if (!price || !sig?.atr) { toast("Waiting for data..."); return false; }
+    if (!bid || !sig?.atr) { toast("Waiting for data..."); return false; }
     const dir = side === "BUY" ? 1 : -1;
     const r = state.config.risk;
-    const stopDist = sig.atr * r.stop_atr_multiple;
+    // Like a real account: buy at the ask, sell at the bid. The spread comes from MetaTrader when
+    // it is the source, otherwise a typical spread for the market.
+    const q = state.replay ? quotes[state.symbol] : (await refreshQuote(state.symbol));
+    const spread = q ? Math.max(0, q.ask - q.bid) : 0;
+    const price = dir > 0 ? bid + spread : bid;
+    const mr = { ...r, ...(state.analysis?.risk || {}) }; // this market's stop and target sizes
+    const stopDist = sig.atr * mr.stop_atr_multiple;
     const stop = price - dir * stopDist;
-    const target = price + dir * stopDist * r.reward_risk_ratio;
+    const target = price + dir * stopDist * mr.reward_risk_ratio;
     const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
+    await this.pull(); // pick up trades made on your other device first
     this.sync();
-    const { volume, risk_cash } = await api("/api/risk/size", { equity: this.equity(), entry: price, stop, risk_pct: riskPct });
+    const sized = await api("/api/risk/size", { symbol: state.symbol, equity: this.equity(), entry: price, stop, risk_pct: riskPct });
+    if (sized.too_small) {
+      toast(`Too small: even 0.01 lot risks ${fmt(sized.min_risk, 2)}, more than your ${riskPct}% (${fmt(sized.wanted_risk, 2)}). Raise the risk %.`);
+      return false;
+    }
     this.sync(); // another tab may have traded while the size was being worked out
-    this.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by, side, dir, entry: price, stop, target, volume, time: state.candles.at(-1).time });
-    toast(`${side} ${fmt(volume, 2)} @ ${fmt(price, decimals(price))}, risking ${fmt(risk_cash, 2)}`);
+    this.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by, side, dir, entry: price, stop, target,
+      volume: sized.volume, spread, usd: sized.usd_per_unit, strategy: state.analysis?.strategy?.name, time: state.candles.at(-1).time });
+    toast(`${side} ${lots(state.symbol, sized.volume)} @ ${fmt(price, decimals(price))}, risking ${fmt(sized.risk_cash, 2)}${spread ? `, spread ${fmt(spread, decimals(price))}` : ""}`);
     this.save();
     renderAccount();
     return true;
@@ -467,11 +881,12 @@ const account = {
     const i = this.open.findIndex((t) => t.id === id);
     if (i < 0) return;
     const [t] = this.open.splice(i, 1);
-    price ??= this.price(t.symbol) ?? t.entry;
+    // Without a given price it closes at the market: the bid for a long, the ask for a short.
+    price ??= this.exitPrice(t, this.price(t.symbol) ?? t.entry);
     // Never settle a trade at another market's price (e.g. gold closed at a Nasdaq quote).
-    if (!plausible(t.entry, price)) price = this.price(t.symbol) ?? t.entry;
+    if (!plausible(t.entry, price)) price = this.exitPrice(t, this.price(t.symbol) ?? t.entry);
     if (t.symbol === state.symbol && state.candles.length) time = state.candles.at(-1).time;
-    const pnl = (price - t.entry) * t.volume * t.dir;
+    const pnl = this.pnlAt(t, price);
     this.balance += pnl;
     this.closed.push({ ...t, exit: price, exitTime: time, pnl, reason });
     this.save();
@@ -481,16 +896,26 @@ const account = {
   onBar(bar, symbol = state.symbol) {
     // Same rules as the Python PaperBroker: if stop and target are both inside the bar the stop wins,
     // and a bar that opens beyond the stop fills at the open.
-    for (const t of this.open.filter((t) => t.symbol === symbol)) {
+    // The bot's trades are closed by the laptop, which follows the bot's own stops (and their moves):
+    // judging them here too, on this page's candles, closed AUDUSD at prices it never traded (2026-12-16).
+    for (const t of this.open.filter((t) => t.symbol === symbol && t.by !== "bot")) {
       if (bar.time < t.time) continue; // a bar from before the trade was opened
       // In the bar the trade was opened in, the high and low may have come before the entry,
       // so only the current price counts there.
       const fresh = bar.time === t.time;
-      const high = fresh ? bar.close : bar.high, low = fresh ? bar.close : bar.low;
-      const hitStop = t.dir > 0 ? low <= t.stop : high >= t.stop;
+      const sp = t.dir < 0 ? (t.spread || 0) : 0; // a short is closed at the ask
+      // The candle the trade opened in must contain its entry; if not, these prices came from
+      // another feed (MetaTrader briefly unavailable) and must not close the trade.
+      const slack = 0.25 * Math.abs(t.entry - t.stop) + 2 * (t.spread || 0);
+      if (fresh && (t.entry < bar.low - slack || t.entry > bar.high + slack)) continue;
+      const high = (fresh ? bar.close : bar.high) + sp, low = (fresh ? bar.close : bar.low) + sp, open = bar.open + sp;
+      // A stop moved by profit protection counts only from the moment it moved.
+      const moved = t.stop_at && bar.time <= t.stop_at;
+      const sHigh = moved ? bar.close + sp : high, sLow = moved ? bar.close + sp : low;
+      const hitStop = t.dir > 0 ? sLow <= t.stop : sHigh >= t.stop;
       const hitTarget = t.dir > 0 ? high >= t.target : low <= t.target;
-      const gapped = !fresh && (bar.open - t.stop) * t.dir < 0;
-      if (hitStop) this.close(t.id, gapped ? bar.open : t.stop, "stop loss", bar.time);
+      const gapped = !fresh && (open - t.stop) * t.dir < 0;
+      if (hitStop) this.close(t.id, gapped ? open : t.stop, "stop loss", bar.time);
       else if (hitTarget) this.close(t.id, t.target, "take profit", bar.time);
     }
     renderAccount();
@@ -501,15 +926,84 @@ const account = {
     if (state.replay) return;
     try {
       const s = JSON.parse(localStorage.getItem("apex-account"));
-      if (s) Object.assign(this, { balance: s.balance, open: s.open, closed: s.closed, prices: { ...s.prices, ...this.prices } });
+      if (s) Object.assign(this, { balance: s.balance, open: s.open, closed: s.closed, alerts: s.alerts ?? this.alerts, ntfy: s.ntfy ?? this.ntfy, prices: { ...s.prices, ...this.prices }, rev: Math.max(s.rev ?? 0, this.rev) });
     } catch { /* ignore */ }
   },
-  save() { if (!state.replay) localStorage.setItem("apex-account", JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, prices: this.prices })); },
+  save() {
+    if (state.replay) return;
+    localStorage.setItem("apex-account", this.stored());
+    clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => this.push(), 300);
+  },
+  // The account also lives on the laptop, so your phone and laptop show the same one.
+  rev: 0,
+  shared() { return JSON.stringify([this.balance, this.open, this.closed, this.alerts, this.ntfy]); },
+  stored() { return JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, prices: this.prices, alerts: this.alerts, ntfy: this.ntfy, rev: this.rev }); },
+  adopt(doc) {
+    Object.assign(this, { balance: doc.balance ?? this.start, open: doc.open ?? [], closed: doc.closed ?? [], alerts: doc.alerts ?? [], ntfy: doc.ntfy ?? null,
+      prices: { ...(doc.prices || {}), ...this.prices }, rev: doc.rev });
+    this.ownerNotifications = !!doc.owner_notifications;
+    this.lastPushed = this.shared();
+    localStorage.setItem("apex-account", this.stored());
+    renderAccount();
+    renderSignals();
+  },
+  async push() {
+    if (state.replay) return;
+    const trades = this.shared();
+    if (trades === this.lastPushed) return; // only price marks changed: nothing to share
+    try {
+      const res = await fetch("/api/practice", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: this.stored() });
+      const doc = await res.json();
+      if (res.ok) { this.rev = doc.rev; this.lastPushed = trades; localStorage.setItem("apex-account", this.stored()); }
+      else if (res.status === 409) {
+        // Someone else changed the account first (your other device, or the laptop closing a trade at
+        // its stop). Keep both: their version plus what this device did since.
+        const mine = { open: this.open, closed: this.closed, alerts: this.alerts };
+        this.adopt(doc);
+        if (mergeAccount(this, mine)) { this.lastPushed = null; this.push(); }
+        else toast("Updated with changes from your other device");
+      }
+    } catch { /* offline: the next save or check sends it */ }
+  },
+  async pull() {
+    if (state.replay) return;
+    try {
+      const res = await fetch("/api/practice");
+      const doc = await res.json();
+      if (!res.ok) return;
+      this.ownerNotifications = !!doc.owner_notifications;
+      if (doc.rev > this.rev) this.adopt(doc);
+      else if (doc.rev === 0 && (this.open.length || this.closed.length)) this.push(); // first time: move this browser's account up
+    } catch { /* try again later */ }
+  },
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ }
+    this.rev ??= 0;
     if (repairAccount(this)) this.save();
+    this.pull();
+    setInterval(() => this.pull(), 10_000);
   },
 };
+
+// Combine the server's account with trades this device made or closed that the server hasn't seen.
+function mergeAccount(acct, mine) {
+  const known = new Set([...acct.open, ...acct.closed].map((t) => t.id));
+  const closedIds = new Set(acct.closed.map((t) => t.id));
+  let changed = false;
+  for (const t of mine.closed) {
+    if (closedIds.has(t.id)) continue;
+    acct.open = acct.open.filter((p) => p.id !== t.id);
+    acct.closed.push(t);
+    acct.balance += t.pnl;
+    changed = true;
+  }
+  for (const t of mine.open) if (!known.has(t.id)) { acct.open.push(t); changed = true; }
+  const alertIds = new Set(acct.alerts.map((x) => x.id));
+  for (const x of mine.alerts) if (!alertIds.has(x.id) && !x.deleted) { acct.alerts.push(x); changed = true; }
+  return changed;
+}
 
 // A price more than 25% away from the entry cannot be the same market a few hours later.
 function plausible(entry, price) { return price > 0 && entry > 0 && price / entry < 1.25 && entry / price < 1.25; }
@@ -548,16 +1042,78 @@ function repairAccount(acct) {
 }
 
 let positionLines = [];
+const mapState = { items: [], lines: [] };
+// Open positions are drawn as boxes (risk shaded red, reward shaded green) from the moment they were
+// opened, instead of full-width lines. Only the entry keeps a label on the price axis.
 function drawPositionLines() {
   positionLines.forEach((l) => candleSeries.removePriceLine(l));
   positionLines = [];
   for (const t of account.open.filter((t) => t.symbol === state.symbol)) {
-    const add = (price, color, title) => positionLines.push(candleSeries.createPriceLine({ price, color, title, lineWidth: 2, lineStyle: LW.LineStyle.Solid, axisLabelVisible: true }));
-    add(t.entry, "#7c9cff", `${t.side} ${fmt(t.volume, 2)}`);
-    add(t.stop, "#f2545b", "SL");
-    add(t.target, "#36d399", "TP");
+    positionLines.push(candleSeries.createPriceLine({ price: t.entry, color: cssVar("--accent"), lineVisible: false, axisLabelVisible: true, title: "" }));
   }
+  drawBoxes();
 }
+
+const boxLayer = document.createElement("div");
+boxLayer.className = "box-layer";
+chartEl.appendChild(boxLayer);
+function drawBoxes() {
+  const pane = chart.panes()[0];
+  const ts = chart.timeScale();
+  const W = ts.width(), H = pane?.getHeight() ?? chartEl.clientHeight;
+  boxLayer.style.width = `${W}px`;
+  boxLayer.style.height = `${H}px`;
+  const vb = viewBars();
+  const xOf = (time) => {
+    const bt = barStart(time, vb);
+    const x = bt == null ? null : ts.timeToCoordinate(bt);
+    if (x != null) return x;
+    const first = state.candles[0]?.time;
+    return first != null && time < first ? 0 : null;
+  };
+  const yOf = (p) => candleSeries.priceToCoordinate(p);
+  const f = (p) => fmt(p, decimals(p));
+  const html = [];
+  const box = (x, y1, y2, cls, label) => {
+    if (x == null || y1 == null || y2 == null) return;
+    const top = Math.min(y1, y2), h = Math.max(2, Math.abs(y2 - y1)), left = Math.max(0, x);
+    if (left >= W) return;
+    const far = y2 < y1 ? "far-top" : "far-bottom"; // label at the end away from the entry
+    html.push(`<div class="pbox ${cls} ${far}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
+  };
+  // the latest map's zone
+  const m = mapState.items[0];
+  if (m && !state.replay && m.symbol === state.symbol) {
+    box(xOf(Date.parse(m.time) / 1000), yOf(m.zone.high), yOf(m.zone.low), m.zone.side === "sell" ? "zone-sell" : "zone-buy", `${m.zone.side === "sell" ? "Sell-side" : "Buy-side"} zone`);
+  }
+  const mine = account.open.filter((t) => t.symbol === state.symbol);
+  // The newest position gets the full risk/reward box; older ones on this market only a thin entry line,
+  // so several trades don't bury the chart.
+  const entry = (t, label, cls = "") => {
+    const x = xOf(t.time), ye = yOf(t.entry);
+    if (x != null && ye != null && x < W) html.push(`<div class="pentry ${cls}" style="left:${Math.max(0, x)}px;top:${ye}px;width:${W - Math.max(0, x)}px">${label ? `<span>${label}</span>` : ""}</div>`);
+  };
+  mine.slice(0, -1).forEach((t) => entry(t, "", "old"));
+  const t = mine.at(-1);
+  if (t) {
+    const x = xOf(t.time);
+    const r = Math.abs(t.target - t.entry) / Math.abs(t.entry - t.stop);
+    box(x, yOf(t.entry), yOf(t.stop), "risk", `SL ${f(t.stop)}`);
+    box(x, yOf(t.entry), yOf(t.target), "reward", `TP ${f(t.target)} · ${r.toFixed(1)}R`);
+    const total = mine.reduce((a, p) => a + p.volume / contractSize(p.symbol), 0);
+    entry(t, mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`);
+  }
+  // price alerts on this market: a thin dashed line with a bell
+  for (const x of account.alerts.filter((x) => x.symbol === state.symbol && !x.triggered)) {
+    const y = yOf(x.price);
+    if (y != null) html.push(`<div class="palert" style="top:${y}px;width:${W}px"><span>🔔 ${f(x.price)}${x.note ? ` · ${escapeHtml(x.note)}` : ""}</span></div>`);
+  }
+  boxLayer.innerHTML = html.join("");
+}
+chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawBoxes));
+new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
+// The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.
+setInterval(() => { if (!document.hidden) drawBoxes(); }, 250);
 
 const marketName = (symbol) => (symbol ? symbol.replace("DEMO:", "") : "?");
 
@@ -578,26 +1134,152 @@ function renderAccount() {
   ].map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
   $("positions").innerHTML = account.open.length ? account.open.map((t) => {
     const u = account.unrealized(t);
-    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${fmt(t.volume, 2)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
+    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
   }).join("") : `<p class="muted">No open positions.</p>`;
-  $("history").innerHTML = account.closed.slice(-10).reverse().map((t) =>
-    `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b> ${t.by ? `${t.by === "bot" ? "bot" : "you"} · ` : ""}${t.reason === "manual" ? "closed" : t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
+  renderAlerts();
+  announceAlerts();
+  if (!document.activeElement?.dataset?.noteText && document.activeElement?.id !== "ntfy-topic") renderJournal();
 }
+
+// ------------------------------------------------------------------ price alerts
+
+function addAlert(symbol, price, note = "") {
+  const now = account.price(symbol) ?? price;
+  account.alerts.push({ id: crypto.randomUUID().slice(0, 6), symbol, price, dir: price >= now ? "above" : "below", note: note.slice(0, 60), created: Math.floor(Date.now() / 1000) });
+  account.save();
+  renderAccount();
+  drawBoxes();
+  toast(`Alert set: ${marketName(symbol)} ${price >= now ? "rises to" : "falls to"} ${fmt(price, decimals(price))}`);
+}
+function renderAlerts() {
+  const list = [...account.alerts].sort((x, y) => (x.triggered ? 1 : 0) - (y.triggered ? 1 : 0) || y.created - x.created);
+  $("alerts").innerHTML = list.map((x) => `<div class="alert-row ${x.triggered ? "done" : ""}">
+      <span>${x.triggered ? "✓" : "🔔"}</span>
+      <span class="grow"><b>${marketName(x.symbol)}</b> ${x.dir === "above" ? "rises to" : "falls to"} ${fmt(x.price, decimals(x.price))}${x.note ? ` <span class="muted">· ${escapeHtml(x.note)}</span>` : ""}
+      ${x.triggered ? `<br><small class="muted">reached ${new Date(x.triggered * 1000).toLocaleString()}</small>` : ""}</span>
+      <button data-alert-del="${x.id}" aria-label="Delete alert">✕</button></div>`).join("") || `<p class="muted">No alerts.</p>`;
+  if (document.activeElement?.id === "ntfy-topic") return; // don't wipe what is being typed
+  const owner = account.ownerNotifications && !account.ntfy;
+  $("ntfy-box").innerHTML = `<div class="ntfy">${owner
+    ? "📱 Alerts and stop/target closes go to your phone through the APEX ntfy topic set up on the laptop."
+    : `📱 To get these on your phone: install the free <b>ntfy</b> app, subscribe to a topic name only you know, and type it here.<input id="ntfy-topic" placeholder="your-secret-topic" value="${escapeHtml(account.ntfy || "")}">`}</div>`;
+}
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+$("alert-add").addEventListener("click", () => {
+  const p = parseFloat($("alert-price").value);
+  if (!(p > 0)) { toast("Type a price first"); return; }
+  addAlert(state.symbol, p, $("alert-note").value);
+  $("alert-price").value = ""; $("alert-note").value = "";
+});
+$("alerts").addEventListener("click", (e) => {
+  const id = e.target.closest("[data-alert-del]")?.dataset.alertDel;
+  if (!id) return;
+  account.alerts = account.alerts.filter((x) => x.id !== id);
+  account.save(); renderAccount(); drawBoxes();
+});
+$("ntfy-box").addEventListener("change", (e) => {
+  if (e.target.id !== "ntfy-topic") return;
+  account.ntfy = e.target.value.trim().replace(/[^\w-]/g, "") || null;
+  account.save();
+  toast(account.ntfy ? "Phone notifications on" : "Phone notifications off");
+});
+// The laptop marks alerts as reached; tell this page too when it is open.
+let seenTriggered = null;
+function announceAlerts() {
+  const done = account.alerts.filter((x) => x.triggered).map((x) => x.id);
+  if (seenTriggered) for (const x of account.alerts) if (x.triggered && !seenTriggered.has(x.id)) toast(`🔔 ${marketName(x.symbol)} reached ${fmt(x.price, decimals(x.price))}`);
+  seenTriggered = new Set(done);
+}
+
+// ------------------------------------------------------------------ journal
+
+const journalState = { days: 30, noteOpen: null };
+function stats(trades) {
+  const n = trades.length, wins = trades.filter((t) => t.pnl > 0);
+  const gross = wins.reduce((s, t) => s + t.pnl, 0), loss = -trades.filter((t) => t.pnl <= 0).reduce((s, t) => s + t.pnl, 0);
+  const rs = trades.map((t) => { const risk = Math.abs(t.entry - t.stop) * t.volume * (t.usd || 1); return risk ? t.pnl / risk : 0; });
+  return { n, win: n ? Math.round((100 * wins.length) / n) : null, pnl: gross - loss, pf: loss ? gross / loss : gross ? Infinity : null, r: n ? rs.reduce((s, x) => s + x, 0) / n : null };
+}
+function statRows(groups) {
+  return Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([k, list]) => {
+    const s = stats(list);
+    return `<tr><td>${k}</td><td class="n">${s.n}</td><td class="n">${s.win}%</td><td class="n ${s.pnl >= 0 ? "pos" : "neg"}">${fmt(s.pnl, 0)}</td><td class="n">${s.r?.toFixed(2)}R</td></tr>`;
+  }).join("");
+}
+function group(list, key) { const g = {}; for (const t of list) (g[key(t)] ??= []).push(t); return g; }
+function renderJournal() {
+  const since = journalState.days ? Date.now() / 1000 - journalState.days * 86400 : 0;
+  const list = account.closed.filter((t) => !t.voided && (t.exitTime ?? t.time) >= since);
+  const s = stats(list);
+  const best = list.reduce((b, t) => (!b || t.pnl > b.pnl ? t : b), null), worst = list.reduce((b, t) => (!b || t.pnl < b.pnl ? t : b), null);
+  const head = `<table class="j-table"><tr><th></th><th class="n">Trades</th><th class="n">Won</th><th class="n">P&L</th><th class="n">Avg</th></tr>`;
+  const hourName = (h) => `${String(h).padStart(2, "0")}:00–${String((h + 3) % 24).padStart(2, "0")}:00`;
+  $("journal").innerHTML = list.length ? `
+    <div class="j-cards">
+      <div><small>Trades</small><b>${s.n}</b></div>
+      <div><small>Won</small><b>${s.win}%</b></div>
+      <div><small>P&L</small><b class="${s.pnl >= 0 ? "pos" : "neg"}">${fmt(s.pnl, 0)}</b></div>
+      <div><small>Profit factor</small><b>${s.pf === Infinity ? "∞" : s.pf?.toFixed(2) ?? "-"}</b></div>
+      <div><small>Average</small><b>${s.r?.toFixed(2)}R</b></div>
+      <div><small>Best / worst</small><b><span class="pos">${fmt(best.pnl, 0)}</span> / <span class="neg">${fmt(worst.pnl, 0)}</span></b></div>
+    </div>
+    <div class="j-sub">By market</div>${head}${statRows(group(list, (t) => marketName(t.symbol)))}</table>
+    <div class="j-sub">By time of day (your clock, when the trade opened)</div>${head}${statRows(group(list, (t) => hourName(Math.floor(new Date(t.time * 1000).getHours() / 3) * 3)))}</table>
+    <div class="j-sub">By who traded and how</div>${head}${statRows(group(list, (t) => `${t.by === "bot" ? "Bot" : "You"}${t.strategy ? ` · ${t.strategy}` : ""}`))}</table>
+    <div class="j-sub">By how it ended</div>${head}${statRows(group(list, (t) => t.reason === "manual" ? "closed by you" : t.reason))}</table>`
+    : `<p class="muted">No closed trades in this period.</p>`;
+  $("history").innerHTML = list.slice(-40).reverse().map((t) => {
+    const open = journalState.noteOpen === t.id;
+    return `<div class="trade-row"><div class="top"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b>
+      <span class="grow"><b>${marketName(t.symbol)}</b> ${lots(t.symbol, t.volume)} · ${t.by === "bot" ? "bot" : "you"} · ${t.reason === "manual" ? "closed" : t.reason}</span>
+      <span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span></div>
+      <div class="meta">${new Date(t.time * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} · ${fmt(t.entry, decimals(t.entry))} → ${fmt(t.exit, decimals(t.exit))}
+        <button class="ghost note-btn" data-note="${t.id}">${t.note ? "✎ note" : "+ note"}</button></div>
+      ${t.note && !open ? `<div class="meta">📝 ${escapeHtml(t.note)}</div>` : ""}
+      ${open ? `<textarea data-note-text="${t.id}" placeholder="Why you took it, what you'd do differently...">${escapeHtml(t.note || "")}</textarea>` : ""}</div>`;
+  }).join("") || `<p class="muted">No trades yet.</p>`;
+}
+$("j-range").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  journalState.days = +b.dataset.days;
+  $("j-range").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  renderJournal();
+});
+$("history").addEventListener("click", (e) => {
+  const id = e.target.closest("[data-note]")?.dataset.note; if (!id) return;
+  journalState.noteOpen = journalState.noteOpen === id ? null : id;
+  renderJournal();
+  document.querySelector(`[data-note-text="${id}"]`)?.focus();
+});
+$("history").addEventListener("change", (e) => {
+  const id = e.target.dataset.noteText; if (!id) return;
+  const t = account.closed.find((x) => x.id === id); if (!t) return;
+  t.note = e.target.value.trim().slice(0, 500);
+  journalState.noteOpen = null;
+  account.save(); renderJournal();
+});
 
 // Positions on markets that aren't on screen still need their stops and targets watched,
 // and their profit valued at a fresh price.
+// While no page was open (phone locked, laptop asleep) nothing watched the stops, so the first round
+// after opening catches up on every candle since each trade was opened, on every market.
+let caughtUp = false;
 async function watchOtherMarkets() {
   if (state.replay) return;
-  const symbols = [...new Set(account.open.map((t) => t.symbol).filter((s) => s && s !== state.symbol))];
+  const all = !caughtUp;
+  const symbols = [...new Set(account.open.map((t) => t.symbol).filter((s) => s && (all || s !== state.symbol)))];
   for (const symbol of symbols) {
     try {
-      const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`);
-      if (state.replay || symbol === state.symbol || !candles.length) continue;
-      account.prices[symbol] = candles.at(-1).close;
+      const oldest = Math.min(...account.open.filter((t) => t.symbol === symbol).map((t) => t.time));
+      const limit = all ? Math.min(2000, Math.ceil((Date.now() / 1000 - oldest) / (BASE_MIN * 60)) + 2) : 3;
+      const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=${Math.max(3, limit)}`);
+      if (state.replay || (!all && symbol === state.symbol) || !candles.length) continue;
+      if (symbol !== state.symbol) account.prices[symbol] = candles.at(-1).close;
       for (const c of candles) account.onBar(c, symbol);
       account.save();
     } catch { /* try again on the next round */ }
   }
+  caughtUp = true;
   renderAccount();
 }
 
@@ -613,12 +1295,15 @@ function updatePrices() {
   if (!p) return;
   account.mark();
   const d = decimals(p);
+  const q = quotes[state.symbol];
+  const spread = q && !state.replay ? Math.max(0, q.ask - q.bid) : 0;
   $("bid").textContent = fmt(p, d);
-  $("ask").textContent = fmt(p, d);
+  $("ask").textContent = fmt(p + spread, d);
   const sig = currentSignal();
   if (sig?.atr && state.config) {
-    const dist = sig.atr * state.config.risk.stop_atr_multiple;
-    $("sltp").textContent = `SL ${fmt(dist, d)} · TP ${fmt(dist * state.config.risk.reward_risk_ratio, d)} away`;
+    const mr = { ...state.config.risk, ...(state.analysis?.risk || {}) };
+    const dist = sig.atr * mr.stop_atr_multiple;
+    $("sltp").textContent = `SL ${fmt(dist, d)} · TP ${fmt(dist * mr.reward_risk_ratio, d)} away`;
   }
   renderAccount();
 }
@@ -717,8 +1402,8 @@ async function runBacktest() {
       cell("Avg win", fmt(m.avg_win, 2), "pos"), cell("Avg loss", fmt(m.avg_loss, 2), "neg"),
     ].join("") + (m.halted_reason ? `<div style="grid-column: span 2"><small>Loss protection</small><b class="neg">${m.halted_reason}</b></div>` : "");
     if (!equityChart) {
-      equityChart = LW.createChart($("bt-equity"), { autoSize: true, layout: { background: { color: "#121821" }, textColor: "#8b98a8", attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: "#1b2430" } }, timeScale: { visible: false, minBarSpacing: 0.01 }, rightPriceScale: { borderVisible: false } });
-      equityChart.line = equityChart.addSeries(LW.AreaSeries, { lineColor: "#7c9cff", topColor: "rgba(124,156,255,.35)", bottomColor: "rgba(124,156,255,0)", lineWidth: 2 });
+      equityChart = LW.createChart($("bt-equity"), { autoSize: true, layout: { background: { color: cssVar("--surface") }, textColor: cssVar("--muted"), attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: cssVar("--line") } }, timeScale: { visible: false, minBarSpacing: 0.01 }, rightPriceScale: { borderVisible: false } });
+      equityChart.line = equityChart.addSeries(LW.AreaSeries, { lineColor: cssVar("--accent"), topColor: tint("--accent", .35), bottomColor: tint("--accent", 0), lineWidth: 2 });
     }
     equityChart.line.setData(res.equity);
     requestAnimationFrame(() => equityChart.timeScale().fitContent());
@@ -788,27 +1473,90 @@ document.querySelectorAll(".rail button").forEach((b) => b.addEventListener("cli
 document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("#tf button").forEach((x) => x.classList.toggle("on", x === b));
   state.displayMin = +b.dataset.tf;
-  renderChart(true);
+  localStorage.setItem("apex-tf", state.displayMin);
+  syncChartBar();
+  if (VIEW_TF[state.displayMin] && !state.replay) loadView().then(() => renderChart(true));
+  else renderChart(true);
 }));
 $("symbol").addEventListener("change", (e) => { localStorage.setItem("apex-symbol", e.target.value); loadSymbol(e.target.value); });
-$("buy").addEventListener("click", () => account.trade("BUY"));
-$("sell").addEventListener("click", () => account.trade("SELL"));
+// One tap, one trade: a double tap (or a slow answer) must not open the same trade twice.
+let trading = false;
+async function tapTrade(side) {
+  if (trading) return;
+  trading = true;
+  $("buy").disabled = $("sell").disabled = true;
+  try { await account.trade(side); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
+}
+$("buy").addEventListener("click", () => tapTrade("BUY"));
+$("sell").addEventListener("click", () => tapTrade("SELL"));
 $("risk-up").addEventListener("click", () => ($("risk").value = Math.min(2, +$("risk").value + 0.1).toFixed(1)));
 $("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, +$("risk").value - 0.1).toFixed(1)));
 $("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); });
 $("acct-reset").addEventListener("click", () => account.reset());
 $("desk-run").addEventListener("click", runDesk);
-function setBot(on, { quiet = false } = {}) {
-  bot.on = on;
-  localStorage.setItem("apex-bot", on ? "on" : "off"); // stays on after a reload or when the phone wakes up
-  document.querySelectorAll("#bot-mode button").forEach((x) => x.classList.toggle("on", (x.dataset.mode === "on") === on));
-  $("bot-state").textContent = on ? "ON" : "OFF";
-  $("bot-state").className = on ? "bot-state on" : "bot-state";
-  if (quiet) return;
-  toast(on ? "Auto-trader on (practice account)" : "Auto-trader off");
-  botLog(on ? "Auto-trader switched on." : "Auto-trader switched off.");
-  if (on) botOnBarClosed(true);
+// ------------------------------------------------------------------ always-on bot (runs on the laptop)
+
+const serverBot = { state: null, symbols: [] };
+async function loadBot() {
+  try {
+    serverBot.state = await api("/api/bot");
+    bot.on = serverBot.state.enabled;
+    renderBot();
+  } catch { /* keep the last view */ }
 }
+async function postBot(body) {
+  try {
+    serverBot.state = await api("/api/bot", body);
+    bot.on = serverBot.state.enabled;
+    renderBot();
+  } catch (e) { toast(e.message); }
+}
+function setBot(on) {
+  postBot({ enabled: on }).then(() => toast(on ? "Auto-trader on (practice money, runs on the laptop)" : "Auto-trader off"));
+}
+function renderBot() {
+  const s = serverBot.state;
+  if (!s) return;
+  // Only the owner may change the bot: everyone else sees it read-only.
+  const locked = s.can_control === false;
+  $("bot-locked").classList.toggle("hidden", !locked);
+  document.querySelector('[data-panel="bot"]').classList.toggle("read-only", locked);
+  document.querySelectorAll("#bot-mode button").forEach((x) => x.classList.toggle("on", (x.dataset.mode === "on") === s.enabled));
+  $("bot-state").textContent = s.enabled ? "ON" : "OFF";
+  $("bot-state").className = s.enabled ? "bot-state on" : "bot-state";
+  if (document.activeElement !== $("bot-risk")) $("bot-risk").value = s.risk_pct;
+  $("bot-protect").checked = s.protect !== false;
+  $("bot-protect").disabled = locked;
+  const chosen = new Set(s.symbols);
+  const live = serverBot.symbols.filter((m) => !m.symbol.startsWith("DEMO:") && m.category !== "Your files");
+  $("bot-markets").innerHTML = live.map((m) => `<label title="${m.name}"><input type="checkbox" value="${m.symbol}" ${chosen.has(m.symbol) ? "checked" : ""} ${locked ? "disabled" : ""}/>${m.symbol}</label>`).join("");
+  $("bot-risk").disabled = locked;
+  $("bot-acct").innerHTML = [["Balance", fmt(s.balance, 2)], ["Equity", fmt(s.equity, 2)],
+    ["Closed P&L", fmt(s.closed_pnl, 2), s.closed_pnl >= 0 ? "pos" : "neg"], ["Win rate", s.win_rate_pct == null ? "-" : `${s.win_rate_pct}%`]]
+    .map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
+  $("bot-status").innerHTML = s.symbols.map((sym) => {
+    const m = s.markets[sym] || {};
+    const sig = m.signal ?? "-";
+    const note = m.error ? `<span class="neg">${m.error}</span>` : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
+    return `<div class="row"><b>${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
+  }).join("") || `<p class="muted">Pick at least one market.</p>`;
+  $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
+  $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
+  if (!state.replay) $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
+  $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
+}
+$("bot-markets").addEventListener("change", () => postBot({ symbols: [...document.querySelectorAll("#bot-markets input:checked")].map((i) => i.value) }));
+$("bot-risk").addEventListener("change", (e) => postBot({ risk_pct: +e.target.value || 1 }));
+$("bot-positions").addEventListener("click", async (e) => {
+  const id = e.target.dataset.botClose;
+  if (!id) return;
+  try { serverBot.state = await api(`/api/bot/positions/${id}/close`, {}); renderBot(); } catch (err) { toast(err.message); }
+});
+$("bot-reset").addEventListener("click", async () => {
+  if (!confirm("Reset the bot's practice account to 10,000? Its trades and history are cleared.")) return;
+  serverBot.state = await api("/api/bot/reset", {});
+  renderBot();
+});
 document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener("click", () => setBot(b.dataset.mode === "on")));
 $("bt-run").addEventListener("click", runBacktest);
 $("panel-close").addEventListener("click", closePanel);
@@ -819,18 +1567,120 @@ $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay(
 $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
 $("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
 $("rb-exit").addEventListener("click", () => exitReplay());
-$("tool-line").addEventListener("click", () => { state.lineTool = !state.lineTool; $("tool-line").classList.toggle("on", state.lineTool); });
-$("tool-clear").addEventListener("click", () => { state.userLines.forEach((l) => candleSeries.removePriceLine(l)); state.userLines = []; });
 document.addEventListener("keydown", (e) => {
   if (!state.replay || e.target.tagName === "INPUT") return;
   if (e.key === "ArrowRight") { pauseReplay(); replayStep(); }
   if (e.key === " ") { e.preventDefault(); state.replay.timer ? pauseReplay() : playReplay(); }
 });
 
+// ------------------------------------------------------------------ maps (zones to watch, every 4 hours)
+
+const OUTCOME = { held: "Held", broke: "Broke", reached: "Reached", "not reached": "Not reached" };
+async function loadMaps() {
+  if (state.replay) return;
+  try {
+    const { maps, score } = await api(`/api/maps?symbol=${encodeURIComponent(state.symbol)}`);
+    mapState.items = maps;
+    const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "-");
+    $("map-score").innerHTML = !score.graded ? `<p class="muted" style="grid-column:1/-1;font-size:11px;margin:0">Scores appear once maps are a day old.</p>` : [["Maps checked", score.graded], ["Zone reached", pct(score.reached, score.graded)],
+      ["Held after reaching", pct(score.held, score.reached)], ["Broke through", pct(score.broke, score.reached)]]
+      .map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("");
+    const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    drawMapZone();
+    if (mapState.open && maps.some((m) => m.id === mapState.open)) return openMap(mapState.open);
+    mapState.open = null;
+    $("map-list").innerHTML = maps.map((m, i) => {
+      const o = m.outcome?.status;
+      const tag = i === 0 && !o ? `<span class="tag held">Active</span>` : o ? `<span class="tag ${o === "held" ? "held" : o === "broke" ? "broke" : "wait"}">${OUTCOME[o]}</span>` : `<span class="tag wait">Open</span>`;
+      return `<div class="map" data-map="${m.id}"><div class="meta"><span>Map · ${when(m.time)} · leans ${m.lean === "sell" ? "down" : "up"}</span>${tag}</div>${m.text}${m.targets ? `<div class="more">Open the map ›</div>` : ""}</div>`;
+    }).join("") || `<p class="muted">No maps for this market yet. Tap "Map now" or wait for the next 4-hour mark.</p>`;
+    drawMapZone();
+  } catch { /* try again later */ }
+}
+function drawMapZone() {
+  mapState.lines.forEach((l) => candleSeries.removePriceLine(l));
+  mapState.lines = [];
+  drawBoxes();
+}
+
+// A map's own page: a snapshot of the chart when it was written, the plan in words, and the levels.
+function mapChart(m) {
+  const W = 340, H = 210, padR = 52, bars = m.bars || [];
+  if (!bars.length) return "";
+  const levels = [m.zone.low, m.zone.high, m.invalidation, m.price, ...m.targets.map((t) => t.price)];
+  let lo = Math.min(...bars.map((b) => b[3]), ...levels), hi = Math.max(...bars.map((b) => b[2]), ...levels);
+  const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  const y = (p) => ((hi - p) / (hi - lo)) * H;
+  const bw = (W - padR) / bars.length;
+  const f = (p) => fmt(p, m.digits ?? decimals(p));
+  const candles = bars.map(([, o, h, l, c], i) => {
+    const x = i * bw + bw / 2, up = c >= o, col = up ? cssVar("--up") : cssVar("--down");
+    return `<line x1="${x}" x2="${x}" y1="${y(h)}" y2="${y(l)}" stroke="${col}" stroke-width="1"/><rect x="${x - bw * 0.35}" y="${y(Math.max(o, c))}" width="${bw * 0.7}" height="${Math.max(1, Math.abs(y(o) - y(c)))}" fill="${col}"/>`;
+  }).join("");
+  const sell = m.zone.side === "sell", zc = sell ? "242,84,91" : "54,211,153";
+  const x0 = (W - padR) * 0.62;
+  // Labels never overlap: each one is pushed down until it clears the one above it.
+  const used = { left: [], right: [] };
+  const slot = (side, want) => { let yy = want; for (const u of used[side].sort((a, b) => a - b)) if (Math.abs(yy - u) < 10) yy = u + 10; used[side].push(yy); return yy; };
+  const line = (p, color, label, dash) => `<line x1="${x0}" x2="${W - padR}" y1="${y(p)}" y2="${y(p)}" stroke="${color}" stroke-dasharray="${dash}"/>${label ? `<text x="${x0 - 3}" y="${slot("left", y(p) + 3)}" fill="${color}" font-size="8.5" text-anchor="end">${label}</text>` : ""}<text x="${W - padR + 4}" y="${slot("right", y(p) + 3)}" fill="${color}" font-size="8.5">${f(p)}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" class="map-chart">${candles}
+    <rect x="${x0}" y="${y(m.zone.high)}" width="${W - padR - x0}" height="${Math.max(2, y(m.zone.low) - y(m.zone.high))}" fill="rgba(${zc},.18)" stroke="rgba(${zc},.8)"/>
+    <text x="${x0 - 3}" y="${slot("left", (y(m.zone.low) + y(m.zone.high)) / 2 + 3)}" fill="rgb(${zc})" font-size="8.5" text-anchor="end">${sell ? "Sell-side" : "Buy-side"} zone</text>
+    ${line(m.invalidation, "#c9a227", "Invalidation", "4 3")}
+    ${line(m.price, cssVar("--accent"), "Price then", "1 0")}
+    ${m.targets.map((t, i) => line(t.price, cssVar("--muted"), i ? `Next target · ${t.r}R` : `Liquidity target · ${t.r}R`, "1 3")).join("")}
+  </svg>`;
+}
+function openMap(id) {
+  const m = mapState.items.find((x) => x.id === id);
+  if (!m?.targets) return;
+  const f = (p) => fmt(p, m.digits ?? decimals(p));
+  const sell = m.zone.side === "sell", z = `${f(m.zone.low)}–${f(m.zone.high)}`;
+  const above = m.price > m.zone.high, below = m.price < m.zone.low;
+  const sideNote = sell
+    ? (above ? `Price ${f(m.price)} was already above the zone, so a sell only makes sense if price comes back down into it and stalls there.` : `Price ${f(m.price)} was under the zone, so this waits for a rally up into it first. Selling before then is guessing.`)
+    : (below ? `Price ${f(m.price)} was already below the zone, so a buy only makes sense if price climbs back into it and holds.` : `Price ${f(m.price)} was above the zone, so this waits for a dip into it first. Buying before then is guessing.`);
+  const o = m.outcome?.status;
+  const result = o === "held" ? "It worked: price reached the zone, turned, and hit the first target before the invalidation."
+    : o === "broke" ? "It failed: price reached the zone and then went through the invalidation level."
+    : o === "not reached" ? "Price never came back to the zone within a day, so there was no trade."
+    : o === "reached" ? "Price reached the zone but hit neither the target nor the invalidation within a day."
+    : "Still open. Price hasn't settled it yet.";
+  $("map-list").innerHTML = `<div class="map-detail">
+    <button class="ghost small" id="map-back">‹ All maps</button>
+    <h3 class="map-title">${m.text}</h3>
+    ${mapChart(m)}
+    <p class="muted" style="font-size:11px">${new Date(m.time).toLocaleString()} · ${m.strategy} leaned ${sell ? "down" : "up"} (score ${m.score >= 0 ? "+" : ""}${m.score})</p>
+    <h4>Where price stood</h4>
+    <p>${sideNote}</p>
+    <h4>A good entry</h4>
+    <p>Let price come to <b>${z}</b> and show that ${sell ? "sellers" : "buyers"} still defend it: a candle that pokes into the zone and closes back ${sell ? "below" : "above"} it. That's a <b>retest that holds</b>. Chasing a candle that has already left the zone isn't. If you miss it, wait for the next return to the zone.</p>
+    <h4>When the idea is wrong</h4>
+    <p>It's over if price holds ${sell ? "above" : "below"} <b>${f(m.invalidation)}</b>. That means ${sell ? "buyers" : "sellers"} took the zone, so step aside and wait for a new map.</p>
+    <h4>How it turned out</h4>
+    <p>${result}</p>
+    <div class="table map-levels">
+      <div class="row"><span>Timeframes</span><b>${m.timeframes}</b></div>
+      <div class="row"><span>Zone</span><b>${z}</b></div>
+      <div class="row"><span>Invalidation</span><b class="neg">${f(m.invalidation)}</b></div>
+      ${m.targets.map((t, i) => `<div class="row"><span>${i ? "Then" : "Target"}</span><b class="pos">${f(t.price)} <small class="muted">${t.r}R</small></b></div>`).join("")}
+    </div>
+  </div>`;
+  $("map-back").addEventListener("click", () => { mapState.open = null; loadMaps(); });
+  mapState.open = id;
+}
+$("map-list").addEventListener("click", (e) => {
+  const card = e.target.closest("[data-map]");
+  if (card) openMap(card.dataset.map);
+});
+$("map-now").addEventListener("click", async () => {
+  try { await api("/api/maps/now", { symbol: state.symbol }); toast("New map ready"); loadMaps(); } catch (e) { toast(e.message); }
+});
+
 (async function init() {
   state.config = await api("/api/config");
   BASE_MIN = Math.round(parseTf(state.config.timeframes[0]));
-  if (BASE_MIN < 15) {
+  if (BASE_MIN < 15 && !document.querySelector(`#tf button[data-tf="${BASE_MIN}"]`)) {
     $("tf").insertAdjacentHTML("afterbegin", `<button data-tf="${BASE_MIN}">${BASE_MIN}m</button>`);
     const b = $("tf").firstElementChild;
     b.addEventListener("click", () => {
@@ -849,12 +1699,88 @@ document.addEventListener("keydown", (e) => {
   const saved = localStorage.getItem("apex-symbol");
   const first = symbols.find((s) => s.symbol === saved)?.symbol ?? "XAUUSD";
   $("symbol").value = first;
+  const savedTf = +localStorage.getItem("apex-tf");
+  if (savedTf && savedTf !== state.displayMin && document.querySelector(`#tf button[data-tf="${savedTf}"]`)) {
+    state.displayMin = savedTf;
+    document.querySelectorAll("#tf button").forEach((x) => x.classList.toggle("on", +x.dataset.tf === savedTf));
+    syncChartBar();
+  }
+  // The bot's real state comes from the laptop straight away, not after the first market's signal is
+  // worked out (which can take a while), so the Bot button never shows OFF while the bot is on.
+  serverBot.symbols = symbols;
+  loadBot();
+  setInterval(loadBot, 20_000);
   await loadSymbol(first);
   watchOtherMarkets();
   setInterval(watchOtherMarkets, 30_000);
-  if (localStorage.getItem("apex-bot") === "on") {
-    setBot(true, { quiet: true });
-    botLog("Auto-trader resumed.");
-    botOnBarClosed(true);
-  }
+  loadMaps();
+  setInterval(loadMaps, 60_000);
 })();
+
+
+// ------------------------------------------------------------------ broker account (owner only)
+
+const live = { s: null };
+async function loadLive() {
+  try { live.s = await api("/api/live"); } catch { $("live-section").classList.add("hidden"); return; }
+  renderLive();
+}
+async function postLive(body, done) {
+  try { live.s = await api("/api/live", body, 1); renderLive(); if (done) toast(done); }
+  catch (e) { toast(e.message); loadLive(); }
+}
+function renderLive() {
+  const s = live.s;
+  if (!s) return;
+  $("live-section").classList.remove("hidden");
+  const time = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  $("live-status").innerHTML = (s.accounts || []).map((a) => {
+    const kind = a.kind === "real" ? '<span class="real">REAL MONEY</span>' : (a.kind || "");
+    const on = a.copy && (a.kind !== "real" || a.allow_real);
+    const money = a.balance != null ? `Balance <b>${fmt(a.balance, 2)}</b> ${a.currency || ""}${a.connected ? ` · Equity <b>${fmt(a.equity, 2)}</b>` : ` <small class="muted">(at ${time(a.seen_at)})</small>`}` : "";
+    return `<div class="live-card" data-login="${a.login}"><b>${a.company || a.broker || ""}</b> · ${a.login} · ${a.server} · ${kind}${a.home ? ' <small class="muted">· chart prices</small>' : ""}<br>${money}
+      <label class="switch-row"><input type="checkbox" data-k="copy" ${a.copy ? "checked" : ""}> Let the bot trade this account</label>
+      ${a.kind === "real" ? `<label class="switch-row"><input type="checkbox" data-k="allow_real" ${a.allow_real ? "checked" : ""}> This is real money: I accept the bot can lose it</label>` : ""}
+      <label class="switch-row"><input type="checkbox" data-k="top_only" ${a.top_only ? "checked" : ""}> Top-tier trades only (gold and NAS100, 60%+ confidence)</label>
+      <label class="switch-row"><input type="checkbox" data-k="smart" ${a.smart ? "checked" : ""}> Smart risk (more on strong signals and gold/NAS100, less on weak ones and after losses)</label>
+      <label class="switch-row">${a.smart ? "Normal risk" : "Risk per trade"} <input type="number" data-k="risk_pct" min="0.1" max="5" step="0.1" value="${a.risk_pct}" style="width:64px"> %</label>
+      <label class="switch-row">Never risk more than <input type="number" data-k="max_risk_pct" min="0.5" max="10" step="0.5" value="${a.max_risk_pct}" style="width:64px"> % on one trade</label>
+      ${a.connected && a.copy ? `<button class="small" data-k="copy_open">Copy the bot's open trades now</button>` : ""}
+      ${a.has_password ? "" : '<small class="bad">No password saved: add it (same details + password) before adding a second account.</small><br>'}
+      <small class="muted">${on ? `The bot is trading this account${a.copying ? ` (${a.copying} open)` : ""}.` : "The bot is not trading this account."}</small>
+      <button class="ghost small" data-k="forget">Remove</button></div>`;
+  }).join("");
+  $("live-log").innerHTML = (s.log || []).map((l) => `<div><small class="muted">${time(l.at)}</small> ${l.msg}</div>`).join("");
+}
+$("live-status").addEventListener("change", (e) => {
+  const card = e.target.closest(".live-card"), k = e.target.dataset.k;
+  if (!card || !k) return;
+  const account = card.dataset.login;
+  if (k === "allow_real" && e.target.checked && !confirm("The bot will place REAL-MONEY trades on this account. Its backtests show only a thin edge and it can lose. Continue?")) { e.target.checked = false; return; }
+  const v = k === "risk_pct" || k === "max_risk_pct" ? +e.target.value : e.target.checked;
+  postLive({ account, [k]: v }, k === "copy" ? (v ? "The bot will copy its trades to this account" : "The bot stopped trading this account") : "Saved");
+});
+$("live-status").addEventListener("click", (e) => {
+  if (e.target.dataset?.k === "copy_open") {
+    const account = e.target.closest(".live-card").dataset.login;
+    if (confirm("Copy the bot's open trades to this account now, at today's prices?")) postLive({ copy_open: account }, "Done: see the log below");
+    return;
+  }
+  if (e.target.dataset?.k !== "forget") return;
+  const account = e.target.closest(".live-card").dataset.login;
+  if (confirm(`Remove account ${account} from APEX? Its open trades stay open.`)) postLive({ forget: true, account }, "Account removed");
+});
+$("live-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const body = { broker: $("live-broker").value, server: $("live-server").value, login: $("live-login").value, password: $("live-password").value };
+  $("live-connect").disabled = true;
+  toast("Logging in to the broker on the laptop…");
+  postLive(body, "Account added").finally(() => {
+    $("live-connect").disabled = false;
+    for (const id of ["live-broker", "live-server", "live-login", "live-password"]) $(id).value = "";
+  });
+});
+loadLive();
+setInterval(() => { if (!document.hidden && live.s?.saved) loadLive(); }, 60_000);
+
+$("bot-protect").addEventListener("change", (e) => postBot({ protect: e.target.checked }).then(() => toast(e.target.checked ? "Profit protection on" : "Profit protection off")));

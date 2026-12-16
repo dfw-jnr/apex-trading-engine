@@ -210,31 +210,111 @@ def trade_plan(side: str, price: float, atr_now: float, equity: float, risk: Ris
     }
 
 
+def _mood_opinion(row: pd.Series, filtered: bool) -> Opinion:
+    from apex import regime
+
+    mood = row.get("regime")
+    if not isinstance(mood, str):
+        return Opinion("Market mood", "neutral", 0.0, "Not enough history to read the market's mood.", [])
+    stance = "neutral" if mood != regime.TRENDING else _stance(float(row.get("rules_score", row["score"])))
+    note = " The mood filter is on for this market, so no new trades until it trends." if (
+        filtered and mood != regime.TRENDING
+    ) else ""
+    return Opinion("Market mood", stance, 0.0, regime.describe(mood) + note, [f"Mood: {mood}"])
+
+
+def _model_opinion(row: pd.Series, using_model: bool) -> Opinion | None:
+    s = row.get("ml_score")
+    if s is None or pd.isna(s):
+        return None
+    s = float(s)
+    stance = _stance(s, dead_zone=0.1)
+    lean = {"bullish": "a rise", "bearish": "a fall", "neutral": "no clear move"}[stance]
+    role = "It is in charge of signals on this market." if using_model else (
+        "It isn't in charge here: on unseen candles it didn't beat the indicator rules."
+    )
+    return Opinion(
+        "Learning model", stance, round(abs(s), 3),
+        f"Trained on this market's history, it leans to {lean} over the next 4 hours (score {s:+.2f}). {role}",
+        [f"P(up) - P(down): {s:+.2f}"],
+    )  # fmt: skip
+
+
+def _news_opinion(events: list[dict], blocked: dict | None) -> Opinion:
+    if blocked:
+        return Opinion(
+            "News", "veto", 1.0,
+            f"{blocked['currency']} {blocked['title']} is due at {blocked['time']:%H:%M} UTC. "
+            "Prices jump around releases like this and stops slip. No new trades from 30 minutes before to 30 after.",
+            [],
+        )  # fmt: skip
+    if not events:
+        return Opinion("News", "approve", 0.0, "No high-impact releases for this market in the next 24 hours.", [])
+    nxt = events[0]
+    return Opinion(
+        "News", "approve", 0.0,
+        f"Next high-impact release: {nxt['currency']} {nxt['title']} at {nxt['time']:%a %H:%M} UTC.",
+        [f"{e['currency']} {e['title']}: {e['time']:%a %H:%M} UTC" for e in events[:5]],
+    )  # fmt: skip
+
+
 def convene(
     df: pd.DataFrame,
     engine: SignalEngine | None = None,
     risk: RiskSettings | None = None,
     equity: float = 10_000.0,
     guard: LossProtection | None = None,
+    signals: pd.DataFrame | None = None,
+    strategy: dict | None = None,
+    symbol: str | None = None,
+    news_events: list[dict] | None = None,
+    news_block: dict | None = None,
+    ai: bool = False,
 ) -> dict:
-    """Run the whole desk on the latest bar and return a JSON-friendly transcript."""
+    """Run the whole desk on the latest bar and return a JSON-friendly transcript.
+
+    `signals` (from apex.strategy) replaces the plain engine's signals when given, so the Desk
+    follows whichever approach is in charge of this market.
+    """
     engine = engine or SignalEngine()
     risk = risk or RiskSettings()
     base = resample(df, engine.timeframes[0])
-    evaluated = engine.evaluate(df)
+    evaluated = engine.evaluate(df) if signals is None else signals
     row = evaluated.iloc[-1]
     votes = indicator_votes(base).iloc[-1]
+    variant = (strategy or {}).get("variant", "rules")
 
     opinions = [_group_opinion(name, votes) for name in GROUPS]
     opinions.append(_mtf_opinion(row, engine.timeframes))
+    if "regime" in evaluated.columns:
+        opinions.append(_mood_opinion(row, variant.endswith("+mood")))
+    model_view = _model_opinion(row, variant.startswith("model"))
+    if model_view:
+        opinions.append(model_view)
+    news_view = _news_opinion(news_events or [], news_block) if news_events is not None else None
+    if news_view:
+        opinions.append(news_view)
     risk_view = _risk_opinion(base, row, equity, risk, guard)
     opinions.append(risk_view)
 
     signal = row["signal"]
     bulls = sum(o.stance == "bullish" for o in opinions)
     bears = sum(o.stance == "bearish" for o in opinions)
+    if ai and symbol:
+        from apex import ai_analyst
+
+        context = {
+            "time": str(evaluated.index[-1]), "price": float(base["close"].iloc[-1]), "signal": signal,
+            "strategy_in_charge": (strategy or {}).get("name", "Indicator rules"),
+            "analysts": [asdict(o) for o in opinions], "levels": key_levels(base),
+        }  # fmt: skip
+        ai_view = ai_analyst.opinion(symbol, str(evaluated.index[-1]), context)
+        if ai_view:
+            opinions.insert(-1, Opinion(**ai_view))
     if risk_view.stance == "veto":
         verdict, summary = "STAND ASIDE", f"Risk Manager vetoed. {risk_view.argument}"
+    elif news_view is not None and news_view.stance == "veto":
+        verdict, summary = "STAND ASIDE", news_view.argument
     elif signal == BUY:
         verdict, summary = (
             "BUY",

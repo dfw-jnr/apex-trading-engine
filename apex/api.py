@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import math
+import os
+import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,10 +21,22 @@ from apex.backtest import Backtester
 from apex.broker import BrokerError, Side, create_broker
 from apex.config import Settings
 from apex.data import from_records, generate_sample, load_csv, resample
+from apex import ai_analyst
+from apex.autobot import AutoBot, BotBook
+from apex.live import LiveAccount
+from apex.profiles import filter_signals, risk_for
+from apex.telegram import TelegramSignals
 from apex.desk import convene
-from apex.providers import MarketData, ProviderError
+from apex.maps import MapBook
+from apex.news import GUARD as NEWS
+from apex import money
+from apex.money import Fx, contract_size, quote_currency
+from apex.practice import PracticeBook, account_id
+from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, typical_spread
 from apex.risk import LossProtection, PositionSizer
+from apex.regime import describe as describe_regime
 from apex.signals import VOTES, SignalEngine
+from apex.strategy import CHOOSER, NAMES
 
 STATIC_DIR = Path(__file__).parent / "web"
 
@@ -51,7 +68,7 @@ def _clean(value: float) -> float | None:
     return None if value is None or (isinstance(value, float) and math.isnan(value)) else float(value)
 
 
-def create_app(settings: Settings | None = None) -> Flask:
+def create_app(settings: Settings | None = None, start_bot: bool = False) -> Flask:
     settings = settings or Settings.from_env()
     app = Flask(__name__, static_folder=None)
     app.json = NumpyJSONProvider(app)
@@ -126,11 +143,37 @@ def create_app(settings: Settings | None = None) -> Flask:
     def _not_found(exc):
         return jsonify(error=f"unknown symbol {exc.args[0]}"), 404
 
+    # Candles and signals are big JSON (hundreds of KB); compressed they are about a sixth of that,
+    # which is what makes the phone over ngrok load quickly.
+    @app.after_request
+    def _compress(resp):
+        if (resp.status_code < 200 or resp.status_code >= 300
+                or "gzip" not in request.headers.get("Accept-Encoding", "")
+                or resp.headers.get("Content-Encoding") or resp.mimetype not in ("application/json", "application/javascript", "text/javascript", "text/css", "text/html")):  # fmt: skip
+            return resp
+        resp.direct_passthrough = False  # files are small enough to read and compress in memory
+        data = resp.get_data()
+        if len(data) < 1024:
+            return resp
+        resp.set_data(gzip.compress(data, compresslevel=5))
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.headers["Vary"] = "Accept-Encoding"
+        resp.headers.pop("ETag", None)
+        return resp
+
     # ------------------------------------------------------------------ web app
 
     @app.get("/")
     def index():
         return send_from_directory(STATIC_DIR, "index.html", max_age=0)
+
+    @app.get("/sw.js")
+    def stale_service_worker():
+        # APEX has no service worker. Browsers kept asking for /sw.js (one left on this address by
+        # another app): this one removes itself, so the requests stop and nothing caches APEX.
+        body = "self.addEventListener('install',()=>self.skipWaiting());" \
+               "self.addEventListener('activate',()=>self.registration.unregister());"
+        return app.response_class(body, mimetype="application/javascript", headers={"Cache-Control": "no-store"})
 
     # max_age=0: browsers (phones especially) must check for a newer app.js on every visit,
     # so a fix to the app reaches them instead of an old cached copy running on.
@@ -169,8 +212,15 @@ def create_app(settings: Settings | None = None) -> Flask:
     def candles():
         symbol = request.args.get("symbol") or _symbols()[0]
         tf = request.args.get("timeframe", settings.timeframes[0])
-        raw, meta = _market_meta(symbol)
-        df = resample(raw, tf)
+        if tf in VIEW_INTERVALS:
+            if symbol in DEMO_MARKETS or symbol not in {i["symbol"] for i in market.catalogue()}:
+                raw, meta = _market_meta(symbol)
+                df = resample(raw, {"5min": "15min", "1d": "1D", "1w": "W-MON"}[tf])
+            else:
+                df, meta = market.fetch_view(symbol, tf)
+        else:
+            raw, meta = _market_meta(symbol)
+            df = resample(raw, tf)
         limit = int(request.args.get("limit", 2000))
         df = df.iloc[-limit:]
         return {
@@ -183,14 +233,51 @@ def create_app(settings: Settings | None = None) -> Flask:
             ],
         }
 
+    def _quote(symbol: str) -> dict:
+        if symbol in DEMO_MARKETS or symbol not in {i["symbol"] for i in market.catalogue()}:
+            last = float(_local(symbol)["close"].iloc[-1])
+            half = typical_spread(symbol, last) / 2
+            return {"symbol": symbol, "bid": last - half, "ask": last + half, "source": "typical"}
+        return {"symbol": symbol, **market.quote(symbol)}
+
+    @app.get("/api/quote")
+    def quote():
+        return _quote(request.args.get("symbol") or "XAUUSD")
+
     # ------------------------------------------------------------------ analysis
+
+    def _strategy(symbol: str, df: pd.DataFrame, engine: SignalEngine):
+        sigs, choice, _ = CHOOSER.analyse(df, engine, symbol)
+        info = {
+            "variant": choice.variant, "name": NAMES[choice.variant], "reason": choice.reason,
+            "table": choice.table, "tested_from": choice.tested_from,
+        }  # fmt: skip
+        return sigs, info
+
+    def _news(symbol: str) -> dict:
+        return {
+            "upcoming": [NEWS.to_json(e) for e in NEWS.upcoming(symbol)],
+            "blocked": NEWS.to_json(b) if (b := NEWS.blocked(symbol)) else None,
+        }
 
     @app.post("/api/analyze")
     def analyze():
         body = request.get_json(silent=True) or {}
         symbol, df = _frame(body)
         engine = _engine(body)
-        evaluated = engine.evaluate(df)
+        # The same market asked again within the same candle (another device, a refresh): reuse the answer.
+        key = (symbol, bool(body.get("candles")), engine.timeframes, engine.weights, engine.threshold, len(df), df.index[-1])
+        hit = analysis_cache.get(symbol)
+        if hit and hit[0] == key and time.time() - hit[2] < 60:
+            return {**hit[1], "news": _news(symbol)}
+        out = _analysis(symbol, df, engine)
+        analysis_cache[symbol] = (key, out, time.time())
+        return {**out, "news": _news(symbol)}
+
+    analysis_cache: dict = {}
+
+    def _analysis(symbol, df, engine) -> dict:
+        sigs, info = _strategy(symbol, df, engine)
         series = [
             {
                 "time": int(t.timestamp()),
@@ -198,16 +285,38 @@ def create_app(settings: Settings | None = None) -> Flask:
                 "signal": row["signal"],
                 "atr": _clean(row["atr"]),
             }
-            for t, row in evaluated.iterrows()
+            for t, row in sigs.iterrows()
         ]
-        return {"symbol": symbol, "latest": engine.latest(df), "series": series}
+        latest = engine.latest(df)
+        last = sigs.iloc[-1]
+        latest.update({"signal": last["signal"], "score": round(float(last["score"]), 4) if not pd.isna(last["score"]) else 0.0})
+        mood = last.get("regime")
+        return {
+            "symbol": symbol,
+            "latest": latest,
+            "series": series,
+            "strategy": info,
+            "regime": {"now": mood, "text": describe_regime(mood) if isinstance(mood, str) else ""},
+            "ml_score": _clean(last.get("ml_score")),
+            "risk": {"stop_atr_multiple": (r := risk_for(settings.risk, symbol)).stop_atr_multiple,
+                     "reward_risk_ratio": r.reward_risk_ratio},
+        }
 
     @app.post("/api/desk")
     def desk():
         body = request.get_json(silent=True) or {}
         symbol, df = _frame(body)
+        engine = _engine(body)
         equity = float(body.get("equity", broker.equity()))
-        return {"symbol": symbol, **convene(df, _engine(body), settings.risk, equity, guard)}
+        sigs, info = _strategy(symbol, df, engine)
+        return {
+            "symbol": symbol,
+            "strategy": info,
+            **convene(
+                df, engine, settings.risk, equity, guard, signals=sigs, strategy=info, symbol=symbol,
+                news_events=NEWS.upcoming(symbol), news_block=NEWS.blocked(symbol), ai=ai_analyst.enabled(),
+            ),
+        }
 
     @app.post("/api/backtest")
     def backtest():
@@ -215,12 +324,12 @@ def create_app(settings: Settings | None = None) -> Flask:
         symbol, df = _frame(body)
         bt = Backtester(
             engine=_engine(body),
-            risk=settings.risk,
+            risk=risk_for(settings.risk, symbol),
             starting_balance=float(body.get("starting_balance", settings.starting_balance)),
             spread=float(body.get("spread", 0.0)),
             commission=float(body.get("commission", 0.0)),
         )
-        result = bt.run(df, symbol)
+        result = bt.run(df, symbol, filter_signals(bt.engine.evaluate(df), symbol, bt.engine.timeframes))
         return {
             "metrics": result.metrics(),
             "equity": [
@@ -251,6 +360,9 @@ def create_app(settings: Settings | None = None) -> Flask:
     def risk_size():
         body = request.get_json(silent=True) or {}
         equity, entry, stop = float(body["equity"]), float(body["entry"]), float(body["stop"])
+        if body.get("symbol"):
+            pct = min(float(body.get("risk_pct", 100 * settings.risk.max_risk_per_trade)), 100 * settings.risk.max_risk_per_trade)
+            return money.size(equity, pct, entry, stop, body["symbol"], fx.usd_per_unit(body["symbol"]))
         if "risk_pct" in body:
             risk_cash = equity * min(float(body["risk_pct"]) / 100, settings.risk.max_risk_per_trade)
             volume = risk_cash / abs(entry - stop) if entry != stop else 0.0
@@ -293,5 +405,198 @@ def create_app(settings: Settings | None = None) -> Flask:
         trade = broker.close_position(position_id, _clean(body.get("price")))
         guard.on_trade_closed(trade.pnl)
         return trade.to_dict()
+
+    # ------------------------------------------------------------------ practice account (shared by your devices)
+
+    owner_email = (os.getenv("APEX_OWNER_EMAIL") or "").strip().lower() or None
+
+    def _who() -> str | None:
+        # Behind the ngrok Google sign-in every request carries the signed-in email, so each person
+        # gets their own account on all their devices. Opened directly on the laptop there is no
+        # email: that is the owner, so the laptop and the owner's phone share one account.
+        return request.headers.get("ngrok-auth-user-email") or owner_email
+
+    def _is_owner() -> bool:
+        who = (_who() or "").strip().lower()
+        return not who or (owner_email is not None and who == owner_email)
+
+    practice = PracticeBook(Path(settings.data_dir) / "accounts", _market_meta,
+                            owner_topic=os.getenv("APEX_NTFY_TOPIC") or None, owner_email=owner_email)  # fmt: skip
+    app.config["PRACTICE"] = practice
+
+    @app.get("/api/practice")
+    def account_get():
+        doc = practice.read(_who())
+        return {**doc, "owner_notifications": bool(practice.topic(practice.path(_who()), doc))}
+
+    @app.put("/api/practice")
+    def account_put():
+        doc, status = practice.put(_who(), request.get_json(silent=True) or {})
+        return doc, status
+
+    fx = Fx(_market_meta)
+
+    @app.get("/api/fx")
+    def fx_rates():
+        symbol = request.args.get("symbol") or "XAUUSD"
+        return {"symbol": symbol, "currency": quote_currency(symbol), "usd_per_unit": fx.usd_per_unit(symbol),
+                "contract": contract_size(symbol)}  # fmt: skip
+
+    # ------------------------------------------------------------------ always-on bot
+
+    live = LiveAccount(Path(settings.data_dir) / "live_account.json", start=True)
+    app.config["LIVE"] = live
+
+    def _owner_only():
+        return None if _is_owner() else ({"error": "Only the owner can use the broker account."}, 403)
+
+    @app.get("/api/live")
+    def live_get():
+        return _owner_only() or live.status()
+
+    @app.post("/api/live")
+    def live_post():
+        if (no := _owner_only()):
+            return no
+        b = request.get_json(silent=True) or {}
+        try:
+            if b.get("forget"):
+                return live.forget(b.get("account"))
+            if "login" in b:
+                return live.connect(b.get("broker", ""), b.get("server", ""), b.get("login", ""), b.get("password") or None)
+            if b.get("copy_open"):
+                return live.copy_open(b["copy_open"], list(app.config["BOT"].state["open"]))
+            out = live.configure(b.get("account"), b.get("copy"), b.get("allow_real"), b.get("risk_pct"),
+                                 b.get("top_only"), b.get("smart"), b.get("max_risk_pct"))  # fmt: skip
+            if b.get("copy"):
+                app.config["BOT"].mirror_open_trades()  # the bot's trades already open are copied too
+            return out
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}, 400
+
+    bot_engine = SignalEngine(settings.timeframes, settings.timeframe_weights, settings.signal_threshold)
+
+    def _make_bot(path: Path, account: str) -> AutoBot:
+        owner_bot = account == account_id(owner_email)
+
+        def topic():
+            # The owner's notifications use the laptop's topic; everyone else uses the topic they
+            # typed in their Account tab.
+            if owner_bot and os.getenv("APEX_NTFY_TOPIC"):
+                return os.getenv("APEX_NTFY_TOPIC")
+            return practice.read_path(practice.folder / f"{account}.json").get("ntfy")
+
+        b = AutoBot(fetch=_market_meta, engine=bot_engine, risk=settings.risk, path=path,
+                    notify_topic=topic, fx=fx, quote=lambda sym: _quote(sym))  # fmt: skip
+        # The bot's trades also go into the person's own practice account, so they show up on the chart
+        # and in the Account tab.
+        def mirror(event, t, **kw):
+            practice.mirror_bot(account, event, t, **kw)
+            if owner_bot:  # the owner's bot also trades their connected broker account, when switched on
+                threading.Thread(target=live.on_bot, args=(event, t), kwargs=kw, daemon=True).start()
+
+        b.mirror = mirror
+        b.mirror_open_trades()
+        return b
+
+    bots = BotBook(Path(settings.data_dir) / "bots", Path(settings.data_dir) / "bot_account.json",
+                   account_id(owner_email), _make_bot)  # fmt: skip
+    bot = bots.owner  # the owner's bot: its markets are the ones the maps follow
+    # A running bot closes its own trades in the practice account, at its own exit price.
+    practice.bot_open = lambda acc: [t["id"] for t in bots.bots[acc].state["open"]] if acc in bots.bots else []
+    app.config["BOTS"] = bots
+    app.config["BOT"] = bot
+
+    def _map_analyse(symbol, df):
+        sigs, choice, _ = CHOOSER.analyse(df, bot.engine, symbol)
+        return sigs, NAMES[choice.variant]
+
+    maps = MapBook(
+        fetch=_market_meta, analyse=_map_analyse, path=Path(settings.data_dir) / "maps.json",
+        symbols=lambda: list(dict.fromkeys(["XAUUSD", *bot.state["symbols"]])),
+        notify=lambda text: bot._notify("Map: " + text),
+    )  # fmt: skip
+    app.config["MAPS"] = maps
+    telegram = TelegramSignals(_market_meta, bot_engine, settings.risk, Path(settings.data_dir) / "telegram.json",
+                               quote=lambda sym: _quote(sym))  # fmt: skip
+
+    @app.post("/api/telegram/test")
+    def telegram_test():
+        if _who() != owner_email:
+            return {"error": "only the owner can do this"}, 403
+        if not telegram.token:
+            return {"ok": False, "error": "APEX_TELEGRAM_TOKEN is not set in .env"}
+        ok = telegram.send("✅ APEX is connected. APEX signals will arrive here.")
+        return {"ok": ok, "chat": telegram.chat()}
+
+    if start_bot:
+        telegram.start()
+        bots.start()
+        maps.start()
+        practice.start()
+
+        def warm_up():
+            # The first look at a market takes 15-30 s (its approaches are tested and its learning
+            # model trained). Do that for every market once in the background after a start, so
+            # opening one on the phone shows its signal at once.
+            for i in market.catalogue():
+                try:
+                    df, _ = _market_meta(i["symbol"])
+                    _analysis(i["symbol"], df, _engine({}))
+                except Exception:  # noqa: BLE001 - a market without data is skipped
+                    continue
+
+        threading.Thread(target=warm_up, name="apex-warm-up", daemon=True).start()
+
+    def _my_bot() -> AutoBot:
+        return bots.get(account_id(_who()))
+
+    @app.get("/api/maps")
+    def maps_list():
+        symbol = request.args.get("symbol") or None
+        items = maps.latest(symbol)
+        graded = [m["outcome"]["status"] for m in maps.latest(symbol, 400) if m.get("outcome")]
+        reached = [s for s in graded if s != "not reached"]
+        return {
+            "maps": items,
+            "score": {"graded": len(graded), "reached": len(reached), "held": graded.count("held"),
+                      "broke": graded.count("broke")},
+        }  # fmt: skip
+
+    @app.post("/api/maps/now")
+    def maps_now():
+        symbol = (request.get_json(silent=True) or {}).get("symbol", "XAUUSD")
+        m = maps.make(symbol)
+        if m is None:
+            raise ValueError("not enough history to draw a map")
+        return m
+
+    @app.get("/api/bot")
+    def bot_state():
+        return {**_my_bot().snapshot(), "can_control": True}
+
+    @app.post("/api/bot")
+    def bot_configure():
+        body = request.get_json(silent=True) or {}
+        symbols = body.get("symbols")
+        if symbols is not None:
+            known = {i["symbol"] for i in _symbol_list()}
+            bad = [s for s in symbols if s not in known]
+            if bad:
+                raise ValueError(f"unknown market: {', '.join(bad)}")
+        return _my_bot().configure(body.get("enabled"), symbols, body.get("risk_pct"), body.get("protect"))
+
+    @app.post("/api/bot/positions/<position_id>/close")
+    def bot_close(position_id: str):
+        return _my_bot().close(position_id)
+
+    @app.post("/api/bot/reset")
+    def bot_reset():
+        return _my_bot().reset()
+
+    @app.get("/api/news")
+    def news():
+        symbol = request.args.get("symbol", "XAUUSD")
+        return _news(symbol)
 
     return app

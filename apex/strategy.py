@@ -1,0 +1,165 @@
+"""Picks, per market, which way of trading actually holds up on bars it has not seen.
+
+Four candidates:
+- Rules: the equal-vote indicator score (the original APEX signal)
+- Rules + mood filter: the same, but sitting out sideways and very volatile bars
+- Learning model: the gradient-boosted model's out-of-sample score (apex.ml)
+- Learning model + mood filter
+
+Each is backtested on the same unseen bars, with the same costs, stops and fixed risk per trade.
+The plain rules stay in charge unless another candidate clearly does better, so the extra models
+can only be switched on by evidence. Results are cached for a few hours per market.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+import pandas as pd
+
+from apex import ml, profiles, regime
+from apex.backtest import Backtester
+from apex.config import RiskSettings
+from apex.data import resample
+from apex.signals import BUY, HOLD, SELL, SignalEngine
+
+RULES, RULES_FILTERED, MODEL, MODEL_FILTERED = "rules", "rules+mood", "model", "model+mood"
+NAMES = {
+    RULES: "Indicator rules",
+    RULES_FILTERED: "Indicator rules + market-mood filter",
+    MODEL: "Learning model",
+    MODEL_FILTERED: "Learning model + market-mood filter",
+}
+MODEL_THRESHOLD = 0.2  # P(up) - P(down) needed for a BUY (or below minus this for a SELL)
+MIN_TRADES = 20
+
+
+def signals_for(variant: str, evaluated: pd.DataFrame, regimes: pd.Series, ml_score: pd.Series | None):
+    """A copy of SignalEngine.evaluate's output whose score/signal follow `variant`."""
+    out = evaluated.copy()
+    out["rules_score"] = evaluated["score"]
+    if variant in (MODEL, MODEL_FILTERED):
+        s = ml_score.reindex(out.index) if ml_score is not None else pd.Series(np.nan, index=out.index)
+        out["score"] = s
+        out["signal"] = np.where(s >= MODEL_THRESHOLD, BUY, np.where(s <= -MODEL_THRESHOLD, SELL, HOLD))
+    if variant in (RULES_FILTERED, MODEL_FILTERED):
+        out.loc[regimes.reindex(out.index) != regime.TRENDING, "signal"] = HOLD
+    out["regime"] = regimes.reindex(out.index)
+    return out
+
+
+@dataclass
+class Choice:
+    variant: str
+    reason: str
+    table: list[dict]
+    tested_from: str | None
+    at: float
+
+
+@dataclass
+class StrategyChooser:
+    risk: RiskSettings = field(default_factory=RiskSettings)
+    ttl_seconds: float = 6 * 3600
+    _cache: dict = field(default_factory=dict)
+    _recent: dict = field(default_factory=dict)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def _bt(self, engine: SignalEngine) -> Backtester:
+        fixed = replace(
+            self.risk, min_trades_for_kelly=10**9, max_drawdown=1.0, daily_loss_limit=1.0,
+            max_consecutive_losses=10**9,
+        )  # fmt: skip
+        return Backtester(engine, fixed)
+
+    def analyse(self, df: pd.DataFrame, engine: SignalEngine, symbol: str) -> tuple[pd.DataFrame, Choice, dict]:
+        """Signals of the chosen variant for every base bar, the choice, and the parts for display."""
+        # The page, the bot and the maps all ask about the same markets: answer repeats from memory
+        # until a new price arrives.
+        # Same candle and less than a minute old counts as the same answer.
+        key = (symbol, engine.timeframes, engine.weights, engine.threshold, len(df), df.index[-1])
+        with self._lock:
+            hit = self._recent.get(symbol)
+        if hit and hit[0] == key and time.time() - hit[2] < 60:
+            return hit[1]
+        out = self._analyse(df, engine, symbol)
+        with self._lock:
+            self._recent[symbol] = (key, out, time.time())
+        return out
+
+    def _analyse(self, df: pd.DataFrame, engine: SignalEngine, symbol: str) -> tuple[pd.DataFrame, Choice, dict]:
+        evaluated = engine.evaluate(df)
+        base = resample(df, engine.timeframes[0])
+        regimes = regime.classify(base)
+        ml_score = None
+        if ml.available():
+            try:
+                ml_score = ml.FORECASTER.scores(df, engine, symbol, evaluated)
+            except Exception:  # a model failure must never take the signals down
+                ml_score = None
+        choice = self.choose(df, engine, symbol, evaluated, regimes, ml_score)
+        sigs = profiles.filter_signals(signals_for(choice.variant, evaluated, regimes, ml_score), symbol, engine.timeframes)
+        sigs["ml_score"] = ml_score.reindex(sigs.index) if ml_score is not None else np.nan
+        return sigs, choice, {"evaluated": evaluated, "regimes": regimes, "ml_score": ml_score}
+
+    def choose(self, df, engine, symbol, evaluated, regimes, ml_score) -> Choice:
+        key = (symbol, engine.timeframes, engine.threshold)
+        with self._lock:
+            hit = self._cache.get(key)
+        if hit and time.time() - hit.at < self.ttl_seconds:
+            return hit
+        choice = self._run(df, engine, evaluated, regimes, ml_score)
+        with self._lock:
+            self._cache[key] = choice
+        return choice
+
+    def _run(self, df, engine, evaluated, regimes, ml_score) -> Choice:
+        variants = [RULES, RULES_FILTERED]
+        if ml_score is not None and ml_score.notna().sum() >= 200:
+            variants += [MODEL, MODEL_FILTERED]
+            start = ml_score.first_valid_index()
+        else:
+            warm = min(200, len(evaluated) // 10)
+            start = evaluated.index[warm] if len(evaluated) else None
+        if start is None:
+            return Choice(RULES, "Not enough history to compare, using the indicator rules.", [], None, time.time())
+        part = df[df.index >= start]
+        bt = self._bt(engine)
+        table = []
+        for v in variants:
+            sigs = signals_for(v, evaluated, regimes, ml_score)
+            sigs = sigs[sigs.index >= start]
+            m = bt.run(part, "X", sigs).metrics()
+            table.append({
+                "variant": v, "name": NAMES[v], "trades": m["trades"], "return_pct": m["total_return_pct"],
+                "profit_factor": m["profit_factor"], "win_rate_pct": m["win_rate_pct"],
+                "max_drawdown_pct": m["max_drawdown_pct"],
+            })  # fmt: skip
+        base_row = table[0]
+        base_pf = base_row["profit_factor"] or 0.0
+
+        def good(r: dict) -> bool:
+            return r["trades"] >= MIN_TRADES and (r["profit_factor"] or 0) > 1.05 and r["return_pct"] > 0
+
+        # Another variant takes over only with a clearly better profit factor and a better return.
+        better = [
+            r for r in table[1:]
+            if good(r) and (r["profit_factor"] or 0) >= base_pf * 1.1 and r["return_pct"] > base_row["return_pct"]
+        ]  # fmt: skip
+        if better:
+            best = max(better, key=lambda r: (r["profit_factor"], r["return_pct"]))
+            reason = (
+                f"{best['name']} did best on {len(part):,} unseen candles: profit factor "
+                f"{best['profit_factor']} vs {base_row['profit_factor']} for the plain rules."
+            )
+            variant = best["variant"]
+        else:
+            variant = RULES
+            reason = "Nothing beat the plain indicator rules clearly enough on unseen candles, so they stay in charge."
+        return Choice(variant, reason, table, str(start), time.time())
+
+
+CHOOSER = StrategyChooser()

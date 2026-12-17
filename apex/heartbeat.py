@@ -1,0 +1,130 @@
+"""Offline alert: a phone notification when APEX, its MetaTrader or the whole machine stops.
+
+APEX can't send a message once it has stopped, so it works the other way round. Every 2 minutes, while
+APEX is healthy, it books an "APEX is offline" notification on ntfy.sh, due 10 minutes later, and
+cancels the one it booked before. While APEX runs, each booked alert is cancelled before it is due.
+When APEX, MetaTrader, the internet or the machine stops, the last booked alert is not cancelled,
+and ntfy delivers it to the phone about 10 minutes later. Nothing else has to run anywhere.
+
+When APEX starts again after such a stop, it sends "APEX is back online".
+
+With two laptops sharing the data folder (apex.active), only the active one books alerts. The booked
+alert is kept in heartbeat.json in that folder, so a laptop taking over cancels the other's alert.
+
+It uses the owner's APEX_NTFY_TOPIC; APEX_OFFLINE_ALERT=0 in .env switches it off.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import socket
+import threading
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+log = logging.getLogger("apex.heartbeat")
+NTFY = "https://ntfy.sh"
+
+
+def _request(url: str, data: bytes | None = None, method: str = "POST", headers: dict | None = None) -> None:
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    urllib.request.urlopen(req, timeout=15).close()  # noqa: S310 (fixed https host)
+
+
+class Heartbeat:
+    def __init__(self, topic, path: Path, healthy=None, every: float = 120.0, delay_minutes: int = 10,
+                 send=_request):  # fmt: skip
+        self.topic = topic  # () -> ntfy topic or None
+        self.path = path
+        self.healthy = healthy  # () -> (ok, why): no heartbeat while APEX can't trade
+        self.every = every
+        self.delay = delay_minutes
+        self.send = send
+        self.machine = socket.gethostname()
+        self._stop = threading.Event()
+        self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
+        self.state = self._load()
+
+    def _load(self) -> dict:
+        try:
+            doc = json.loads(self.path.read_text())
+            return doc if isinstance(doc, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    @property
+    def enabled(self) -> bool:
+        return os.getenv("APEX_OFFLINE_ALERT", "1") != "0" and bool(self.topic())
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.state))
+
+    def beat(self, now: float | None = None) -> bool:
+        """Book the next alert and cancel the previous one. False when APEX is not healthy (no beat)."""
+        if not self.enabled or (self.active and not self.active()):
+            return False
+        self.state = self._load()  # another laptop may have written it
+        now = now or time.time()
+        topic = self.topic()
+        last = self.state.get("last")
+        if last and now - last > self.delay * 60 and not self.state.get("back_sent"):
+            # The alert went off while we were away: say we are back.
+            down = time.strftime("%H:%M", time.gmtime(last))
+            try:
+                self.send(f"{NTFY}/{topic}", f"✅ APEX is back online on {self.machine} (stopped at {down} GMT).".encode(),
+                          headers={"Title": "APEX back online", "Tags": "white_check_mark"})  # fmt: skip
+            except Exception:  # noqa: BLE001
+                log.warning("back-online message failed", exc_info=True)
+        if self.healthy:
+            ok, why = self.healthy()
+            if not ok:
+                log.warning("no heartbeat: %s", why)
+                self.state["why"] = why
+                self._save()
+                return False
+        seq = "apexoff" + uuid.uuid4().hex[:16]
+        since = time.strftime("%H:%M", time.gmtime(now))
+        text = (
+            f"⚠️ APEX on {self.machine} has stopped: nothing heard from it since {since} GMT "
+            f"({self.delay}+ minutes). The machine, MetaTrader or the internet may be down, so no trades "
+            "or Telegram signals are going out."
+        )
+        self.send(f"{NTFY}/{topic}/{seq}", text.encode(),
+                  headers={"Title": "APEX offline", "Priority": "5", "Tags": "warning",
+                           "X-Delay": f"{self.delay}m"})  # fmt: skip
+        old = self.state.get("seq")
+        if old:
+            try:
+                self.send(f"{NTFY}/{topic}/{old}", None, method="DELETE")
+            except Exception:  # noqa: BLE001 - it may have gone off already
+                log.info("couldn't cancel the previous offline alert", exc_info=True)
+        self.state.update(seq=seq, last=now, why=None, back_sent=False)
+        self._save()
+        return True
+
+    def stop_alerts(self) -> None:
+        """Cancel the booked alert (a planned shutdown)."""
+        old = self.state.get("seq")
+        if old and self.topic():
+            try:
+                self.send(f"{NTFY}/{self.topic()}/{old}", None, method="DELETE")
+                self.state["seq"] = None
+                self._save()
+            except Exception:  # noqa: BLE001
+                log.warning("couldn't cancel the offline alert", exc_info=True)
+
+    def start(self) -> None:
+        def run():
+            while not self._stop.is_set():
+                try:
+                    self.beat()
+                except Exception:  # noqa: BLE001 - a missed beat only risks a false alarm
+                    log.warning("heartbeat failed", exc_info=True)
+                self._stop.wait(self.every)
+
+        threading.Thread(target=run, name="apex-heartbeat", daemon=True).start()

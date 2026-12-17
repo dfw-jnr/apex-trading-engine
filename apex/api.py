@@ -23,6 +23,7 @@ from apex.broker import BrokerError, Side, create_broker
 from apex.config import Settings
 from apex.data import from_records, generate_sample, load_csv, resample
 from apex.desk import convene
+from apex.heartbeat import Heartbeat
 from apex.live import LiveAccount
 from apex.maps import MapBook
 from apex.money import Fx, contract_size, quote_currency
@@ -502,7 +503,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             if b.get("copy_open"):
                 return live.copy_open(b["copy_open"], list(app.config["BOT"].state["open"]))
             out = live.configure(b.get("account"), b.get("copy"), b.get("allow_real"), b.get("risk_pct"),
-                                 b.get("top_only"), b.get("smart"), b.get("max_risk_pct"))  # fmt: skip
+                                 b.get("top_only"), b.get("smart"), b.get("max_risk_pct"),
+                                 b.get("daily_loss_pct"))  # fmt: skip
             if b.get("copy"):
                 app.config["BOT"].mirror_open_trades()  # the bot's trades already open are copied too
             return out
@@ -565,7 +567,25 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         if not telegram.token:
             return {"ok": False, "error": "APEX_TELEGRAM_TOKEN is not set in .env"}
         ok = telegram.send("✅ APEX is connected. APEX signals will arrive here.")
-        return {"ok": ok, "chat": telegram.chat()}
+        return {"ok": bool(ok), "chat": telegram.chat()}
+
+    def _healthy():
+        # No heartbeat (so the phone hears about it) while MetaTrader prices are missing on a MetaTrader setup.
+        uses_mt5 = any(
+            (os.getenv(k) or "").split("#")[0].strip().lower() == "mt5"
+            for k in ("APEX_BROKER", "APEX_DATA_SOURCE")
+        )
+        if not uses_mt5:
+            return True, None
+        try:
+            return (_quote("XAUUSD").get("source") == "mt5", "MetaTrader is not giving prices")
+        except Exception as e:  # noqa: BLE001
+            return False, f"MetaTrader is not giving prices ({e})"
+
+    heartbeat = Heartbeat(lambda: os.getenv("APEX_NTFY_TOPIC") or None, Path(settings.data_dir) / "heartbeat.json",
+                          healthy=_healthy)  # fmt: skip
+    heartbeat.active = active  # only the active laptop books the offline alert
+    app.config["HEARTBEAT"] = heartbeat
 
     for part in (telegram, bots, maps, practice, live):
         part.active = active
@@ -583,6 +603,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     if start_bot:
         active.start()
+        heartbeat.start()
         telegram.start()
         bots.start()
         maps.start()

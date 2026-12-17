@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
 from apex.news import GUARD as NEWS
@@ -364,6 +365,11 @@ class AutoBot:
             q = self._safe_quote(symbol)
             spread = max(0.0, q["ask"] - q["bid"]) if q else 0.0
             entry = price + spread if dirn > 0 else price  # buys fill at the ask, sells at the bid
+            ref = float(bars["close"].get(closed.index[-1], price))
+            stale = stale_reason(dirn, ref, stop_dist, q["bid"], q["ask"]) if q else None
+            if stale:
+                self._log(f"{symbol}: {sig} signal skipped, {stale}.")
+                return
             usd = self.fx.usd_per_unit(symbol) if self.fx else 1.0
             sized = money_size(
                 self.equity(), self.state["risk_pct"], entry, entry - dirn * stop_dist, symbol, usd

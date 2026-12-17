@@ -1,0 +1,161 @@
+"""Stale signals, Telegram follow-ups and weekly results, the daily loss limit and the offline alert."""
+
+from types import SimpleNamespace as NS
+
+import pandas as pd
+
+from apex.checks import pip_size, stale_reason
+from apex.heartbeat import Heartbeat
+from apex.telegram import TelegramSignals, format_weekly
+
+
+def test_stale_signal_reasons():
+    # a buy from 100 with a 10 stop: fine at 100.5
+    assert stale_reason(1, 100.0, 10.0, 100.4, 100.6) is None
+    assert "spread" in stale_reason(1, 100.0, 10.0, 100.0, 106.0)
+    assert "through the stop" in stale_reason(1, 100.0, 10.0, 89.9, 90.0)
+    assert "full stop distance" in stale_reason(1, 100.0, 10.0, 110.0, 110.2)
+    assert "through the stop" in stale_reason(-1, 100.0, 10.0, 110.0, 110.1)  # a sell: above its stop
+    assert stale_reason(1, 100.0, 10.0, None, None) is None
+
+
+def test_pip_sizes():
+    assert pip_size("XAUUSD", 3600) == 0.1
+    assert pip_size("EURUSD", 1.1) == 0.0001
+    assert pip_size("USDJPY", 150) == 0.01
+    assert pip_size("NAS100", 25000) == 1.0
+    assert pip_size("XRPUSD", 2.1) == 0.0001
+
+
+def _tg(tmp_path, monkeypatch, quotes):
+    monkeypatch.setenv("APEX_TELEGRAM_TOKEN", "x")
+    idx = pd.date_range("2026-12-17 10:00", periods=8, freq="15min", tz="UTC")
+    df = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=idx)
+    tg = TelegramSignals(lambda s: (tg.df, {}), None, None, tmp_path / "t.json",
+                         quote=lambda s: quotes[-1])  # fmt: skip
+    tg.df = df
+    sent = []
+    monkeypatch.setattr(tg, "send", lambda text, reply_to=None: sent.append((text, reply_to)) or 99)
+    info = {"symbol": "XAUUSD", "side": "BUY", "dir": 1, "entry": 100.0, "stop": 90.0, "dist": 10.0,
+            "at": "2026-12-17T10:00:30+00:00"}  # fmt: skip
+    tg._track(info, 42)
+    return tg, sent
+
+
+def test_follow_ups_take_profits_then_breakeven(tmp_path, monkeypatch):
+    quotes = [{"bid": 104.0, "ask": 104.1}]
+    tg, sent = _tg(tmp_path, monkeypatch, quotes)
+    now = pd.Timestamp("2026-12-17 12:00", tz="UTC")
+    tg.df.loc[tg.df.index[2], "high"] = 110.5  # TP1 (105) and TP2 (110) on the 10:30 candle
+    tg.df.loc[tg.df.index[3] :, "low"] = 101.0  # and it stays above the entry
+    tg.follow(now)
+    assert len(sent) == 1 and "TP2 hit: +100 pips" in sent[0][0] and "stop loss to entry" in sent[0][0]
+    assert sent[0][1] == 42  # a reply under the signal
+    tg.follow(now)
+    assert len(sent) == 1  # nothing new, nothing repeated
+    quotes.append({"bid": 99.9, "ask": 100.0})  # back to the entry
+    tg.follow(now + pd.Timedelta(minutes=1))
+    assert "breakeven" in sent[-1][0] and tg.state["live"] == []
+    r = tg.state["results"][0]
+    assert r["pips"] == 100 and r["tp"] == 2
+
+
+def test_follow_ups_stop_loss_and_new_signal(tmp_path, monkeypatch):
+    quotes = [{"bid": 100.0, "ask": 100.1}]
+    tg, sent = _tg(tmp_path, monkeypatch, quotes)
+    tg.df.loc[tg.df.index[3], "low"] = 89.0
+    tg.follow(pd.Timestamp("2026-12-17 12:00", tz="UTC"))
+    assert "Stop loss hit: -100 pips" in sent[-1][0] and tg.state["results"][0]["pips"] == -100
+    # a new signal on the same market closes the one before it at the live price
+    tg._track({"symbol": "XAUUSD", "side": "SELL", "dir": -1, "entry": 100.0, "stop": 110.0, "dist": 10.0,
+               "at": "2026-12-17T12:00:00+00:00"}, 50)  # fmt: skip
+    quotes.append({"bid": 96.9, "ask": 97.0})
+    tg._track({"symbol": "XAUUSD", "side": "BUY", "dir": 1, "entry": 97.0, "stop": 87.0, "dist": 10.0,
+               "at": "2026-12-17T12:30:00+00:00"}, 51)  # fmt: skip
+    assert "new signal" in sent[-1][0] and "+30 pips" in sent[-1][0] and sent[-1][1] == 50
+    assert [s["msg"] for s in tg.state["live"]] == [51]
+
+
+def test_weekly_results_post(tmp_path, monkeypatch):
+    tg, _ = _tg(tmp_path, monkeypatch, [{"bid": 100.0, "ask": 100.1}])
+    tg.state["results"] = [
+        {"symbol": "XAUUSD", "side": "BUY", "closed": "2026-12-16T10:00:00+00:00", "pips": 150.0},
+        {"symbol": "NAS100", "side": "SELL", "closed": "2026-12-17T10:00:00+00:00", "pips": -40.0},
+        {"symbol": "XAUUSD", "side": "SELL", "closed": "2026-12-01T10:00:00+00:00", "pips": 500.0},  # older
+    ]
+    assert tg.weekly(pd.Timestamp("2026-12-18 20:59", tz="UTC")) is None  # Friday, before 21:00
+    msg = tg.weekly(pd.Timestamp("2026-12-18 21:00", tz="UTC"))
+    assert "Signals closed: 2" in msg and "Win rate: 50%" in msg and "Net: +110 pips" in msg
+    assert tg.weekly(pd.Timestamp("2026-12-18 22:00", tz="UTC")) is None  # once a week
+    assert "Worst: NAS100 SELL -40 pips" in format_weekly(tg.state["results"][:2], 0, pd.Timestamp("2026-12-12"),
+                                                           pd.Timestamp("2026-12-18"))  # fmt: skip
+
+
+def test_stale_signal_is_not_sent(tmp_path, monkeypatch):
+    from apex.config import RiskSettings
+    from apex.signals import SignalEngine
+
+    monkeypatch.setenv("APEX_TELEGRAM_TOKEN", "x")
+    idx = pd.date_range("2026-12-17 10:00", periods=8, freq="15min", tz="UTC")
+    df = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=idx)
+    sigs = pd.DataFrame({"signal": ["HOLD"] * 6 + ["BUY", "BUY"], "score": 0.7, "atr": 5.0}, index=idx)
+    import apex.telegram as tgm
+
+    monkeypatch.setattr(tgm.CHOOSER, "analyse", lambda df, engine, symbol: (sigs, NS(variant="base"), {}))
+    monkeypatch.setitem(tgm.NAMES, "base", "Base")
+    q = {"bid": 100.0, "ask": 100.1}
+    tg = TelegramSignals(lambda s: (df, {}), SignalEngine(("15min",), (1.0,)), RiskSettings(), tmp_path / "t.json",
+                         quote=lambda s: q)  # fmt: skip
+    now = pd.Timestamp("2026-12-17 12:00", tz="UTC")
+    assert tg.check("EURUSD", now) and tg.last_info["entry"] == 100.1
+    tg.state["sent"] = {}
+    q.update(bid=105.0, ask=110.0)  # spread wider than half the 10-point stop
+    assert tg.check("EURUSD", now) is None and "spread" in tg.state["skipped"][0]["why"]
+    assert tg.check("EURUSD", now) is None and len(tg.state["skipped"]) == 1  # the run is skipped once
+
+
+def test_daily_loss_limit(tmp_path):
+    from apex.live import LiveAccount
+
+    deals = [NS(type=0, profit=-6.0, commission=0.0, swap=0.0, fee=0.0),
+             NS(type=2, profit=500.0, commission=0.0, swap=0.0, fee=0.0)]  # a deposit doesn't count  # fmt: skip
+    mt5 = NS(account_info=lambda: NS(balance=294.0, equity=291.0), history_deals_get=lambda a, b: deals)
+    live = LiveAccount(tmp_path / "l.json", mt5=mt5)
+    # started the day at 300, lost 6 closed + 3 open = 3%
+    assert round(live.today_loss_pct(mt5), 2) == 3.0
+    a = {"login": 1, "copy": True, "kind": "demo", "tickets": {}, "seen": {"balance": 294.0}}
+    live.state["accounts"]["1"] = a
+    live._symbol = lambda s, m=None: s
+    mt5.symbol_select = lambda s, on: True
+    live._open(a, {"symbol": "XAUUSD", "dir": 1, "entry": 100, "stop": 90, "target": 130, "id": "t1", "side": "BUY"},
+               mt5)  # fmt: skip
+    assert a["tickets"] == {} and "daily loss limit" in live.state["log"][0]["msg"]
+    live.configure("1", daily_loss_pct=0)
+    assert live.status()["accounts"][0]["daily_loss_pct"] == 0
+
+
+def test_offline_alert_books_and_cancels(tmp_path, monkeypatch):
+    calls = []
+    hb = Heartbeat(lambda: "topic", tmp_path / "hb.json",
+                   send=lambda url, data=None, method="POST", headers=None: calls.append((method, url, headers)))  # fmt: skip
+    assert hb.beat(1000.0)
+    assert (
+        calls[0][0] == "POST"
+        and calls[0][2]["X-Delay"] == "10m"
+        and calls[0][1].startswith("https://ntfy.sh/topic/")
+    )
+    first = calls[0][1]
+    hb.beat(1120.0)
+    assert calls[1][0] == "POST" and calls[2] == ("DELETE", first, None)  # the old alert is cancelled
+    # unhealthy: no beat, so the booked alert goes off
+    hb.healthy = lambda: (False, "MetaTrader is not giving prices")
+    assert not hb.beat(1240.0) and len(calls) == 3
+    # back after 20 minutes: "back online", then beating again
+    hb.healthy = None
+    hb.beat(1120.0 + 1200)
+    assert calls[3][2]["Title"] == "APEX back online" and calls[4][0] == "POST"
+    hb.active = lambda: False  # standing by: the other laptop books the alerts
+    assert not hb.beat(2500.0)
+    monkeypatch.setenv("APEX_OFFLINE_ALERT", "0")
+    hb.active = None
+    assert not hb.beat(3000.0)

@@ -37,6 +37,9 @@ TOP_MARKETS = {"XAUUSD", "NAS100"}
 TOP_CONFIDENCE = 0.6
 KINDS = {0: "demo", 1: "contest", 2: "real"}
 FRESH_SECONDS = 300
+# Daily loss limit: no new trades for the rest of the day (GMT) once the account is this % down today.
+DAILY_LOSS_PCT = 3.0
+from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
 
 
 def _epoch(when: Any) -> float:
@@ -367,7 +370,7 @@ class LiveAccount:
 
     def configure(self, login: str | None = None, copy: bool | None = None, allow_real: bool | None = None,
                   risk_pct: float | None = None, top_only: bool | None = None, smart: bool | None = None,
-                  max_risk_pct: float | None = None) -> dict:  # fmt: skip
+                  max_risk_pct: float | None = None, daily_loss_pct: float | None = None) -> dict:  # fmt: skip
         a = (
             self.state["accounts"].get(str(login))
             if login
@@ -385,6 +388,8 @@ class LiveAccount:
             a["smart"] = bool(smart)
         if max_risk_pct is not None:
             a["max_risk_pct"] = min(max(float(max_risk_pct), 0.5), 10.0)
+        if daily_loss_pct is not None:
+            a["daily_loss_pct"] = min(max(float(daily_loss_pct), 0.0), 20.0)  # 0 switches it off
         if copy is not None:
             a["copy"] = bool(copy)
             self._log(f"{a['login']}: copying the bot's trades " + ("on." if copy else "off."))
@@ -427,6 +432,7 @@ class LiveAccount:
             row["top_only"] = a.get("top_only", a.get("kind") == "real")
             row["smart"] = a.get("smart", True)
             row["max_risk_pct"] = a.get("max_risk_pct", 3.0)
+            row["daily_loss_pct"] = a.get("daily_loss_pct", DAILY_LOSS_PCT)
             row.update(
                 home=k == self.state.get("home"),
                 copying=len(a["tickets"]),
@@ -465,6 +471,11 @@ class LiveAccount:
             if info is not None and str(info.login) == k and info.server == a["server"]:
                 row.update(connected=True, company=info.company, currency=info.currency,
                            balance=float(info.balance), equity=float(info.equity))  # fmt: skip
+                try:
+                    with LOCK:
+                        row["today_loss_pct"] = round(self.today_loss_pct(), 2)
+                except Exception:  # noqa: BLE001
+                    pass
             else:
                 row.update(connected=False, **{f: v for f, v in (a.get("seen") or {}).items() if f != "at"},
                            seen_at=(a.get("seen") or {}).get("at"))  # fmt: skip
@@ -562,9 +573,21 @@ class LiveAccount:
         sym = self._symbol(t["symbol"], mt5)
         if not mt5.symbol_select(sym, True):
             raise RuntimeError(f"{sym} is not offered by this broker")
+        limit = float(a.get("daily_loss_pct", DAILY_LOSS_PCT) or 0)
+        if limit > 0:
+            down = self.today_loss_pct(mt5)
+            if down >= limit:
+                self._log(f"{a['login']} {t['symbol']}: skipped, daily loss limit: down {down:.1f}% today "
+                          f"(limit {limit:g}%). Trading starts again at 00:00 GMT.")  # fmt: skip
+                return
         si, tick = mt5.symbol_info(sym), mt5.symbol_info_tick(sym)
         buy = t["dir"] > 0
         price = float(tick.ask if buy else tick.bid)
+        spread = float(tick.ask) - float(tick.bid)
+        if spread >= MAX_SPREAD_SHARE * abs(t["entry"] - t["stop"]):
+            self._log(f"{a['login']} {t['symbol']}: skipped, the broker's spread ({spread:g}) is more than half "
+                      "the stop distance.")  # fmt: skip
+            return
         # Same stop and target distances as the bot's trade, measured from this broker's own price.
         stop = price - t["dir"] * abs(t["entry"] - t["stop"])
         target = price + t["dir"] * abs(t["target"] - t["entry"])
@@ -601,6 +624,27 @@ class LiveAccount:
         }
         self._log(f"{a['login']} {t['symbol']}: opened {t['side']} {lots:.2f} lots @ {r.price:g}, "
                   f"risking {pct:.2f}% ({why}).")  # fmt: skip
+
+    def today_loss_pct(self, m: Any = None) -> float:
+        """How far the account is down today (since 00:00 GMT), in % of its balance at the start of the day.
+        Closed trades of the day and the open ones' current profit both count; deposits and withdrawals don't."""
+        mt5 = m or self.mt5
+        info = mt5.account_info()
+        if info is None:
+            return 0.0
+        now = time.time()
+        day0 = now - now % 86400
+        try:
+            deals = mt5.history_deals_get(day0, now + 86400) or []
+        except Exception:  # noqa: BLE001
+            deals = []
+        closed = sum(float(d.profit) + float(d.commission) + float(d.swap) + float(getattr(d, "fee", 0) or 0)
+                     for d in deals if int(d.type) in (0, 1))  # fmt: skip
+        floating = float(info.equity) - float(info.balance)
+        start = float(info.balance) - closed
+        if start <= 0:
+            return 0.0
+        return max(0.0, -(closed + floating) / start * 100)
 
     def _streak(self, m: Any = None) -> tuple[int, float]:
         """(losses in a row, P/L of the last 10) for APEX's own trades on the account `m` is on."""

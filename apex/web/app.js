@@ -1765,6 +1765,7 @@ function renderLive() {
       <label class="switch-row"><input type="checkbox" data-k="smart" ${a.smart ? "checked" : ""}> Smart risk (more on strong signals and gold/NAS100, less on weak ones and after losses)</label>
       <label class="switch-row">${a.smart ? "Normal risk" : "Risk per trade"} <input type="number" data-k="risk_pct" min="0.1" max="5" step="0.1" value="${a.risk_pct}" style="width:64px"> %</label>
       <label class="switch-row">Never risk more than <input type="number" data-k="max_risk_pct" min="0.5" max="10" step="0.5" value="${a.max_risk_pct}" style="width:64px"> % on one trade</label>
+      <label class="switch-row">Stop for the day after losing <input type="number" data-k="daily_loss_pct" min="0" max="20" step="0.5" value="${a.daily_loss_pct ?? 3}" style="width:64px"> % <small class="muted">(0 = off${a.today_loss_pct != null ? `; today: ${a.today_loss_pct > 0 ? "down " + fmt(a.today_loss_pct, 1) + "%" : "not down"}` : ""})</small></label>
       ${a.connected && a.copy ? `<button class="small" data-k="copy_open">Copy the bot's open trades now</button>` : ""}
       ${a.has_password ? "" : '<small class="bad">No password saved: add it (same details + password) before adding a second account.</small><br>'}
       <small class="muted">${on ? `The bot is trading this account${a.copying ? ` (${a.copying} open)` : ""}.` : "The bot is not trading this account."}</small>
@@ -1777,7 +1778,7 @@ $("live-status").addEventListener("change", (e) => {
   if (!card || !k) return;
   const account = card.dataset.login;
   if (k === "allow_real" && e.target.checked && !confirm("The bot will place REAL-MONEY trades on this account. Its backtests show only a thin edge and it can lose. Continue?")) { e.target.checked = false; return; }
-  const v = k === "risk_pct" || k === "max_risk_pct" ? +e.target.value : e.target.checked;
+  const v = k === "risk_pct" || k === "max_risk_pct" || k === "daily_loss_pct" ? +e.target.value : e.target.checked;
   postLive({ account, [k]: v }, k === "copy" ? (v ? "The bot will copy its trades to this account" : "The bot stopped trading this account") : "Saved");
 });
 $("live-status").addEventListener("click", (e) => {

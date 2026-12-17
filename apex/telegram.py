@@ -7,6 +7,12 @@ APEX_TELEGRAM_MIN_CONFIDENCE percent (50 by default), one message goes to the Te
 It runs whether or not the practice bot is switched on, and each signal is sent once when it
 starts. Every 4 hours from 00:00 GMT, the signals still running are sent again as an update.
 
+- Stale signals are skipped: when the spread is more than half the stop distance, or the price has
+  already gone through the stop or run a whole stop distance (apex.checks.stale_reason).
+- Follow-ups: each signal is followed, and replies go under it: "TP1 hit" (with "move the stop loss to
+  entry"), further take-profits, stop loss hit, back to entry, replaced by a new signal.
+- Every Friday from 21:00 GMT the week's results (win rate, pips) are posted.
+
 Setup (in .env):
   APEX_TELEGRAM_TOKEN=<the token BotFather gave you>
   APEX_TELEGRAM_CHAT=<chat id, or @channelname>   optional: without it, the chat that last wrote
@@ -25,6 +31,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from apex.checks import pips, stale_reason
+from apex.data import resample
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
 from apex.signals import BUY, SELL
@@ -139,22 +147,38 @@ class TelegramSignals:
                 log.warning("telegram: couldn't read updates", exc_info=True)
         return self.state.get("chat")
 
-    def send(self, text: str) -> bool:
+    def send(self, text: str, reply_to: int | None = None) -> int | bool:
+        """Sends `text` (as a reply under message `reply_to` when given). Returns the new message's id
+        (truthy), or False when it could not be delivered."""
         chat = self.chat()
         if not (self.token and chat):
             return False
+        params = {"chat_id": chat, "text": text}
+        if reply_to:
+            params.update(reply_to_message_id=reply_to, allow_sending_without_reply="true")
         for attempt in range(3):  # the connection to Telegram sometimes drops: try again
             try:
-                if _api(self.token, "sendMessage", {"chat_id": chat, "text": text}).get("ok"):
-                    return True
+                r = _api(self.token, "sendMessage", params)
+                if r.get("ok"):
+                    return int((r.get("result") or {}).get("message_id") or 0) or True
             except Exception:  # noqa: BLE001 - a failed message must not stop anything
                 log.warning("telegram: send failed (try %d)", attempt + 1, exc_info=attempt == 2)
             self._stop.wait(3 * (attempt + 1))
         return False
 
+    def _quote(self, symbol: str) -> dict | None:
+        try:
+            q = self.quote(symbol) if self.quote else None
+        except Exception:  # noqa: BLE001
+            return None
+        return q if q and q.get("ask") and q.get("bid") else None
+
     def check(self, symbol: str, now: pd.Timestamp, update: bool = False) -> str | None:
         """The message for a new BUY/SELL on the last closed candle, or None. With `update`, the
-        signal that is running now, even if it was sent before (the 4-hourly round-up)."""
+        signal that is running now, even if it was sent before (the 4-hourly round-up).
+
+        A new signal's details (side, entry, stop) are left in self.last_info, for the follow-ups."""
+        self.last_info = None
         df, _ = self.fetch(symbol)
         sigs, choice, _ = CHOOSER.analyse(df, self.engine, symbol)
         closed = sigs[sigs.index + pd.Timedelta(self.engine.timeframes[0]) <= now]
@@ -176,14 +200,22 @@ class TelegramSignals:
         if pd.isna(atr) or atr <= 0:
             return None
         price = float(df["close"].iloc[-1])
-        q = None
-        try:
-            q = self.quote(symbol) if self.quote else None
-        except Exception:  # noqa: BLE001
-            q = None
-        entry = (q["ask"] if sig == BUY else q["bid"]) if q and q.get("ask") else price
+        q = self._quote(symbol)
+        entry = (q["ask"] if sig == BUY else q["bid"]) if q else price
         dirn = 1 if sig == BUY else -1
-        stop = entry - dirn * float(atr) * risk_for(self.risk, symbol).stop_atr_multiple
+        stop_dist = float(atr) * risk_for(self.risk, symbol).stop_atr_multiple
+        stop = entry - dirn * stop_dist
+        # Stale-signal check: the spread or the price may already have killed this signal.
+        try:
+            ref = float(resample(df, self.engine.timeframes[0])["close"].loc[closed.index[-1]])
+        except (KeyError, ValueError, TypeError):
+            ref = price
+        stale = stale_reason(dirn, ref, stop_dist, q["bid"], q["ask"]) if q else None
+        if stale:
+            if not update:
+                self.state["sent"][symbol] = when  # this run is skipped, not sent later
+                self._remember_skip(symbol, sig, stale, now)
+            return None
         regime = row.get("regime")
         reasons = f"{sig} signal · {NAMES[choice.variant]}" + (
             f" · {regime} market" if isinstance(regime, str) else ""
@@ -195,9 +227,145 @@ class TelegramSignals:
             reasons += f" · 🔁 4-hour update, running since {pd.Timestamp(when).strftime('%H:%M')} GMT"
         else:
             self.state["sent"][symbol] = when
+            self.last_info = {"symbol": symbol, "side": sig, "dir": dirn, "entry": entry, "stop": stop,
+                              "dist": stop_dist, "at": now.isoformat()}  # fmt: skip
         return format_signal(
             symbol, sig, entry, stop, None if pd.isna(row["score"]) else float(row["score"]), reasons, now
         )
+
+    def _remember_skip(self, symbol: str, side: str, why: str, now: pd.Timestamp) -> None:
+        log.info("telegram: %s %s signal skipped, %s", symbol, side, why)
+        skipped = self.state.setdefault("skipped", [])
+        skipped.insert(0, {"symbol": symbol, "side": side, "why": why, "at": now.isoformat()})
+        del skipped[30:]
+
+    # ------------------------------------------------------------------ follow-ups under each signal
+
+    def _track(self, info: dict | None, message_id: int | bool) -> None:
+        """Start following a signal that was just sent. An older signal on the same market ends here."""
+        if not info:
+            return
+        live = self.state.setdefault("live", [])
+        for old in [s for s in live if s["symbol"] == info["symbol"]]:
+            price = self._price_for(old)
+            self._finish(old, price, "new signal", pd.Timestamp(info["at"]))
+        live.append({**info, "msg": message_id if isinstance(message_id, int) and message_id > 1 else None,
+                     "hit": 0})  # fmt: skip
+
+    def _price_for(self, s: dict) -> float | None:
+        q = self._quote(s["symbol"])
+        if q:
+            return q["bid"] if s["dir"] > 0 else q["ask"]  # where the trade would close now
+        try:
+            df, _ = self.fetch(s["symbol"])
+            return float(df["close"].iloc[-1])
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _pips(self, s: dict, distance: float) -> float:
+        return pips(s["symbol"], distance, s["entry"])
+
+    def _say(self, s: dict, text: str) -> None:
+        d = digits(s["entry"])
+        head = f"{s['symbol']} {s['side']} @{s['entry']:.{d}f}"
+        self.send(f"{head}\n{text}\n\n🤖 APEX Trading Bot", reply_to=s.get("msg"))
+
+    def _finish(self, s: dict, price: float | None, why: str, now: pd.Timestamp) -> None:
+        """Close a followed signal. Its result: the highest take-profit it reached, or, when it reached none,
+        the gain or loss at the price it closed (the full stop when the stop was hit)."""
+        if s not in self.state.get("live", []):
+            return
+        self.state["live"].remove(s)
+        banked = self._pips(s, TP_STEPS[s["hit"] - 1] * s["dist"]) if s["hit"] else None
+        d = digits(s["entry"])
+        if why == "stop loss":
+            result, text = -self._pips(s, s["dist"]), f"❌ Stop loss hit: -{self._pips(s, s['dist']):g} pips"
+        elif why == "breakeven":
+            result = banked
+            text = f"⚪ Back to entry after TP{s['hit']}: closed at breakeven, +{banked:g} pips banked"
+        elif why == "all targets":
+            result, text = banked, f"🏁 TP{len(TP_STEPS)} hit: all targets done, +{banked:g} pips"
+        else:
+            now_pips = self._pips(s, (price - s["entry"]) * s["dir"]) if price else 0.0
+            result = banked if banked is not None else now_pips
+            label = {"new signal": "A new signal replaced it", "expired": "Closed after 3 days"}.get(why, why)
+            at = f" at {price:.{d}f}" if price else ""
+            text = f"🔁 {label}{at}: {'+' if result >= 0 else ''}{result:g} pips" + (
+                f" (TP{s['hit']} reached)" if banked is not None else ""
+            )
+        self._say(s, text)
+        results = self.state.setdefault("results", [])
+        results.append({"symbol": s["symbol"], "side": s["side"], "sent": s["at"], "closed": now.isoformat(),
+                        "pips": result, "outcome": why, "tp": s["hit"]})  # fmt: skip
+        del results[:-500]
+
+    def _walk(self, s: dict, high: float, low: float, now: pd.Timestamp) -> bool:
+        """Move a followed signal through one candle (or one live price). True when it closed."""
+        d = s["dir"]
+        worst, best = (low, high) if d > 0 else (high, low)
+        stop = s["entry"] if s["hit"] else s["stop"]  # after TP1 the stop sits at the entry
+        if (worst - stop) * d <= 0:  # the stop is checked first: the careful assumption
+            self._finish(s, stop, "breakeven" if s["hit"] else "stop loss", now)
+            return True
+        reached = s["hit"]
+        for i, k in enumerate(TP_STEPS, 1):
+            if (best - (s["entry"] + d * k * s["dist"])) * d >= 0:
+                reached = i
+        if reached > s["hit"]:
+            first = s["hit"] == 0
+            s["hit"] = reached
+            if reached == len(TP_STEPS):
+                self._finish(s, None, "all targets", now)
+                return True
+            text = f"✅ TP{reached} hit: +{self._pips(s, TP_STEPS[reached - 1] * s['dist']):g} pips"
+            if first:
+                text += f"\n🔒 Move the stop loss to entry ({s['entry']:.{digits(s['entry'])}f})"
+            self._say(s, text)
+        return False
+
+    def follow(self, now: pd.Timestamp) -> None:
+        """Every followed signal: take-profits reached, stop moved to entry, closed."""
+        for s in list(self.state.get("live", [])):
+            try:
+                df, _ = self.fetch(s["symbol"])
+                at = pd.Timestamp(s["at"])
+                seen = pd.Timestamp(s.get("seen") or s["at"])
+                step = pd.Timedelta(getattr(df.index, "freq", None) or (df.index[-1] - df.index[-2]))
+                # Whole candles that started after the signal (and after the last look), then the live price.
+                bars = df[(df.index >= at.ceil(step)) & (df.index + step <= now) & (df.index >= seen)]
+                done = False
+                for t, b in bars.iterrows():
+                    if self._walk(s, float(b["high"]), float(b["low"]), t + step):
+                        done = True
+                        break
+                    s["seen"] = (t + step).isoformat()
+                if done:
+                    continue
+                price = self._price_for(s)
+                if price and self._walk(s, price, price, now):
+                    continue
+                if now - at > pd.Timedelta(days=3):
+                    self._finish(s, price, "expired", now)
+            except Exception:  # noqa: BLE001 - one market failing must not stop the others
+                log.warning("telegram follow-up for %s failed", s.get("symbol"), exc_info=True)
+
+    # ------------------------------------------------------------------ weekly results
+
+    def weekly(self, now: pd.Timestamp) -> str | None:
+        """Friday from 21:00 GMT (markets closing), once a week: the week's results."""
+        if now.weekday() != 4 or now.hour < 21:
+            return None
+        week = f"{now.isocalendar().year}-W{now.isocalendar().week}"
+        if self.state.get("weekly") == week:
+            return None
+        self.state["weekly"] = week
+        start = now - pd.Timedelta(days=7)
+        done = [r for r in self.state.get("results", []) if pd.Timestamp(r["closed"]) > start]
+        if not done:
+            return None
+        return format_weekly(done, len(self.state.get("live", [])), start, now)
+
+    # ------------------------------------------------------------------ the loop
 
     def step(self, now: pd.Timestamp | None = None) -> None:
         if not self.token or (self.active and not self.active()):
@@ -214,16 +382,22 @@ class TelegramSignals:
                 pending = self.state.setdefault("pending", {}).get(symbol)
                 if pending and now - pd.Timestamp(pending["at"]) < pd.Timedelta(minutes=15):
                     # Not delivered last time: keep trying while the signal is still fresh.
-                    if self.send(pending["text"]):
+                    sent = self.send(pending["text"])
+                    if sent:
                         self.state["pending"].pop(symbol, None)
+                        self._track(pending.get("info"), sent)
                 elif pending:
                     self.state["pending"].pop(symbol, None)
                 msg = self.check(symbol, now)
+                info = getattr(self, "last_info", None)
                 if (
                     msg and not first
-                ):  # on the very first look, remember the current signal without sending an old one
-                    if not self.send(msg):
-                        self.state["pending"][symbol] = {"text": msg, "at": now.isoformat()}
+                ):  # on the very first look, remember the current signal, don't send an old one
+                    sent = self.send(msg)
+                    if sent:
+                        self._track(info, sent)
+                    else:
+                        self.state["pending"][symbol] = {"text": msg, "at": now.isoformat(), "info": info}
                 elif first:
                     self.state["sent"].setdefault(symbol, "")
                 if round_up and not first and not msg:
@@ -233,6 +407,11 @@ class TelegramSignals:
                 self._save()
             except Exception:  # noqa: BLE001 - one market failing must not stop the other
                 log.warning("telegram signal for %s failed", symbol, exc_info=True)
+        self.follow(now)
+        report = self.weekly(now)
+        if report:
+            self.send(report)
+        self._save()
 
     def start(self) -> None:
         def run():
@@ -240,3 +419,29 @@ class TelegramSignals:
                 self.step()
 
         threading.Thread(target=run, name="apex-telegram", daemon=True).start()
+
+
+def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: pd.Timestamp) -> str:
+    wins = [r for r in results if r["pips"] > 0]
+    losses = [r for r in results if r["pips"] < 0]
+    even = len(results) - len(wins) - len(losses)
+    net = round(sum(r["pips"] for r in results), 1)
+    best = max(results, key=lambda r: r["pips"])
+    worst = min(results, key=lambda r: r["pips"])
+    span = f"{start.strftime('%b %d')} - {end.strftime('%b %d')}"
+    lines = [
+        f"📊 APEX weekly results ({span})",
+        "",
+        f"Signals closed: {len(results)}",
+        f"✅ Wins: {len(wins)}   ❌ Losses: {len(losses)}" + (f"   ⚪ Breakeven: {even}" if even else ""),
+        f"🎯 Win rate: {round(100 * len(wins) / len(results))}%",
+        f"💰 Net: {'+' if net >= 0 else ''}{net:g} pips",
+        f"🏆 Best: {best['symbol']} {best['side']} {'+' if best['pips'] >= 0 else ''}{best['pips']:g} pips",
+    ]
+    if worst["pips"] < 0:
+        lines.append(f"📉 Worst: {worst['symbol']} {worst['side']} {worst['pips']:g} pips")
+    if running:
+        lines.append(f"⏳ Still running: {running}")
+    lines += ["", "Results count the highest take-profit each signal reached, or its loss at the stop.",
+              "", "🤖 APEX Trading Bot"]  # fmt: skip
+    return "\n".join(lines)

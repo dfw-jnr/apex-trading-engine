@@ -368,6 +368,9 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .trade-row .meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .trade-row textarea { width: 100%; margin-top: 6px; min-height: 34px; resize: vertical; font: inherit; font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px; color: var(--text); }
 .trade-row .note-btn { font-size: 11px; padding: 1px 6px; }
+.standby { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px; font-size: 13px;
+  background: color-mix(in srgb, var(--warn) 18%, var(--surface-2)); color: var(--text); border-bottom: 1px solid var(--warn); }
+.standby.hidden { display: none; }
 .bot-locked { font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); color: var(--muted); margin-bottom: 8px; }
 .palert { position: absolute; left: 0; height: 0; border-top: 1px dashed var(--warn); }
 .palert span { position: absolute; left: 50px; top: -9px; font-size: 10px; font-weight: 600; color: var(--warn); background: var(--bg); padding: 0 4px; border-radius: 3px; white-space: nowrap; }

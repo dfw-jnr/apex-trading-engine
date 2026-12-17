@@ -1715,7 +1715,27 @@ $("map-now").addEventListener("click", async () => {
   setInterval(watchOtherMarkets, 30_000);
   loadMaps();
   setInterval(loadMaps, 60_000);
+  loadActive();
+  setInterval(() => { if (!document.hidden) loadActive(); }, 30_000);
 })();
+
+// ---------------------------------------------------------------- which laptop is active (apex/active.py)
+async function loadActive() {
+  try { renderActive(await api("/api/active")); } catch { /* an older server has no such endpoint */ }
+}
+function renderActive(s) {
+  const standby = s && !s.active;
+  $("standby").classList.toggle("hidden", !standby);
+  if (standby) {
+    const ago = s.seconds_since_beat == null ? "" : ` (seen ${Math.round(s.seconds_since_beat / 60)} min ago)`;
+    $("standby-text").textContent = `Standby: ${s.holder} is the active laptop${ago}. This one (${s.machine}) is not trading, posting to Telegram or copying trades. It takes over by itself ${Math.round(s.stale_after / 60)} min after ${s.holder} stops.`;
+  }
+}
+$("standby-take").addEventListener("click", async () => {
+  if (!confirm("Make this laptop the active one? Close APEX on the other laptop first, or both will trade.")) return;
+  try { renderActive(await api("/api/active", {}, 1)); toast("This laptop is now the active one"); }
+  catch (e) { toast(e.message); }
+});
 
 
 // ------------------------------------------------------------------ broker account (owner only)

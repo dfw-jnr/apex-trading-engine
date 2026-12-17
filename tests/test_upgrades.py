@@ -339,6 +339,7 @@ def test_telegram_four_hour_round_up(tmp_path, monkeypatch):
 
 
 def test_broker_account_copies_bot_trades(tmp_path):
+    import json
     import sys
     from types import SimpleNamespace as NS
 
@@ -420,10 +421,9 @@ def test_broker_account_copies_bot_trades(tmp_path):
         acct.connect("Broker", "Srv-1", "123", "wrong")
     st = acct.connect("Broker", "Srv-1", "123", "pw")["accounts"][0]
     assert st["connected"] and st["kind"] == "demo" and "password" not in st
-    assert (
-        '"pw"' not in (tmp_path / "live.json").read_text()
-        and unseal(acct.state["accounts"]["123"]["password"]) == "pw"
-    )
+    assert '"pw"' not in (tmp_path / "live.json").read_text()
+    assert "password" not in acct.state["accounts"]["123"]  # kept in this laptop's own file instead
+    assert unseal(json.loads(acct.secrets.read_text())["123"]) == "pw"
     acct.connect("Broker", "Srv-2", "456", "pw")  # a second account gets its own terminal, the main stays put
     assert mt5.who[0] == 123 and acct.status()["accounts"][1]["own_terminal"]
     t = {

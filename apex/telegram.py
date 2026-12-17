@@ -88,11 +88,18 @@ class TelegramSignals:
         self.path = path
         self.quote = quote
         self.interval = interval
-        try:
-            self.state = json.loads(path.read_text())
-        except (OSError, ValueError):
-            self.state = {"sent": {}, "chat": None}
+        self.state = self._load()
         self._stop = threading.Event()
+        self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
+
+    def _load(self) -> dict:
+        try:
+            return json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {"sent": {}, "chat": None}
+
+    def reload(self) -> None:
+        self.state = self._load()
 
     @property
     def token(self) -> str | None:
@@ -112,7 +119,9 @@ class TelegramSignals:
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.state))
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state))
+        tmp.replace(self.path)
 
     def chat(self) -> str | None:
         if os.getenv("APEX_TELEGRAM_CHAT"):
@@ -191,7 +200,7 @@ class TelegramSignals:
         )
 
     def step(self, now: pd.Timestamp | None = None) -> None:
-        if not self.token:
+        if not self.token or (self.active and not self.active()):
             return
         now = now or pd.Timestamp.now(tz="UTC")
         # Every 4 hours from 00:00 GMT (00, 04, 08, 12, 16, 20) the signals that are running are sent

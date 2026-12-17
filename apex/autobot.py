@@ -404,6 +404,7 @@ class BotBook:
         self.bots: dict[str, AutoBot] = {}
         self.lock = threading.Lock()
         self._stop = threading.Event()
+        self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
         self.get(owner_id)
         for f in folder.glob("*.json") if folder.is_dir() else []:
             self.get(f.stem)
@@ -421,7 +422,19 @@ class BotBook:
     def owner(self) -> AutoBot:
         return self.get(self.owner_id)
 
+    def reload(self) -> None:
+        """Read every bot's file again (another laptop may have traded while this one stood by)."""
+        with self.lock:
+            bots = list(self.bots.values())
+        for b in bots:
+            with b.lock:
+                b.state = b._load()
+        for f in self.folder.glob("*.json") if self.folder.is_dir() else []:
+            self.get(f.stem)
+
     def step(self, now: pd.Timestamp | None = None) -> None:
+        if self.active and not self.active():
+            return  # another laptop is trading
         with self.lock:
             bots = list(self.bots.values())
         for b in bots:

@@ -29,6 +29,12 @@ def trending() -> pd.DataFrame:
 
 
 @pytest.fixture(autouse=True)
+def own_secrets_file(tmp_path, monkeypatch):
+    """Tests never touch the laptop's real password file."""
+    monkeypatch.setenv("APEX_SECRETS_FILE", str(tmp_path / "secrets.json"))
+
+
+@pytest.fixture(autouse=True)
 def no_network_news(monkeypatch):
     """Tests never fetch the live economic calendar."""
     from apex import news

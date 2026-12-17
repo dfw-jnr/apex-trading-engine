@@ -4,8 +4,10 @@ Each account (broker, server, login, password) is typed into the Account tab. Th
 main MetaTrader is logged into is traded through it. Every other account gets its own portable copy of
 MetaTrader, logged into that account and running alongside (apex/mt5remote.py), so several accounts,
 a friend's too, take the bot's trades at the same time without the main terminal ever switching. The password is
-encrypted with Windows' own protection for this user on this laptop (DPAPI) before it is written to
-disk, and it is never sent back to any browser. Copying is off until it is switched on, and a
+encrypted with Windows' own protection for this user on this laptop (DPAPI) and kept in a small file
+of this laptop's own (%LOCALAPPDATA%\\apex\\secrets.json, or APEX_SECRETS_FILE), not in the data folder,
+so the data folder can be shared between laptops. It is never sent back to any browser, and an account
+the laptop's MetaTrader is already logged into needs no saved password at all. Copying is off until it is switched on, and a
 real-money account needs a second, separate switch on top of that.
 
 Each copied trade is sized from the broker account's own balance: the loss at the stop is the chosen
@@ -73,14 +75,26 @@ def unseal(token: str) -> str:
     return _dpapi(base64.b64decode(token), False).decode()
 
 
+def secrets_path() -> Path:
+    """This laptop's own password file: outside the (possibly shared) data folder."""
+    if os.getenv("APEX_SECRETS_FILE"):
+        return Path(os.environ["APEX_SECRETS_FILE"])
+    base = os.getenv("LOCALAPPDATA") or str(Path.home() / ".apex")
+    return Path(base) / "apex" / "secrets.json"
+
+
 class LiveAccount:
-    def __init__(self, path: Path, mt5: Any = None, terminal: Any = None, start: bool = False):
+    def __init__(self, path: Path, mt5: Any = None, terminal: Any = None, start: bool = False,
+                 secrets: Path | None = None):  # fmt: skip
         self.path = path
+        self.secrets = secrets or secrets_path()
         self._mt5 = mt5
         self._terminal = terminal  # (account) -> MetaTrader-like handle; default: its own portable terminal
         self.terms: dict[str, Any] = {}
         self.locks: dict[str, threading.Lock] = {}
+        self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
         self.state = self._load()
+        self._move_passwords()
         if start:  # bring up the terminals of the accounts already copying, in the background
             threading.Thread(target=self._start_all, daemon=True).start()
 
@@ -118,6 +132,69 @@ class LiveAccount:
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
         tmp.replace(self.path)
 
+    def reload(self) -> None:
+        """Read the account file again (another laptop may have changed it while this one stood by)."""
+        terms, self.state = self.terms, self._load()
+        self.terms = terms
+        self._move_passwords()
+
+    # ------------------------------------------------------------------ this laptop's passwords
+
+    def _read_secrets(self) -> dict:
+        try:
+            return json.loads(self.secrets.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _write_secrets(self, secrets: dict) -> None:
+        self.secrets.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.secrets.with_suffix(".tmp")
+        tmp.write_text(json.dumps(secrets), encoding="utf-8")
+        tmp.replace(self.secrets)
+
+    def _secret(self, a: dict) -> str | None:
+        """The account's sealed password saved on this laptop, if any."""
+        return self._read_secrets().get(str(a["login"])) or None
+
+    def _set_secret(self, login: str, sealed: str | None) -> None:
+        secrets = self._read_secrets()
+        if sealed:
+            secrets[str(login)] = sealed
+        else:
+            secrets.pop(str(login), None)
+        self._write_secrets(secrets)
+
+    def _password(self, a: dict) -> str | None:
+        """The account's password in plain text for MetaTrader, or None if this laptop has none it can read."""
+        sealed = self._secret(a)
+        if not sealed:
+            return None
+        try:
+            return unseal(sealed)
+        except Exception:  # noqa: BLE001 - e.g. saved by another Windows user: treat as not saved
+            return None
+
+    def _move_passwords(self) -> None:
+        """Older versions kept the sealed password in the account file. Move it to this laptop's own
+        file if this laptop can read it; drop it if it can't (it was saved on another laptop)."""
+        moved = False
+        for login, a in self.state["accounts"].items():
+            sealed = a.pop("password", None)
+            if not sealed:
+                continue
+            moved = True
+            try:
+                unseal(sealed)
+            except Exception:  # noqa: BLE001
+                self._log(
+                    f"{login}: a password saved on another laptop was left out (type it here if needed)."
+                )
+                continue
+            if not self._secret(a):
+                self._set_secret(login, sealed)
+        if moved:
+            self._save()
+
     def _log(self, msg: str) -> None:
         self.state["log"] = [{"at": int(time.time()), "msg": msg}, *self.state["log"]][:60]
         log.info(msg)
@@ -130,15 +207,16 @@ class LiveAccount:
             raise RuntimeError(f"MetaTrader 5 did not start: {mt5.last_error()}")
         return mt5.account_info()
 
-    def _login(self, a: dict) -> Any:
+    def _login(self, a: dict, password: str | None = None) -> Any:
         """Put the terminal on account `a` (logging in if needed); returns its account_info."""
         info = self._on()
         if info is None or int(info.login) != int(a["login"]) or info.server != a["server"]:
-            if not a.get("password"):
+            password = password or self._password(a)
+            if not password:
                 raise RuntimeError(
                     f"MetaTrader is on another account; save the password for {a['login']} so APEX can switch to it"
                 )
-            if not self.mt5.login(int(a["login"]), password=unseal(a["password"]), server=a["server"]):
+            if not self.mt5.login(int(a["login"]), password=password, server=a["server"]):
                 raise RuntimeError(f"the broker refused the login for {a['login']}: {self.mt5.last_error()}")
             info = self.mt5.account_info()
         a["kind"] = KINDS.get(int(info.trade_mode), "real")
@@ -167,10 +245,10 @@ class LiveAccount:
             m = self.terms.get(k)
             if m is not None and getattr(m, "alive", True):
                 return m
-            if not a.get("password"):
+            if not self._secret(a):
                 raise RuntimeError("save this account's password so APEX can open its own MetaTrader")
             if self._terminal is not None:
-                m = self._terminal(a)
+                m = self._terminal({**a, "password": self._secret(a)})
             elif os.getenv("APEX_EXTRA_TERMINALS") != "1":
                 # A second MetaTrader on this laptop takes over the Python connection APEX's charts and
                 # bot use (2026-12-16: APEX timed out until it was closed), so this stays off.
@@ -179,7 +257,12 @@ class LiveAccount:
                 from apex.mt5remote import RemoteMT5, make_terminal
 
                 exe = make_terminal(self.path.parent / "terminals" / k)
-                m = RemoteMT5(exe, int(a["login"]), unseal(a["password"]), a["server"])
+                password = self._password(a)
+                if not password:
+                    raise RuntimeError(
+                        "this laptop can't read the saved password: type it again in the Account tab"
+                    )
+                m = RemoteMT5(exe, int(a["login"]), password, a["server"])
             self.terms[k] = m
             self._log(f"{k}: its own MetaTrader is running and logged in.")
             return m
@@ -210,7 +293,7 @@ class LiveAccount:
     def _start_all(self) -> None:
         info = self._main_info()
         for a in list(self.state["accounts"].values()):
-            if a.get("copy") and a.get("password") and not self._main_on(a, info):
+            if a.get("copy") and self._secret(a) and not self._main_on(a, info):
                 try:
                     self._refresh(a, self._own(a))
                 except Exception as e:  # noqa: BLE001
@@ -239,12 +322,12 @@ class LiveAccount:
         old = accts.get(login)
         a = {**(old or {"copy": False, "allow_real": False, "risk_pct": 1.0, "tickets": {}}),
              "broker": broker.strip(), "server": server, "login": int(login)}  # fmt: skip
-        if password:
-            a["password"] = seal(password)
+        a.pop("password", None)
+        sealed = seal(password) if password else None
         with LOCK:
             info = self._on()
             here = info is not None and str(info.login) == login and info.server == server
-            if not a.get("password") and not here:
+            if not sealed and not self._secret(a) and not here:
                 raise ValueError("Type the account's password.")
             if here:
                 self._login(a)
@@ -263,7 +346,9 @@ class LiveAccount:
                     },
                 )
             else:
-                self._login(a)
+                self._login(a, password)
+        if sealed:
+            self._set_secret(login, sealed)
         if password and str(login) in self.terms:  # a new password: log its terminal in again
             old_term = self.terms.pop(str(login))
             getattr(old_term, "close", lambda: None)()
@@ -306,7 +391,7 @@ class LiveAccount:
             if (
                 copy
                 and str(a["login"]) not in self.terms
-                and a.get("password")
+                and self._secret(a)
                 and self._terminal is None
                 and not self._main_on(a, self._main_info())
             ):
@@ -321,6 +406,7 @@ class LiveAccount:
             term = self.terms.pop(login, None)
             if term is not None:
                 getattr(term, "close", lambda: None)()
+            self._set_secret(login, None)
             if self.state.get("home") == login:
                 self.state["home"] = next(iter(self.state["accounts"]), None)
             self._log(f"Account {login} removed from APEX (its open trades stay open).")
@@ -344,7 +430,7 @@ class LiveAccount:
             row.update(
                 home=k == self.state.get("home"),
                 copying=len(a["tickets"]),
-                has_password=bool(a.get("password")),
+                has_password=bool(self._secret(a)),
             )
             own = self.terms.get(k)
             if own is not None and not self._main_on(a, info) and getattr(own, "alive", True):
@@ -407,6 +493,8 @@ class LiveAccount:
 
     def on_bot(self, event: str, t: dict, **_: Any) -> None:
         """Called with each bot open/close; copies it onto every account switched on for it."""
+        if self.active and not self.active():
+            return  # another laptop copies the trades
         if event == "open" and time.time() - _epoch(t.get("time")) > FRESH_SECONDS:
             return  # only trades the bot has just opened: an old one would enter late, at a worse price
         on = self._main_info()
@@ -443,6 +531,8 @@ class LiveAccount:
         a = self.state["accounts"].get(str(login))
         if a is None:
             raise ValueError("Unknown account.")
+        if self.active and not self.active():
+            raise RuntimeError("Another laptop is the active one: take over first.")
         m, lock = self._handle(a, self._main_info())
         with lock:
             self._refresh(a, m)

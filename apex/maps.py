@@ -182,11 +182,19 @@ class MapBook:
         self.notify = notify
         self.interval = interval
         self.lock = threading.Lock()
-        try:
-            self.maps: list[dict] = json.loads(path.read_text())
-        except (OSError, ValueError):
-            self.maps = []
+        self.maps: list[dict] = self._load()
         self._stop = threading.Event()
+        self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
+
+    def _load(self) -> list[dict]:
+        try:
+            return json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return []
+
+    def reload(self) -> None:
+        with self.lock:
+            self.maps = self._load()
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -227,6 +235,8 @@ class MapBook:
         return last is None or pd.Timestamp(last["time"]) < slot
 
     def step(self, now: pd.Timestamp | None = None) -> None:
+        if self.active and not self.active():
+            return
         now = now or pd.Timestamp.now(tz="UTC")
         # markets other than crypto are shut at the weekend
         only_crypto = now.dayofweek == 5 or (now.dayofweek == 6 and now.hour < 22)

@@ -125,6 +125,7 @@ class PracticeBook:
         # account id -> ids of the trades its bot still has open (set by the app). Those are closed
         # here by the bot itself (mirror_bot), at the bot's own exit price, so both P&Ls match.
         self.bot_open = None
+        self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
 
     def path(self, email: str | None) -> Path:
         return self.folder / f"{account_id(email)}.json"
@@ -225,7 +226,7 @@ class PracticeBook:
     # ---------------------------------------------------------------- the watcher
 
     def step(self) -> None:
-        if not self.folder.is_dir():
+        if not self.folder.is_dir() or (self.active and not self.active()):
             return
         cache: dict[str, pd.DataFrame] = {}
 

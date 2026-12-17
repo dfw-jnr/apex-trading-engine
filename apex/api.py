@@ -16,6 +16,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 
 from apex import __version__, ai_analyst, money
+from apex.active import ActiveLock
 from apex.autobot import AutoBot, BotBook
 from apex.backtest import Backtester
 from apex.broker import BrokerError, Side, create_broker
@@ -70,6 +71,9 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     app = Flask(__name__, static_folder=None)
     app.json = NumpyJSONProvider(app)
     app.config["SETTINGS"] = settings
+    # Only one laptop trades and posts at a time when the data folder is shared (apex/active.py).
+    active = ActiveLock(Path(settings.data_dir) / "active.json")
+    app.config["ACTIVE"] = active
 
     broker = create_broker(settings.broker, settings.starting_balance)
     guard = LossProtection(settings.risk)
@@ -186,7 +190,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": __version__, "broker": settings.broker}
+        return {"status": "ok", "version": __version__, "broker": settings.broker, "active": active.is_active(),
+                "machine": active.machine}  # fmt: skip
 
     @app.get("/api/config")
     def config():
@@ -562,7 +567,22 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         ok = telegram.send("✅ APEX is connected. APEX signals will arrive here.")
         return {"ok": ok, "chat": telegram.chat()}
 
+    for part in (telegram, bots, maps, practice, live):
+        part.active = active
+    active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload]
+
+    @app.get("/api/active")
+    def active_get():
+        return active.status()
+
+    @app.post("/api/active")
+    def active_take_over():
+        if no := _owner_only():
+            return no
+        return active.take_over()
+
     if start_bot:
+        active.start()
         telegram.start()
         bots.start()
         maps.start()

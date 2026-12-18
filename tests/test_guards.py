@@ -85,9 +85,9 @@ def test_weekly_results_post(tmp_path, monkeypatch):
     ]
     assert tg.weekly(pd.Timestamp("2026-12-18 20:59", tz="UTC")) is None  # Friday, before 21:00
     msg = tg.weekly(pd.Timestamp("2026-12-18 21:00", tz="UTC"))
-    assert "Signals closed: 2" in msg and "Win rate: 50%" in msg and "Net: +110 pips" in msg
+    assert "Signals closed: 2" in msg and "Win rate: 50%" in msg and "Net: +150 pips, -40 points" in msg
     assert tg.weekly(pd.Timestamp("2026-12-18 22:00", tz="UTC")) is None  # once a week
-    assert "Worst: NAS100 SELL -40 pips" in format_weekly(tg.state["results"][:2], 0, pd.Timestamp("2026-12-12"),
+    assert "Net: +150 pips, -40 points" in msg and "Worst: NAS100 SELL -40 points" in format_weekly(tg.state["results"][:2], 0, pd.Timestamp("2026-12-12"),
                                                            pd.Timestamp("2026-12-18"))  # fmt: skip
 
 
@@ -159,3 +159,10 @@ def test_offline_alert_books_and_cancels(tmp_path, monkeypatch):
     monkeypatch.setenv("APEX_OFFLINE_ALERT", "0")
     hb.active = None
     assert not hb.beat(3000.0)
+
+
+def test_indices_count_points():
+    from apex.checks import unit
+
+    assert unit("NAS100") == "points" and unit("BTCUSD", 90000) == "points"
+    assert unit("XAUUSD") == "pips" and unit("EURUSD", 1.1) == "pips" and unit("XRPUSD", 2.0) == "pips"

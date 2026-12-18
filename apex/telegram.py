@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from apex.checks import pips, stale_reason
+from apex.checks import pips, stale_reason, unit
 from apex.data import resample
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
@@ -265,6 +265,10 @@ class TelegramSignals:
     def _pips(self, s: dict, distance: float) -> float:
         return pips(s["symbol"], distance, s["entry"])
 
+    @staticmethod
+    def _unit(s: dict) -> str:
+        return unit(s["symbol"], s["entry"])
+
     def _say(self, s: dict, text: str) -> None:
         d = digits(s["entry"])
         head = f"{s['symbol']} {s['side']} @{s['entry']:.{d}f}"
@@ -279,24 +283,27 @@ class TelegramSignals:
         banked = self._pips(s, TP_STEPS[s["hit"] - 1] * s["dist"]) if s["hit"] else None
         d = digits(s["entry"])
         if why == "stop loss":
-            result, text = -self._pips(s, s["dist"]), f"❌ Stop loss hit: -{self._pips(s, s['dist']):g} pips"
+            result, text = (
+                -self._pips(s, s["dist"]),
+                f"❌ Stop loss hit: -{self._pips(s, s['dist']):g} {self._unit(s)}",
+            )
         elif why == "breakeven":
             result = banked
-            text = f"⚪ Back to entry after TP{s['hit']}: closed at breakeven, +{banked:g} pips banked"
+            text = f"⚪ Back to entry after TP{s['hit']}: closed at breakeven, +{banked:g} {self._unit(s)} banked"
         elif why == "all targets":
-            result, text = banked, f"🏁 TP{len(TP_STEPS)} hit: all targets done, +{banked:g} pips"
+            result, text = banked, f"🏁 TP{len(TP_STEPS)} hit: all targets done, +{banked:g} {self._unit(s)}"
         else:
             now_pips = self._pips(s, (price - s["entry"]) * s["dir"]) if price else 0.0
             result = banked if banked is not None else now_pips
             label = {"new signal": "A new signal replaced it", "expired": "Closed after 3 days"}.get(why, why)
             at = f" at {price:.{d}f}" if price else ""
-            text = f"🔁 {label}{at}: {'+' if result >= 0 else ''}{result:g} pips" + (
+            text = f"🔁 {label}{at}: {'+' if result >= 0 else ''}{result:g} {self._unit(s)}" + (
                 f" (TP{s['hit']} reached)" if banked is not None else ""
             )
         self._say(s, text)
         results = self.state.setdefault("results", [])
         results.append({"symbol": s["symbol"], "side": s["side"], "sent": s["at"], "closed": now.isoformat(),
-                        "pips": result, "outcome": why, "tp": s["hit"]})  # fmt: skip
+                        "pips": result, "unit": self._unit(s), "outcome": why, "tp": s["hit"]})  # fmt: skip
         del results[:-500]
 
     def _walk(self, s: dict, high: float, low: float, now: pd.Timestamp) -> bool:
@@ -317,7 +324,9 @@ class TelegramSignals:
             if reached == len(TP_STEPS):
                 self._finish(s, None, "all targets", now)
                 return True
-            text = f"✅ TP{reached} hit: +{self._pips(s, TP_STEPS[reached - 1] * s['dist']):g} pips"
+            text = (
+                f"✅ TP{reached} hit: +{self._pips(s, TP_STEPS[reached - 1] * s['dist']):g} {self._unit(s)}"
+            )
             if first:
                 text += f"\n🔒 Move the stop loss to entry ({s['entry']:.{digits(s['entry'])}f})"
             self._say(s, text)
@@ -425,7 +434,14 @@ def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: p
     wins = [r for r in results if r["pips"] > 0]
     losses = [r for r in results if r["pips"] < 0]
     even = len(results) - len(wins) - len(losses)
-    net = round(sum(r["pips"] for r in results), 1)
+
+    def u(r: dict) -> str:
+        return r.get("unit") or unit(r["symbol"])
+
+    nets = {}
+    for r in results:
+        nets[u(r)] = nets.get(u(r), 0.0) + r["pips"]
+    net = ", ".join(f"{'+' if v >= 0 else ''}{round(v, 1):g} {k}" for k, v in sorted(nets.items()))
     best = max(results, key=lambda r: r["pips"])
     worst = min(results, key=lambda r: r["pips"])
     span = f"{start.strftime('%b %d')} - {end.strftime('%b %d')}"
@@ -435,11 +451,11 @@ def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: p
         f"Signals closed: {len(results)}",
         f"✅ Wins: {len(wins)}   ❌ Losses: {len(losses)}" + (f"   ⚪ Breakeven: {even}" if even else ""),
         f"🎯 Win rate: {round(100 * len(wins) / len(results))}%",
-        f"💰 Net: {'+' if net >= 0 else ''}{net:g} pips",
-        f"🏆 Best: {best['symbol']} {best['side']} {'+' if best['pips'] >= 0 else ''}{best['pips']:g} pips",
+        f"💰 Net: {net}",
+        f"🏆 Best: {best['symbol']} {best['side']} {'+' if best['pips'] >= 0 else ''}{best['pips']:g} {u(best)}",
     ]
     if worst["pips"] < 0:
-        lines.append(f"📉 Worst: {worst['symbol']} {worst['side']} {worst['pips']:g} pips")
+        lines.append(f"📉 Worst: {worst['symbol']} {worst['side']} {worst['pips']:g} {u(worst)}")
     if running:
         lines.append(f"⏳ Still running: {running}")
     lines += ["", "Results count the highest take-profit each signal reached, or its loss at the stop.",

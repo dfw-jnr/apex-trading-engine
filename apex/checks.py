@@ -44,5 +44,10 @@ def pip_size(symbol: str, price: float) -> float:
     return 1.0
 
 
+def unit(symbol: str, price: float | None = None) -> str:
+    """ "points" where one pip is a whole point (indices, Bitcoin, Ether), else "pips"."""
+    return "points" if pip_size(symbol, price if price is not None else 1e6) == 1.0 else "pips"
+
+
 def pips(symbol: str, distance: float, price: float) -> float:
     return round(distance / pip_size(symbol, price), 1)

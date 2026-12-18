@@ -30,23 +30,27 @@ def stale_reason(dirn: int, ref: float, stop_dist: float, bid: float | None, ask
 
 
 def pip_size(symbol: str, price: float) -> float:
-    """The size of one pip as Boss's group counts them: 0.0001 on most currency pairs, 0.01 on yen pairs,
-    silver and oil, 0.1 on gold, indices and coins priced at 100 or more (a $8.50 move on ETH is 85 pips),
-    0.01 on coins from 10 to 100 and 0.0001 on cheaper coins."""
+    """One pip (or point) as traders usually count them (Boss chose this on 2026-12-18):
+    - currency pairs: 0.0001, yen pairs 0.01 (the only official pip);
+    - gold: 0.10 is a pip ($10 = 100 pips); silver and oil 0.01;
+    - indices and coins priced 100 or more (BTC, ETH): no real pip, so moves are counted in whole points
+      (NAS100 up 42 = 42 points, ETH up $8.50 = 8.5 points);
+    - cheaper coins: 0.01 from 10 to 100, 0.0001 below 10."""
     s = symbol.upper()
+    if s == "XAUUSD":
+        return 0.1
     if s in ("XAGUSD", "USOIL", "UKOIL"):
         return 0.01
     if s in CRYPTO:
-        return 0.1 if price >= 100 else 0.01 if price >= 10 else 0.0001
-    if len(s) == 6 and s.isalpha() and s != "XAUUSD":
+        return 1.0 if price >= 100 else 0.01 if price >= 10 else 0.0001
+    if len(s) == 6 and s.isalpha():
         return 0.01 if "JPY" in s else 0.0001
-    return 0.1  # gold and indices
+    return 1.0  # indices
 
 
 def unit(symbol: str, price: float | None = None) -> str:
-    """The word used for moves in messages. Boss wants "pips" everywhere (2026-12-18); on indices and large
-    coins one pip is one whole point (see pip_size)."""
-    return "pips"
+    """ "points" where moves are counted in whole points (indices, BTC, ETH), else "pips"."""
+    return "points" if pip_size(symbol, price if price is not None else 1e6) == 1.0 else "pips"
 
 
 def pips(symbol: str, distance: float, price: float) -> float:

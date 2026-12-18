@@ -287,8 +287,8 @@ def test_gold_profile_needs_higher_timeframes_to_agree():
     at = pd.date_range("2026-12-16 10:00", periods=3, freq="15min", tz="UTC")
     s = pd.DataFrame({"signal": ["BUY", "BUY", "SELL"], "score": [0.7, 0.7, -0.5], "score_15min": [0.5, 0.5, -0.5],
                       "score_1h": [0.4, -0.1, -0.3], "score_4h": [0.2, 0.3, -0.2]}, index=at)  # fmt: skip
-    # gold: higher timeframes must agree, and only signals of 60%+
-    assert list(filter_signals(s, "XAUUSD", tfs)["signal"]) == ["BUY", "HOLD", "HOLD"]
+    # gold: higher timeframes must agree, and only signals of 50%+
+    assert list(filter_signals(s, "XAUUSD", tfs)["signal"]) == ["BUY", "HOLD", "SELL"]
     assert list(filter_signals(s, "EURUSD", tfs)["signal"]) == [
         "BUY",
         "BUY",

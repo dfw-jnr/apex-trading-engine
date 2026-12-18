@@ -18,6 +18,8 @@ The edge is still thin (profit factor 1.10), so this makes gold better, not safe
   against +74.4R PF 1.18 / +4.3R PF 1.02 for all signals. Better on both halves.
 - BTCUSD hours 07-20 GMT: -4.5R PF 0.99 / +18.9R PF 1.11, against -26.6R / +10.9R. Better on both,
   still close to break-even.
+- 2026-12-18: Boss lowered gold's cutoff to 0.5 for more signals (0.6 gave about 2 a week). Tested:
+  0.6 PF 1.32 on the unseen part against about 1.02 for all signals, so this trades some edge for frequency.
 - Tried and not used: the same filters on NAS100 (better on one half, worse on the other) and
   EURUSD (losing whatever the filter).
 """
@@ -31,7 +33,7 @@ import pandas as pd
 from apex.signals import BUY, HOLD, SELL
 
 PROFILES = {
-    "XAUUSD": {"agree": True, "stop_atr_multiple": 2.0, "reward_risk_ratio": 3.0, "min_score": 0.6},
+    "XAUUSD": {"agree": True, "stop_atr_multiple": 2.0, "reward_risk_ratio": 3.0, "min_score": 0.5},
     "BTCUSD": {"hours": (7, 20)},
 }
 

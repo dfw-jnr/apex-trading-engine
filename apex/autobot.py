@@ -27,6 +27,7 @@ import pandas as pd
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
+from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.practice import settle
 from apex.profiles import risk_for
@@ -318,6 +319,13 @@ class AutoBot:
                     self._close(t, exit_price, reason, pd.Timestamp(when, unit="s", tz="UTC").isoformat())
                 elif self.state.get("protect", True):
                     self._protect(t, bars)
+        if trade and not market_open(symbol, now):
+            # Weekend: no new trades until the market opens again, then the bot carries on by itself.
+            with self.lock:
+                self.status[symbol].update({"closed": True, "checked": now.isoformat()})
+            return
+        with self.lock:
+            self.status[symbol].pop("closed", None)
         if not trade:
             return
 

@@ -33,6 +33,7 @@ import pandas as pd
 
 from apex.checks import pips, stale_reason, unit
 from apex.data import resample
+from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
 from apex.signals import BUY, SELL
@@ -386,6 +387,10 @@ class TelegramSignals:
         round_up = self.state.get("slot") not in (None, slot)
         self.state["slot"] = slot
         for symbol in self.symbols:
+            if not market_open(symbol, now):
+                # Weekend: nothing to send for a shut market. Its signals start again once it opens.
+                self.state.setdefault("pending", {}).pop(symbol, None)
+                continue
             try:
                 first = symbol not in self.state["sent"]
                 pending = self.state.setdefault("pending", {}).get(symbol)

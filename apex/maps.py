@@ -21,6 +21,7 @@ import pandas as pd
 
 from apex import indicators as ind
 from apex.data import resample
+from apex.hours import market_open
 
 log = logging.getLogger("apex.maps")
 
@@ -238,20 +239,8 @@ class MapBook:
         if self.active and not self.active():
             return
         now = now or pd.Timestamp.now(tz="UTC")
-        # markets other than crypto are shut at the weekend
-        only_crypto = now.dayofweek == 5 or (now.dayofweek == 6 and now.hour < 22)
         for symbol in self.symbols():
-            crypto = symbol.endswith("USD") and symbol[:3] in {
-                "BTC",
-                "ETH",
-                "SOL",
-                "XRP",
-                "BNB",
-                "DOG",
-                "ADA",
-                "LTC",
-            }
-            if only_crypto and not crypto:
+            if not market_open(symbol, now):  # shut for the weekend
                 continue
             try:
                 if self.due(symbol, now):

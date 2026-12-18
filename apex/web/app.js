@@ -26,8 +26,15 @@ const api = async (path, body, tries = 3) => {
   for (let i = 1; ; i++) {
     let res, data;
     try {
-      res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-      data = await res.json();
+      // Never wait forever: a request that hangs (tunnel stalled, APEX busy) would leave the page stuck.
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 300_000); // the first look at a market can take minutes
+      try {
+        res = await fetch(path, { signal: ctl.signal, ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+        data = await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
     } catch {
       if (i < tries) { await new Promise((r) => setTimeout(r, 2000 * i)); continue; }
       throw new Error("Couldn't reach APEX on the laptop (connection dropped or it was restarting). Try again in a few seconds.");
@@ -551,7 +558,7 @@ async function loadSymbol(symbol) {
   // The first look at a market can take up to half a minute: say so instead of an empty panel.
   $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…";
   $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
-  $("votes").innerHTML = `<p class="muted">Working out the signal for ${escapeHtml(symbol)}… The first time a market is opened this can take up to 30 seconds.</p>`;
+  $("votes").innerHTML = `<p class="muted">Working out the signal for ${escapeHtml(symbol)}… Right after APEX starts, the first look at a market can take a few minutes.</p>`;
   state.candles = []; // never price the new market with the old market's candles
   state.allCandles = [];
   renderAccount(); // drop the old market's position lines right away
@@ -599,7 +606,7 @@ function setModeBadge() {
 
 // ------------------------------------------------------------------ analysis + panels
 
-async function analyze() {
+async function analyze(attempt = 1) {
   const symbol = state.symbol;
   try {
     // The server already has this market's candles: send only the name (uploading ~6,000 candles from a
@@ -608,12 +615,25 @@ async function analyze() {
     if (state.symbol !== symbol) return; // an older market's answer arriving after a switch
     state.analysis = res;
   } catch (e) {
+    if (state.symbol !== symbol) return;
     toast(`Analysis failed: ${e.message}`);
+    // Nothing shown yet for this market: say what went wrong in the panel and try again, instead of
+    // leaving "Working out the signal" up until the next candle closes.
+    if (!state.analysis) {
+      const wait = Math.min(5 * 2 ** (attempt - 1), 60);
+      $("votes").innerHTML = `<p class="neg">Couldn't work out the signal for ${escapeHtml(symbol)}: ${escapeHtml(e.message)}</p><p class="muted">Trying again in ${wait} seconds…</p>`;
+      setTimeout(() => { if (state.symbol === symbol && !state.analysis) analyze(attempt + 1); }, wait * 1000);
+    }
     return;
   }
-  renderSignals();
-  renderSignalPanel();
-  updatePrices();
+  try {
+    renderSignals();
+    renderSignalPanel();
+    updatePrices();
+  } catch (e) {
+    console.error(e);
+    $("votes").innerHTML = `<p class="neg">The signal arrived but couldn't be shown: ${escapeHtml(e.message)}. Reload the page.</p>`;
+  }
   if (!$("panel").querySelector('[data-panel="desk"]').classList.contains("hidden")) runDesk();
 }
 
@@ -635,7 +655,13 @@ function currentSignal() {
 
 function renderSignalPanel() {
   const sig = currentSignal();
-  if (!sig) return;
+  if (!sig) {
+    // Never leave "Working out the signal" up once the answer is in.
+    $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "-";
+    $("tf-scores").innerHTML = ""; $("vote-count").textContent = "";
+    $("votes").innerHTML = `<p class="muted">No signal yet for the candles on the chart. It appears when the next candle closes.</p>`;
+    return;
+  }
   const pill = $("signal-pill");
   pill.className = `pill p-${sig.signal.toLowerCase()}`;
   pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;

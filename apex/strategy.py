@@ -67,6 +67,7 @@ class StrategyChooser:
     _cache: dict = field(default_factory=dict)
     _recent: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _busy: dict = field(default_factory=dict)  # one lock per market, so it is worked out once at a time
 
     def _bt(self, engine: SignalEngine) -> Backtester:
         fixed = replace(
@@ -84,13 +85,19 @@ class StrategyChooser:
         # Same candle and less than a minute old counts as the same answer.
         key = (symbol, engine.timeframes, engine.weights, engine.threshold, len(df), df.index[-1])
         with self._lock:
-            hit = self._recent.get(symbol)
-        if hit and hit[0] == key and time.time() - hit[2] < 60:
-            return hit[1]
-        out = self._analyse(df, engine, symbol)
-        with self._lock:
-            self._recent[symbol] = (key, out, time.time())
-        return out
+            busy = self._busy.setdefault(symbol, threading.Lock())
+        # The first look at a market takes minutes after a start. A second request for it (the page
+        # retrying, the warm-up, another device) waits for that answer instead of starting the same
+        # work again alongside it, which would slow both down.
+        with busy:
+            with self._lock:
+                hit = self._recent.get(symbol)
+            if hit and hit[0] == key and time.time() - hit[2] < 60:
+                return hit[1]
+            out = self._analyse(df, engine, symbol)
+            with self._lock:
+                self._recent[symbol] = (key, out, time.time())
+            return out
 
     def _analyse(
         self, df: pd.DataFrame, engine: SignalEngine, symbol: str

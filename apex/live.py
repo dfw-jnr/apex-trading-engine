@@ -689,11 +689,27 @@ class LiveAccount:
         pos = next(iter(mt5.positions_get(ticket=ref["ticket"]) or []), None)
         if pos is None:
             return
-        digits = mt5.symbol_info(pos.symbol).digits
-        sl = round(float(t["stop"]) + float(ref.get("offset", 0.0)), digits)
+        si = mt5.symbol_info(pos.symbol)
+        digits = si.digits
         buy = pos.type == mt5.POSITION_TYPE_BUY
-        if pos.sl and ((buy and sl <= pos.sl) or (not buy and sl >= pos.sl)):
-            return  # only ever tighten
+        tick = mt5.symbol_info_tick(pos.symbol)
+        # The broker refuses a stop on the wrong side of the price, or closer than its minimum distance.
+        gap = float(getattr(si, "trade_stops_level", 0) or 0) * float(getattr(si, "point", 0) or 0)
+        limit = (float(tick.bid) - gap) if buy else (float(tick.ask) + gap)
+
+        def ok(x: float) -> bool:
+            valid = x < limit if buy else x > limit
+            tighter = not pos.sl or (x > pos.sl if buy else x < pos.sl)  # only ever tighten
+            return valid and tighter
+
+        # The bot's stop shifted by the copy's own entry. A copy opened later at another price (the "copy now"
+        # button) can be shifted past the price (2026-12-18: NAS100 "Invalid stops"); then the bot's own stop
+        # is used, and when neither is valid the stop stays where it is.
+        shifted = round(float(t["stop"]) + float(ref.get("offset", 0.0)), digits)
+        plain = round(float(t["stop"]), digits)
+        sl = next((x for x in (shifted, plain) if ok(x)), None)
+        if sl is None:
+            return
         r = mt5.order_send({"action": mt5.TRADE_ACTION_SLTP, "symbol": pos.symbol, "position": pos.ticket,
                             "sl": sl, "tp": pos.tp, "magic": MAGIC})  # fmt: skip
         if r is None or r.retcode != mt5.TRADE_RETCODE_DONE:

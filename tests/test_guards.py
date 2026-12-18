@@ -166,3 +166,42 @@ def test_indices_count_points():
 
     assert unit("NAS100") == "points" and unit("ETHUSD", 3000) == "points"
     assert unit("XAUUSD") == "pips" and unit("EURUSD", 1.1) == "pips" and unit("XRPUSD", 2.0) == "pips"
+
+
+def test_late_copy_stop_move_falls_back_to_a_valid_stop(tmp_path):
+    from apex.live import LiveAccount
+
+    sent = []
+
+    class M:
+        POSITION_TYPE_BUY, TRADE_ACTION_SLTP, TRADE_RETCODE_DONE = 0, 6, 10009
+        pos = NS(ticket=7, symbol="USTEC", type=0, sl=27000.0, tp=27600.0)
+
+        def positions_get(self, ticket=None):
+            return [self.pos]
+
+        def symbol_info(self, s):
+            return NS(digits=2, trade_stops_level=100, point=0.01)
+
+        def symbol_info_tick(self, s):
+            return NS(bid=27300.0, ask=27301.0)
+
+        def order_send(self, req):
+            sent.append(req)
+            return NS(retcode=10009)
+
+    live = LiveAccount(tmp_path / "l.json", mt5=M())
+    # copied late, 115 points above the bot's entry: the shifted stop (27365) would be above the price
+    a = {"login": 1, "tickets": {"t1": {"ticket": 7, "offset": 115.0}}}
+    live._modify(a, {"id": "t1", "symbol": "NAS100", "stop": 27250.0}, M())
+    assert sent[-1]["sl"] == 27250.0 and sent[-1]["tp"] == 27600.0  # the bot's own stop, the TP untouched
+    # a normal copy: the shifted stop is used
+    a["tickets"]["t1"]["offset"] = 10.0
+    M.pos.sl = 27000.0
+    live._modify(a, {"id": "t1", "symbol": "NAS100", "stop": 27250.0}, M())
+    assert sent[-1]["sl"] == 27260.0
+    # never loosened, never past the price: nothing sent
+    n = len(sent)
+    M.pos.sl = 27280.0
+    live._modify(a, {"id": "t1", "symbol": "NAS100", "stop": 27250.0}, M())
+    assert len(sent) == n

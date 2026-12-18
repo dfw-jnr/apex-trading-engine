@@ -30,18 +30,17 @@ def stale_reason(dirn: int, ref: float, stop_dist: float, bid: float | None, ask
 
 
 def pip_size(symbol: str, price: float) -> float:
-    """The size of one pip as signal groups count them: 0.0001 on most currency pairs, 0.01 on yen pairs,
-    0.1 on gold, 0.01 on silver and oil, one point on indices and large-priced coins."""
+    """The size of one pip as Boss's group counts them: 0.0001 on most currency pairs, 0.01 on yen pairs,
+    silver and oil, 0.1 on gold, indices and coins priced at 100 or more (a $8.50 move on ETH is 85 pips),
+    0.01 on coins from 10 to 100 and 0.0001 on cheaper coins."""
     s = symbol.upper()
-    if s == "XAUUSD":
-        return 0.1
     if s in ("XAGUSD", "USOIL", "UKOIL"):
         return 0.01
     if s in CRYPTO:
-        return 1.0 if price >= 1000 else 0.01 if price >= 10 else 0.0001
-    if len(s) == 6 and s.isalpha():
+        return 0.1 if price >= 100 else 0.01 if price >= 10 else 0.0001
+    if len(s) == 6 and s.isalpha() and s != "XAUUSD":
         return 0.01 if "JPY" in s else 0.0001
-    return 1.0
+    return 0.1  # gold and indices
 
 
 def unit(symbol: str, price: float | None = None) -> str:

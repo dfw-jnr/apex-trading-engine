@@ -23,7 +23,7 @@ def test_pip_sizes():
     assert pip_size("XAUUSD", 3600) == 0.1
     assert pip_size("EURUSD", 1.1) == 0.0001
     assert pip_size("USDJPY", 150) == 0.01
-    assert pip_size("NAS100", 25000) == 1.0
+    assert pip_size("NAS100", 25000) == 0.1 and pip_size("ETHUSD", 3000) == 0.1
     assert pip_size("XRPUSD", 2.1) == 0.0001
 
 

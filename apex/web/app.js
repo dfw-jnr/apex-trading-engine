@@ -1751,11 +1751,19 @@ async function loadActive() {
 }
 function renderActive(s) {
   const standby = s && !s.active;
-  $("standby").classList.toggle("hidden", !standby);
+  const warn = s?.sync_warning;
+  $("standby").classList.toggle("hidden", !standby && !warn);
+  $("standby-take").classList.toggle("hidden", !standby);
+  // When each other laptop was last the active one: tells at a glance how fresh its data is.
+  const others = Object.entries(s?.seen || {}).filter(([m]) => m !== s.machine)
+    .map(([m, at]) => `${m} was last active ${new Date(at * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`);
   if (standby) {
     const ago = s.seconds_since_beat == null ? "" : ` (seen ${Math.round(s.seconds_since_beat / 60)} min ago)`;
-    $("standby-text").textContent = `Standby: ${s.holder} is the active laptop${ago}. This one (${s.machine}) is not trading, posting to Telegram or copying trades. It takes over by itself ${Math.round(s.stale_after / 60)} min after ${s.holder} stops.`;
+    $("standby-text").textContent = `Standby: ${s.holder} is the active laptop${ago}. This one (${s.machine}) is not trading, posting to Telegram or copying trades. It takes over by itself ${Math.round(s.stale_after / 60)} min after ${s.holder} stops.${warn ? ` ${warn}` : ""}`;
+  } else if (warn) {
+    $("standby-text").textContent = `⚠ ${warn} ${others.join(" ")}`.trim();
   }
+  $("standby").title = others.join("\n");
 }
 $("standby-take").addEventListener("click", async () => {
   if (!confirm("Make this laptop the active one? Close APEX on the other laptop first, or both will trade.")) return;

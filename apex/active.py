@@ -7,6 +7,9 @@ else stands by: its pages still work, but its bot, Telegram sender, broker copie
 watcher do nothing. When the active laptop stops (switched off, APEX closed) its entry goes stale after
 3 minutes and the laptop standing by takes over on its own, after reading the shared files again.
 "Take over" in the page does the same at once.
+
+Switching laptops only carries on where the other left off when they really share the folder, so the
+page warns when the data folder is not in OneDrive or OneDrive is not running on this laptop.
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ import json
 import logging
 import os
 import socket
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -27,6 +32,52 @@ STALE_SECONDS = 180.0
 
 def machine_name() -> str:
     return os.getenv("APEX_MACHINE") or os.getenv("COMPUTERNAME") or socket.gethostname()
+
+
+def in_onedrive(folder: Path) -> bool:
+    """True when `folder` is inside a OneDrive folder (personal or work), so other laptops get its files."""
+    try:
+        here = Path(folder).resolve()
+    except OSError:
+        return False
+    roots = [os.getenv(k) for k in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")]
+    for root in filter(None, roots):
+        try:
+            if here.is_relative_to(Path(root).resolve()):
+                return True
+        except OSError:
+            continue
+    return any(part.lower().startswith("onedrive") for part in here.parts)
+
+
+_onedrive_seen: list = [None, 0.0]  # (running?, when checked)
+
+
+def onedrive_running() -> bool | None:
+    """Whether OneDrive is running on this Windows laptop (None elsewhere). Checked at most once a minute."""
+    if sys.platform != "win32":
+        return None
+    if time.time() - _onedrive_seen[1] > 60:
+        try:
+            out = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq OneDrive.exe", "/NH"],
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).stdout  # fmt: skip
+            _onedrive_seen[:] = ["onedrive.exe" in out.lower(), time.time()]
+        except (OSError, subprocess.SubprocessError):
+            _onedrive_seen[:] = [None, time.time()]
+    return _onedrive_seen[0]
+
+
+def sync_warning(folder: Path, running: bool | None) -> str | None:
+    if not in_onedrive(folder):
+        return (f"APEX's data folder ({folder}) is not in OneDrive, so the other laptop won't get this one's "
+                "balance and trades. Set APEX_DATA_DIR in .env to the OneDrive APEX\\data folder.")  # fmt: skip
+    if running is False:
+        return ("OneDrive is not running on this laptop, so its balance and trades are not reaching the other "
+                "laptop. Start OneDrive and let it finish syncing.")  # fmt: skip
+    return None
 
 
 class ActiveLock:
@@ -54,7 +105,10 @@ class ActiveLock:
     def _write(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(f"{self.path.stem}.{self.machine}.tmp")
-        tmp.write_text(json.dumps({"machine": self.machine, "at": self.clock()}), encoding="utf-8")
+        now = self.clock()
+        seen = dict((self.holder() or {}).get("seen") or {})  # when each laptop was last the active one
+        seen[self.machine] = now
+        tmp.write_text(json.dumps({"machine": self.machine, "at": now, "seen": seen}), encoding="utf-8")
         tmp.replace(self.path)
 
     def _other_fresh(self, doc: dict | None) -> bool:
@@ -111,6 +165,8 @@ class ActiveLock:
             "holder": doc["machine"] if doc else None,
             "seconds_since_beat": age,
             "stale_after": int(self.stale),
+            "seen": (doc or {}).get("seen") or {},
+            "sync_warning": sync_warning(self.path.parent, onedrive_running()),
         }
 
     def start(self) -> None:

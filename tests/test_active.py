@@ -34,8 +34,10 @@ def test_one_laptop_is_active_and_the_other_takes_over_when_it_stops(tmp_path):
     assert b.beat() is True and reloads == ["b"]  # B takes over and reads the shared files again
     assert not a.is_active() and a.beat() is False
     assert a.take_over()["active"] is True and not b.is_active()  # "Take over" is immediate
-    assert b.status() == {"machine": "B", "active": False, "holder": "A", "seconds_since_beat": 0,
-                          "stale_after": 180}  # fmt: skip
+    st = b.status()
+    assert {k: st[k] for k in ("machine", "active", "holder", "seconds_since_beat", "stale_after")} == {
+        "machine": "B", "active": False, "holder": "A", "seconds_since_beat": 0, "stale_after": 180}  # fmt: skip
+    assert set(st["seen"]) == {"A", "B"}
 
 
 def test_a_broken_lock_file_does_not_stop_trading(tmp_path):
@@ -121,3 +123,23 @@ def test_passwords_move_out_of_the_shared_file(tmp_path):
     assert acct._login(acct.state["accounts"]["2"]) is info
     acct.forget("1")
     assert "1" not in json.loads(acct.secrets.read_text())
+
+
+def test_sync_warning_and_last_active_times(tmp_path, monkeypatch):
+    from apex import active as act
+
+    monkeypatch.setenv("OneDrive", str(tmp_path / "OneDrive"))
+    shared = tmp_path / "OneDrive" / "APEX" / "data"
+    shared.mkdir(parents=True)
+    assert act.in_onedrive(shared) and not act.in_onedrive(tmp_path / "local")
+    assert act.sync_warning(shared, True) is None and act.sync_warning(shared, None) is None
+    assert "not running" in act.sync_warning(shared, False)
+    assert "not in OneDrive" in act.sync_warning(tmp_path / "local", True)
+
+    t = [1000.0]
+    old = ActiveLock(shared / "active.json", machine="OLD", clock=lambda: t[0])
+    old.beat()
+    t[0] += 500  # the old laptop went off
+    new = ActiveLock(shared / "active.json", machine="NEW", clock=lambda: t[0])
+    new.beat()
+    assert new.status()["seen"] == {"OLD": 1000.0, "NEW": 1500.0}

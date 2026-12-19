@@ -94,8 +94,6 @@ const candleSeries = chart.addSeries(LW.CandlestickSeries, {
 });
 const volumeSeries = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
 chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
-const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: true, title: "APEX score" }, 1);
-chart.panes()[1]?.setHeight(110);
 const markers = LW.createSeriesMarkers(candleSeries, []);
 
 // 5-minute, daily and weekly candles come from the server as they are (they can't be built from
@@ -158,12 +156,18 @@ function knownSignals() {
   return state.analysis.series.filter((s) => s.time <= last);
 }
 
+function scoreData(bars) {
+  const scoreByBar = new Map();
+  for (const s of knownSignals()) { const bt = barStart(s.time, bars); if (s.score != null && bt != null) scoreByBar.set(bt, s.score); }
+  return [...scoreByBar].map(([time, v]) => ({ time, value: v, color: v >= 0 ? tint("--up", .7) : tint("--down", .7) }));
+}
+
+// The score below the chart and the arrows on it: only when switched on under Indicators.
 function renderSignals() {
+  if (!indOn.has("signals")) { markers.setMarkers([]); return; }
   const bars = viewBars();
   const sigs = knownSignals();
-  const scoreByBar = new Map();
-  for (const s of sigs) { const bt = barStart(s.time, bars); if (s.score != null && bt != null) scoreByBar.set(bt, s.score); }
-  scoreSeries.setData([...scoreByBar].map(([time, v]) => ({ time, value: v, color: v >= 0 ? tint("--up", .7) : tint("--down", .7) })));
+  indSeries.signals?.[0].setData(scoreData(bars));
 
   // A marker each time the signal flips into BUY or SELL.
   const out = [];
@@ -327,6 +331,8 @@ const IND = {
   stoch: { name: "Stochastic (14, 3)", group: "Below the chart", color: "#00897b", pane: true },
   atr: { name: "ATR 14", group: "Below the chart", color: "#ff6d00", pane: true },
   volume: { name: "Volume", group: "Below the chart", color: "#787b86" },
+  signals: { name: "Score and BUY / SELL arrows", group: "APEX", color: "#4c7dff", pane: true },
+  zones: { name: "Buy and sell zones (Maps)", group: "APEX", color: "#787b86" },
 };
 const indOn = new Set(JSON.parse(localStorage.getItem("apex-indicators") || '["volume"]'));
 const indSeries = {}; // id -> [series...]
@@ -344,6 +350,8 @@ function rsi(v, n = 14) {
   return out;
 }
 function indicatorData(id, b) {
+  if (id === "signals") return [scoreData(b)];
+  if (id === "zones") return [];
   const c = b.map((x) => x.close), t = b.map((x) => x.time);
   const pts = (vals) => vals.map((v, i) => (v == null || !Number.isFinite(v) ? { time: t[i] } : { time: t[i], value: v }));
   if (id.startsWith("ema")) return [pts(ema(c, +id.slice(3)))];
@@ -383,7 +391,7 @@ function rsiLikeAvg(v, n) { const out = []; let a = 0; v.forEach((x, i) => { a =
 function makeSeries(id) {
   const spec = IND[id];
   const line = (color, extra = {}, pane = 0) => chart.addSeries(LW.LineSeries, { color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, ...extra }, pane);
-  if (id === "volume") return [];
+  if (id === "volume" || id === "zones") return [];
   if (!spec.pane) {
     if (id === "bb") return [line(spec.color, { lineStyle: LW.LineStyle.Dashed, lineWidth: 1 }), line(spec.color, { lineWidth: 1 }), line(spec.color, { lineWidth: 1 })];
     if (id === "pdhl") return [line(cssVar("--up"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDH" }), line(cssVar("--down"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDL" })];
@@ -391,7 +399,8 @@ function makeSeries(id) {
   }
   const pane = chart.panes().length;
   let out;
-  if (id === "macd") out = [chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, title: "MACD" }, pane), line("#2962ff", {}, pane), line("#ff6d00", {}, pane)];
+  if (id === "signals") out = [chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: true, title: "APEX score" }, pane)];
+  else if (id === "macd") out = [chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, title: "MACD" }, pane), line("#2962ff", {}, pane), line("#ff6d00", {}, pane)];
   else if (id === "stoch") out = [line("#2962ff", { title: "Stoch %K", lastValueVisible: true }, pane), line("#ff6d00", {}, pane)];
   else out = [line(spec.color, { title: spec.name.split(" ")[0], lastValueVisible: true }, pane)];
   if (id === "rsi" || id === "stoch") for (const lvl of [70, 30].map((v) => (id === "stoch" ? (v === 70 ? 80 : 20) : v))) out[0].createPriceLine({ price: lvl, color: cssVar("--muted"), lineStyle: LW.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
@@ -423,6 +432,8 @@ indMenu.addEventListener("change", (e) => {
   if (e.target.checked) indOn.add(id); else indOn.delete(id);
   localStorage.setItem("apex-indicators", JSON.stringify([...indOn]));
   renderIndicators();
+  renderSignals();
+  drawBoxes();
 });
 $("ind-btn").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -1143,7 +1154,7 @@ function drawBoxes() {
   };
   // the latest map's zone
   const m = mapState.items[0];
-  if (m && !state.replay && m.symbol === state.symbol) {
+  if (m && indOn.has("zones") && !state.replay && m.symbol === state.symbol) {
     box(xOf(Date.parse(m.time) / 1000), yOf(m.zone.high), yOf(m.zone.low), m.zone.side === "sell" ? "zone-sell" : "zone-buy", `${m.zone.side === "sell" ? "Sell-side" : "Buy-side"} zone`);
   }
   const mine = account.open.filter((t) => t.symbol === state.symbol);
@@ -1522,8 +1533,8 @@ function closePanel() {
 }
 
 function openPanel(name) {
-  // On a phone the panel is a sheet over the chart: tapping the open tab again closes it.
-  if (isPhone() && !$("panel").classList.contains("closed") && document.querySelector(`.rail button.on[data-open="${name}"]`)) {
+  // Clicking the open button again closes its panel, so the chart gets the whole width back.
+  if (document.querySelector(`.rail button.on[data-open="${name}"]`)) {
     closePanel();
     return;
   }
@@ -1632,7 +1643,7 @@ $("bot-reset").addEventListener("click", async () => {
 document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener("click", () => setBot(b.dataset.mode === "on")));
 $("bt-run").addEventListener("click", runBacktest);
 $("panel-close").addEventListener("click", closePanel);
-if (isPhone()) closePanel(); // start with the chart in full view
+closePanel(); // start with the chart in full view
 $("ev-run").addEventListener("click", runEvaluate);
 $("replay-start").addEventListener("click", startReplay);
 $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay() : playReplay()));

@@ -815,3 +815,7 @@ body { grid-template-columns: minmax(0, 1fr); }
   .rail button { flex: 1 0 54px; order: 2; }
   .rail [data-open="home"], .rail [data-open="watch"], .rail [data-open="signals"], .rail [data-open="bot"], .rail [data-open="account"] { order: 1; }
 }
+
+/* no panel open: the chart takes its room too */
+.panel.closed { display: none; }
+.layout:has(> .panel.closed) > .chart-wrap { grid-column: 1 / -2; }

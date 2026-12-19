@@ -463,3 +463,13 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .live-card .bad { color: var(--down, #e55); }
 .live-card .real { color: var(--down, #e55); font-weight: 700; }
 #live-log div { font-size: 12px; padding: 3px 0; border-bottom: 1px solid var(--border, #2a2a2a); }
+
+/* Laptops, and Windows set to 125-150% size: everything around the chart is drawn smaller, so the chart
+   gets the room. compactScreen in app.js uses the same sizes for the chart's own text. */
+@media (min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px) {
+  body { grid-template-rows: 42px auto minmax(0, 1fr) 50px; }
+  .layout { grid-template-columns: 1fr 280px 60px; }
+  .topbar, #standby, .panel, .rail, .tradebar, .draw-bar, .chart-bar { zoom: .8; }
+  .legend { top: 42px; left: 48px; font-size: 11px; }
+  .panel { scrollbar-width: thin; }
+}

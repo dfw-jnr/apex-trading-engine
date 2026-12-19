@@ -84,6 +84,11 @@ const chart = LW.createChart(chartEl, {
   timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, rightOffset: 30 },
   crosshair: { mode: LW.CrosshairMode.Normal },
 });
+// Smaller price and time labels on laptop screens (same sizes as the compact rule in style.css).
+const compactScreen = matchMedia("(min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px)");
+const sizeChartText = () => chart.applyOptions({ layout: { fontSize: compactScreen.matches ? 10 : 12 } });
+compactScreen.addEventListener("change", sizeChartText);
+sizeChartText();
 const candleSeries = chart.addSeries(LW.CandlestickSeries, {
   upColor: "#36d399", downColor: "#f2545b", borderVisible: false, wickUpColor: "#36d399", wickDownColor: "#f2545b",
 });

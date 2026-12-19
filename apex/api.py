@@ -504,7 +504,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                 return live.copy_open(b["copy_open"], list(app.config["BOT"].state["open"]))
             out = live.configure(b.get("account"), b.get("copy"), b.get("allow_real"), b.get("risk_pct"),
                                  b.get("top_only"), b.get("smart"), b.get("max_risk_pct"),
-                                 b.get("daily_loss_pct"))  # fmt: skip
+                                 b.get("daily_loss_pct"), b.get("btc_copy"), b.get("btc_min"))  # fmt: skip
             if b.get("copy"):
                 app.config["BOT"].mirror_open_trades()  # the bot's trades already open are copied too
             return out

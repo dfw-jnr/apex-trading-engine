@@ -25,6 +25,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from apex.files import put_in_place
+
 log = logging.getLogger("apex.active")
 BEAT_SECONDS = 30.0
 STALE_SECONDS = 180.0
@@ -109,7 +111,7 @@ class ActiveLock:
         seen = dict((self.holder() or {}).get("seen") or {})  # when each laptop was last the active one
         seen[self.machine] = now
         tmp.write_text(json.dumps({"machine": self.machine, "at": now, "seen": seen}), encoding="utf-8")
-        tmp.replace(self.path)
+        put_in_place(tmp, self.path)
 
     def _other_fresh(self, doc: dict | None) -> bool:
         return (
@@ -174,7 +176,10 @@ class ActiveLock:
 
         def run():
             while not self._stop.wait(self.beat_every):
-                self.beat()
+                try:
+                    self.beat()
+                except Exception:  # noqa: BLE001 - one bad round must not end the beats
+                    log.exception("active beat failed")
 
         threading.Thread(target=run, name="apex-active", daemon=True).start()
 

@@ -33,6 +33,7 @@ import pandas as pd
 
 from apex.checks import pips, stale_reason, unit
 from apex.data import resample
+from apex.files import put_in_place
 from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
@@ -130,7 +131,7 @@ class TelegramSignals:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.state))
-        tmp.replace(self.path)
+        put_in_place(tmp, self.path)
 
     def chat(self) -> str | None:
         if os.getenv("APEX_TELEGRAM_CHAT"):
@@ -438,7 +439,10 @@ class TelegramSignals:
     def start(self) -> None:
         def run():
             while not self._stop.wait(self.interval):
-                self.step()
+                try:
+                    self.step()
+                except Exception:  # noqa: BLE001 - one bad round must not end the signals
+                    log.exception("telegram round failed")
 
         threading.Thread(target=run, name="apex-telegram", daemon=True).start()
 

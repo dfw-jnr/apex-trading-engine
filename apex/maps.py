@@ -21,6 +21,7 @@ import pandas as pd
 
 from apex import indicators as ind
 from apex.data import resample
+from apex.files import put_in_place
 from apex.hours import market_open
 
 log = logging.getLogger("apex.maps")
@@ -201,7 +202,7 @@ class MapBook:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.maps[-600:]))
-        tmp.replace(self.path)
+        put_in_place(tmp, self.path)
 
     def latest(self, symbol: str | None = None, n: int = 40) -> list[dict]:
         with self.lock:
@@ -255,7 +256,10 @@ class MapBook:
     def start(self) -> None:
         def run():
             while not self._stop.wait(5):
-                self.step()
+                try:
+                    self.step()
+                except Exception:  # noqa: BLE001 - one bad round must not end the maps
+                    log.exception("maps round failed")
                 self._stop.wait(self.interval)
 
         threading.Thread(target=run, name="apex-maps", daemon=True).start()

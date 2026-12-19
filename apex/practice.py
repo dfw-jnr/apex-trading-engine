@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from apex.data import resample
+from apex.files import put_in_place
 
 log = logging.getLogger("apex.practice")
 KEYS = ("balance", "open", "closed", "prices", "alerts", "ntfy")
@@ -145,7 +146,7 @@ class PracticeBook:
         self.folder.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc))
-        tmp.replace(path)
+        put_in_place(tmp, path)
 
     def put(self, email: str | None, body: dict) -> tuple[dict, int]:
         path = self.path(email)

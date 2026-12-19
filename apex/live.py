@@ -42,6 +42,7 @@ FRESH_SECONDS = 300
 # Daily loss limit: no new trades for the rest of the day (GMT) once the account is this % down today.
 DAILY_LOSS_PCT = 3.0
 from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
+from apex.files import put_in_place  # noqa: E402
 from apex.hours import is_crypto  # noqa: E402
 from apex.overview import results  # noqa: E402
 
@@ -137,7 +138,7 @@ class LiveAccount:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        put_in_place(tmp, self.path)
 
     def reload(self) -> None:
         """Read the account file again (another laptop may have changed it while this one stood by)."""
@@ -157,7 +158,7 @@ class LiveAccount:
         self.secrets.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.secrets.with_suffix(".tmp")
         tmp.write_text(json.dumps(secrets), encoding="utf-8")
-        tmp.replace(self.secrets)
+        put_in_place(tmp, self.secrets)
 
     def _secret(self, a: dict) -> str | None:
         """The account's sealed password saved on this laptop, if any."""

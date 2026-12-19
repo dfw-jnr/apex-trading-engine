@@ -27,6 +27,7 @@ import pandas as pd
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
+from apex.files import put_in_place
 from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.practice import settle
@@ -102,7 +103,7 @@ class AutoBot:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.state, default=str))
-        tmp.replace(self.path)
+        put_in_place(tmp, self.path)
 
     def _log(self, msg: str, notify: bool = False) -> None:
         entry = {"time": pd.Timestamp.now(tz="UTC").isoformat(), "msg": msg}

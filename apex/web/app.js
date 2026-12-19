@@ -1850,6 +1850,41 @@ function renderLive() {
   }).join("");
   $("live-log").innerHTML = (s.log || []).map((l) => `<div><small class="muted">${time(l.at)}</small> ${l.msg}</div>`).join("");
 }
+// Before the bot's open trades are copied: every trade with its confidence, and a clear warning for the ones
+// below the account's rule (gold and NAS100 at 60%+, crypto at the account's own percentage).
+const COPY_MIN = 60, COPY_MARKETS = ["XAUUSD", "NAS100"];
+function copyRule(a, t) {
+  if (t.score == null) return { pct: null, ok: false, why: "confidence not recorded" };
+  const pct = Math.abs(t.score) * 100;
+  const crypto = serverBot.symbols.some((m) => m.symbol === t.symbol && m.category === "Crypto");
+  const min = crypto ? a.crypto_min ?? COPY_MIN : COPY_MIN;
+  if (crypto ? !a.crypto_copy : !COPY_MARKETS.includes(t.symbol)) return { pct, ok: false, why: "not one of your top-tier markets" };
+  return { pct, ok: pct >= min, why: pct >= min ? "" : `below your ${min}% rule` };
+}
+const copyBox = document.createElement("dialog");
+copyBox.className = "copy-box";
+document.body.appendChild(copyBox);
+async function askCopyOpen(login) {
+  // Fresh from the server: the settings and the trades may have changed since the page drew them.
+  try { [live.s, serverBot.state] = await Promise.all([api("/api/live"), api("/api/bot")]); }
+  catch (e) { toast(e.message); return; }
+  renderLive();
+  const a = live.s.accounts.find((x) => String(x.login) === String(login));
+  if (!a) return;
+  const rows = serverBot.state.open.map((t) => ({ t, ...copyRule(a, t) }));
+  const go = rows.filter((r) => r.ok || !a.top_only), weak = go.filter((r) => !r.ok);
+  const real = a.kind === "real";
+  copyBox.innerHTML = `<h2>Copy the bot's open trades?</h2>
+    <p class="muted">To ${escapeHtml(a.company || a.broker || "account")} ${escapeHtml(String(a.login))}${real ? ', <b class="real">REAL MONEY</b>' : ""}, at today's prices. Trades already on this account are not copied twice.</p>
+    ${rows.map((r) => `<div class="copy-row ${r.ok ? "" : a.top_only ? "skip" : "weak"}"><b>${escapeHtml(r.t.symbol)}</b><span class="${r.t.dir > 0 ? "pos" : "neg"}">${r.t.side}</span><span class="copy-pct">${r.pct == null ? "?" : `${Math.round(r.pct)}%`}</span><small>${r.ok ? "fits your rule" : `${a.top_only ? "skipped: " : "⚠ "}${r.why}`}</small></div>`).join("") || '<p class="muted">The bot has no open trades.</p>'}
+    ${weak.length ? `<p class="copy-warn"><b>"Top-tier trades only" is off.</b> ${weak.length === 1 ? "1 trade" : `${weak.length} trades`} above would be copied even though ${weak.length === 1 ? "it doesn't" : "they don't"} fit your rule.</p>
+      <label class="switch-row"><input type="checkbox" id="copy-sure"><span>I understand. Copy ${weak.length === 1 ? "it" : "them"} anyway</span></label>` : ""}
+    <div class="copy-buttons"><button value="no" autofocus>Cancel</button><button class="copy-go" value="yes" ${!go.length || weak.length ? "disabled" : ""}>${go.length ? `Copy ${go.length} trade${go.length === 1 ? "" : "s"}` : "Nothing to copy"}</button></div>`;
+  copyBox.querySelector("#copy-sure")?.addEventListener("change", (e) => { copyBox.querySelector(".copy-go").disabled = !e.target.checked; });
+  copyBox.querySelector('[value="no"]').addEventListener("click", () => copyBox.close());
+  copyBox.querySelector(".copy-go").addEventListener("click", () => { copyBox.close(); postLive({ copy_open: login }, "Done: see the log below"); });
+  if (!copyBox.open) copyBox.showModal();
+}
 $("live-status").addEventListener("change", (e) => {
   const card = e.target.closest(".live-card"), k = e.target.dataset.k;
   if (!card || !k) return;
@@ -1861,7 +1896,7 @@ $("live-status").addEventListener("change", (e) => {
 $("live-status").addEventListener("click", (e) => {
   if (e.target.dataset?.k === "copy_open") {
     const account = e.target.closest(".live-card").dataset.login;
-    if (confirm("Copy the bot's open trades to this account now, at today's prices?")) postLive({ copy_open: account }, "Done: see the log below");
+    askCopyOpen(account);
     return;
   }
   if (e.target.dataset?.k !== "forget") return;

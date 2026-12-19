@@ -42,7 +42,12 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
-body { display: grid; grid-template-rows: 52px 1fr 64px; overflow: hidden; }
+/* top bar, notice (only when shown), chart and panel, trade bar */
+body { display: grid; grid-template-rows: 52px auto minmax(0, 1fr) 64px; overflow: hidden; }
+.topbar { grid-row: 1; }
+#standby { grid-row: 2; }
+.layout { grid-row: 3; }
+.tradebar { grid-row: 4; }
 button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
 button:hover { border-color: var(--accent); }
@@ -75,7 +80,9 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .pill.p-hold { background: var(--surface-2); color: var(--muted); }
 
 /* layout */
-.layout { display: grid; grid-template-columns: 1fr 340px 76px; min-height: 0; }
+/* The row never grows past the window: on a short one the buttons on the right scroll, instead of
+   pushing the chart down over the trade bar. */
+.layout { display: grid; grid-template-columns: 1fr 340px 76px; grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .chart-wrap { position: relative; min-width: 0; }
 #chart { position: absolute; inset: 0; }
 .legend { position: absolute; z-index: 3; top: 10px; left: 12px; font-size: 13px; pointer-events: none; color: var(--muted); }
@@ -84,11 +91,17 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .panel-body { padding: 16px; }
 .panel h2 { font-size: 16px; margin: 0 0 12px; }
 .panel h3 { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 8px; }
-.rail { border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 4px; padding: 8px 6px; }
+.rail { border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 4px; padding: 8px 6px; overflow-y: auto; scrollbar-width: none; }
 .rail button { border: 0; background: transparent; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
 .rail button i { font-style: normal; font-size: 18px; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); color: var(--text); }
 .rail button.on { color: var(--text); }
 .rail button.on i { background: var(--accent); color: var(--on-accent); }
+
+@media (min-width: 701px) and (max-height: 760px) {
+  .rail { gap: 0; }
+  .rail button { flex-shrink: 0; gap: 2px; padding: 4px 0; }
+  .rail button i { width: 30px; height: 30px; font-size: 15px; }
+}
 
 /* signals panel */
 .gauge { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, var(--down), var(--surface-2) 50%, var(--up)); }
@@ -189,7 +202,7 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .panel-close { display: none; }
 @media (max-width: 700px) {
   html, body { height: 100dvh; }
-  body { grid-template-rows: auto minmax(0, 1fr) auto; padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
+  body { grid-template-rows: auto auto minmax(0, 1fr) auto; padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
 
   .topbar { flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; }
   .brand { font-size: 13px; margin-right: 0; letter-spacing: .08em; }

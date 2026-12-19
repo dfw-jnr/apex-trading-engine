@@ -815,3 +815,17 @@ body { grid-template-columns: minmax(0, 1fr); }
   .rail button { flex: 1 0 54px; order: 2; }
   .rail [data-open="home"], .rail [data-open="watch"], .rail [data-open="signals"], .rail [data-open="bot"], .rail [data-open="account"] { order: 1; }
 }
+
+/* Home fills its whole area: the curve and the trade lists take the room that is left */
+.layout:has(> .home:not(.hidden)) > .chart-wrap { visibility: hidden; } /* the chart's divider used to show through as a grey bar */
+@media (min-width: 1001px) {
+  .home:not(.hidden) { display: flex; flex-direction: column; }
+  .home-grid { flex: 1 0 auto; grid-template-rows: none; grid-auto-rows: 1fr; align-items: stretch; gap: 14px; }
+  .home-card { display: flex; flex-direction: column; padding: 20px; }
+  .home-tiles { gap: 12px; }
+  .home-tile { gap: 6px; padding: 16px; }
+  .home-tile b { font-size: 21px; }
+  .home-main .curve { flex: 1 0 190px; }
+  .home-trades { flex: 1; display: flex; flex-direction: column; }
+  .home-trades > div { flex: 1 0 auto; max-height: 60px; align-items: center; }
+}

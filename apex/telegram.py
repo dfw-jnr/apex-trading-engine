@@ -161,7 +161,15 @@ class TelegramSignals:
             try:
                 r = _api(self.token, "sendMessage", params)
                 if r.get("ok"):
-                    return int((r.get("result") or {}).get("message_id") or 0) or True
+                    mid = int((r.get("result") or {}).get("message_id") or 0)
+                    if mid:
+                        # Every post's number, so a wrong post can be deleted later without hunting for it.
+                        posts = self.state.setdefault("posts", [])
+                        posts.append(
+                            {"id": mid, "at": pd.Timestamp.now(tz="UTC").isoformat(), "text": text[:80]}
+                        )
+                        del posts[:-300]
+                    return mid or True
             except Exception:  # noqa: BLE001 - a failed message must not stop anything
                 log.warning("telegram: send failed (try %d)", attempt + 1, exc_info=attempt == 2)
             self._stop.wait(3 * (attempt + 1))

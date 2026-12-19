@@ -57,3 +57,21 @@ def test_telegram_skips_closed_markets(tmp_path, monkeypatch):
     monkeypatch.setattr(TelegramSignals, "symbols", property(lambda self: ["XAUUSD", "BTCUSD"]))
     tg.step(SAT)
     assert checked == ["BTCUSD"]
+
+
+def test_telegram_remembers_each_post(tmp_path, monkeypatch):
+    from apex import telegram
+    from apex.telegram import TelegramSignals
+
+    monkeypatch.setenv("APEX_TELEGRAM_TOKEN", "x")
+    monkeypatch.setenv("APEX_TELEGRAM_CHAT", "1")
+    ids = iter(range(100, 500))
+    monkeypatch.setattr(
+        telegram, "_api", lambda token, method, params=None: {"ok": True, "result": {"message_id": next(ids)}}
+    )
+    tg = TelegramSignals(None, None, None, tmp_path / "t.json")
+    assert tg.send("NAS100 - BUY update") == 100
+    assert tg.state["posts"][-1]["id"] == 100 and tg.state["posts"][-1]["text"].startswith("NAS100")
+    for _ in range(310):
+        tg.send("x")
+    assert len(tg.state["posts"]) == 300

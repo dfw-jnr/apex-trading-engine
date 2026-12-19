@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%234c7dff'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261219i" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219k" />
 </head>
 <body>
   <script>
@@ -165,14 +165,16 @@
     </aside>
 
     <nav class="rail" aria-label="Panels">
-      <button data-open="signals" class="on"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14a7 7 0 1 1 14 0M10 14l3-5"/></svg></i>Signals</button>
-      <button data-open="desk"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14v8H9l-4 3v-3H3z"/></svg></i>Desk</button>
-      <button data-open="replay"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M6 2.5v3h3"/></svg></i>Replay</button>
-      <button data-open="backtest"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v14h14M6 13l3-4 3 2 4-6"/></svg></i>Backtest</button>
-      <button data-open="accuracy"><i><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m7 10 2 2 4-4"/></svg></i>Accuracy</button>
-      <button data-open="bot"><i><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="7" width="12" height="9" rx="2"/><path d="M10 7V3.5M7.5 11v1.5M12.5 11v1.5"/></svg></i>Bot <span id="bot-state" class="bot-state">…</span></button>
-      <button data-open="maps"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 5 5-2 4 2 5-2v12l-5 2-4-2-5 2zM8 3v12M12 5v12"/></svg></i>Maps</button>
-      <button data-open="account"><i><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="11" rx="2"/><path d="M12 10.5h5M3 8h14"/></svg></i>Account</button>
+      <button data-open="signals" aria-label="Signals" class="on"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14a7 7 0 1 1 14 0M10 14l3-5"/></svg></i><span class="rl">Signals</span></button>
+      <button data-open="desk" aria-label="Desk"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14v8H9l-4 3v-3H3z"/></svg></i><span class="rl">Desk</span></button>
+      <button data-open="replay" aria-label="Replay"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M6 2.5v3h3"/></svg></i><span class="rl">Replay</span></button>
+      <button data-open="backtest" aria-label="Backtest"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v14h14M6 13l3-4 3 2 4-6"/></svg></i><span class="rl">Backtest</span></button>
+      <button data-open="accuracy" aria-label="Accuracy"><i><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m7 10 2 2 4-4"/></svg></i><span class="rl">Accuracy</span></button>
+      <hr>
+      <button data-open="bot" aria-label="Bot"><i><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="7" width="12" height="9" rx="2"/><path d="M10 7V3.5M7.5 11v1.5M12.5 11v1.5"/></svg></i><span class="rl">Bot</span> <span id="bot-state" class="bot-state">…</span></button>
+      <button data-open="maps" aria-label="Maps"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 5 5-2 4 2 5-2v12l-5 2-4-2-5 2zM8 3v12M12 5v12"/></svg></i><span class="rl">Maps</span></button>
+      <button data-open="account" aria-label="Account"><i><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="11" rx="2"/><path d="M12 10.5h5M3 8h14"/></svg></i><span class="rl">Account</span></button>
+      <button id="rail-toggle" aria-label="Show names" aria-expanded="false"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m11.5 5.5-4.5 4.500 4.500 4.500"/></svg></i><span class="rl">Hide names</span></button>
     </nav>
   </main>
 
@@ -195,6 +197,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261219i" type="module"></script>
+  <script src="/static/app.js?v=20261219k" type="module"></script>
 </body>
 </html>

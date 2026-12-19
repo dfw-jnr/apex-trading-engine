@@ -1533,7 +1533,7 @@ function openPanel(name) {
   if (name === "account") renderAccount();
 }
 
-document.querySelectorAll(".rail button").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
+document.querySelectorAll(".rail button[data-open]").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
 document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("#tf button").forEach((x) => x.classList.toggle("on", x === b));
   state.displayMin = +b.dataset.tf;
@@ -1882,3 +1882,29 @@ loadLive();
 setInterval(() => { if (!document.hidden && live.s?.saved) loadLive(); }, 60_000);
 
 $("bot-protect").addEventListener("change", (e) => postBot({ protect: e.target.checked }).then(() => toast(e.target.checked ? "Profit protection on" : "Profit protection off")));
+
+// ------------------------------------------------------------------ buttons on the right
+// Icons only, with the name shown on hover; the arrow at the bottom keeps the names open.
+const rail = document.querySelector(".rail"), railTip = document.createElement("div");
+railTip.className = "rail-tip hidden";
+document.body.appendChild(railTip);
+function setRail(open) {
+  document.body.classList.toggle("rail-open", open);
+  $("rail-toggle").setAttribute("aria-expanded", open);
+  $("rail-toggle").setAttribute("aria-label", open ? "Hide names" : "Show names");
+  localStorage.setItem("apex-rail", open ? "open" : "");
+}
+setRail(localStorage.getItem("apex-rail") === "open");
+$("rail-toggle").addEventListener("click", () => { railTip.classList.add("hidden"); setRail(!document.body.classList.contains("rail-open")); });
+const showRailTip = (e) => {
+  const b = e.target.closest("button");
+  if (!b || innerWidth <= 700 || document.body.classList.contains("rail-open")) return;
+  const r = b.getBoundingClientRect();
+  railTip.textContent = b.dataset.open === "bot" ? `Bot is ${$("bot-state").textContent.toLowerCase()}` : b.getAttribute("aria-label");
+  railTip.style.top = `${r.top + r.height / 2}px`;
+  railTip.style.right = `${innerWidth - rail.getBoundingClientRect().left + 6}px`;
+  railTip.classList.remove("hidden");
+};
+rail.addEventListener("mouseover", showRailTip);
+rail.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showRailTip(e); });
+for (const ev of ["mouseleave", "focusout"]) rail.addEventListener(ev, () => railTip.classList.add("hidden"));

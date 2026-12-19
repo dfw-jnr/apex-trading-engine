@@ -24,10 +24,12 @@ from apex.config import Settings
 from apex.data import from_records, generate_sample, load_csv, resample
 from apex.desk import convene
 from apex.heartbeat import Heartbeat
+from apex.hours import next_open
 from apex.live import LiveAccount
 from apex.maps import MapBook
 from apex.money import Fx, contract_size, quote_currency
 from apex.news import GUARD as NEWS
+from apex.overview import Watchlist
 from apex.practice import PracticeBook, account_id
 from apex.profiles import filter_signals, risk_for
 from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, typical_spread
@@ -285,13 +287,19 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         hit = analysis_cache.get(symbol)
         if hit and hit[0] == key and time.time() - hit[2] < 60:
             return {**hit[1], "news": _news(symbol)}
-        out = _analysis(symbol, df, engine)
+        plain = not any(k in body for k in ("candles", "timeframes", "weights", "threshold"))
+        out = _analysis(symbol, df, engine, plain)
         analysis_cache[symbol] = (key, out, time.time())
         return {**out, "news": _news(symbol)}
 
     analysis_cache: dict = {}
+    watchlist = Watchlist(
+        market.catalogue,
+        lambda s: _market_meta(s)[0],
+        lambda s, df: _analysis(s, df, _engine({})),
+    )
 
-    def _analysis(symbol, df, engine) -> dict:
+    def _analysis(symbol, df, engine, plain: bool = True) -> dict:
         sigs, info = _strategy(symbol, df, engine)
         series = [
             {
@@ -311,6 +319,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             }
         )
         mood = last.get("regime")
+        if plain:  # the market's own candles and the normal settings: what the watchlist shows
+            watchlist.note(symbol, str(last["signal"]), _clean(last["score"]))
         return {
             "symbol": symbol,
             "latest": latest,
@@ -487,6 +497,21 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.get("/api/live")
     def live_get():
         return _owner_only() or live.status()
+
+    @app.get("/api/dashboard")
+    def dashboard():
+        if no := _owner_only():
+            return no
+        opens = next_open()
+        return {
+            "accounts": live.overview(),
+            "active": active.status(),
+            "next_open": int(opens.timestamp()) if opens is not None else None,
+        }
+
+    @app.get("/api/watchlist")
+    def watchlist_get():
+        return watchlist.get()
 
     @app.post("/api/live")
     def live_post():

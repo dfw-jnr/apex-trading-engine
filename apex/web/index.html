@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%234c7dff'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261219m" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219n" />
 </head>
 <body>
   <script>
@@ -53,6 +53,8 @@
       </div>
     </section>
 
+    <section id="home" class="home hidden" aria-label="Home"></section>
+
     <aside class="panel" id="panel">
       <button id="panel-close" class="panel-close" aria-label="Close panel">×</button>
       <div class="panel-body" data-panel="signals">
@@ -66,6 +68,11 @@
         <h3>Indicator votes <small id="vote-count"></small></h3>
         <div id="vote-bar" class="vote-bar"></div>
         <div id="votes" class="votes"></div>
+      </div>
+
+      <div class="panel-body hidden" data-panel="watch">
+        <h2>Watchlist</h2>
+        <div id="watch-list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
       </div>
 
       <div class="panel-body hidden" data-panel="desk">
@@ -165,6 +172,8 @@
     </aside>
 
     <nav class="rail" aria-label="Panels">
+      <button data-open="home" aria-label="Home"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9.500 10 3.500l7 6V17h-5v-4H8v4H3z"/></svg></i><span class="rl">Home</span></button>
+      <button data-open="watch" aria-label="Watchlist"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h8M3 10h8M3 15h8M14 6.500l1.500-2 1.500 2M14 13.500l1.500 2 1.500-2"/></svg></i><span class="rl">Watch</span></button>
       <button data-open="signals" aria-label="Signals" class="on"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14a7 7 0 1 1 14 0M10 14l3-5"/></svg></i><span class="rl">Signals</span></button>
       <button data-open="desk" aria-label="Desk"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14v8H9l-4 3v-3H3z"/></svg></i><span class="rl">Desk</span></button>
       <button data-open="replay" aria-label="Replay"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M6 2.5v3h3"/></svg></i><span class="rl">Replay</span></button>
@@ -197,6 +206,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261219m" type="module"></script>
+  <script src="/static/app.js?v=20261219n" type="module"></script>
 </body>
 </html>

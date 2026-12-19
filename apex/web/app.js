@@ -1517,6 +1517,7 @@ const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
 
 function closePanel() {
   $("panel").classList.add("closed");
+  $("home").classList.add("hidden");
   document.querySelectorAll(".rail button").forEach((b) => b.classList.remove("on"));
 }
 
@@ -1527,8 +1528,11 @@ function openPanel(name) {
     return;
   }
   document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("on", b.dataset.open === name));
+  $("home").classList.toggle("hidden", name !== "home");
+  if (name === "home") { $("panel").classList.add("closed"); loadHome(); return; }
   document.querySelectorAll(".panel-body").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
   $("panel").classList.remove("closed");
+  if (name === "watch") loadWatch();
   if (name === "desk") runDesk();
   if (name === "account") renderAccount();
 }
@@ -1917,6 +1921,110 @@ loadLive();
 setInterval(() => { if (!document.hidden && live.s?.saved) loadLive(); }, 60_000);
 
 $("bot-protect").addEventListener("change", (e) => postBot({ protect: e.target.checked }).then(() => toast(e.target.checked ? "Profit protection on" : "Profit protection off")));
+
+// ------------------------------------------------------------------ home and watchlist (they only show, never trade)
+const money = (v, cur = "USD") => v == null ? "-" : `${v < 0 ? "−" : ""}${cur === "USD" ? "$" : `${escapeHtml(cur)} `}${fmt(Math.abs(v), 2)}`;
+const gain = (v, cur) => (v > 0 ? "+" : "") + money(v, cur);
+const tone = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+const inView = (id) => !document.hidden && !$(id).closest(".hidden, .closed") && !$(id).classList.contains("hidden");
+const home = { data: null, bot: null };
+
+function countdown(sec) {
+  const m = Math.max(0, Math.ceil((sec * 1000 - Date.now()) / 60000)), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24;
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
+}
+
+// The running result of closed trades: one line from zero, with the day and amount under the pointer.
+function curve(points, cur) {
+  const W = 600, H = 150, pts = [[points[0][0] - 1, 0], ...points];
+  const ys = pts.map((p) => p[1]), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), span = hi - lo || 1;
+  const x = (i) => (i / (pts.length - 1)) * W, y = (v) => 8 + (1 - (v - lo) / span) * (H - 16);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("");
+  return `<div class="curve" data-cur="${escapeHtml(cur)}" data-points='${JSON.stringify(pts)}' data-y='${JSON.stringify(pts.map((p) => +(y(p[1]) / H * 100).toFixed(2)))}'>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Result of closed trades, now ${gain(ys.at(-1), cur)}">
+      <path class="curve-fill" d="${line}L${W} ${y(0)}L0 ${y(0)}Z"/><path class="curve-zero" d="M0 ${y(0)}H${W}"/><path class="curve-line" d="${line}"/></svg>
+    <span class="curve-dot hidden"></span><span class="curve-tip hidden"></span></div>
+    <div class="curve-ends"><span>${isoDay(points[0][0])}</span><span>trade by trade</span><span>${isoDay(points.at(-1)[0])}</span></div>`;
+}
+$("home").addEventListener("pointermove", (e) => {
+  const c = e.target.closest(".curve");
+  document.querySelectorAll(".curve-dot, .curve-tip").forEach((el) => { if (el.parentElement !== c) el.classList.add("hidden"); });
+  if (!c) return;
+  const pts = JSON.parse(c.dataset.points), ys = JSON.parse(c.dataset.y), box = c.getBoundingClientRect();
+  const i = Math.min(pts.length - 1, Math.max(0, Math.round(((e.clientX - box.left) / box.width) * (pts.length - 1))));
+  const at = (i / (pts.length - 1)) * 100, [dot, tip] = [c.querySelector(".curve-dot"), c.querySelector(".curve-tip")];
+  dot.style.cssText = `left:${at}%;top:${ys[i]}%`;
+  tip.style.cssText = at > 50 ? `right:${102 - at}%` : `left:${at + 2}%`;
+  tip.textContent = i ? `${new Date(pts[i][0] * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}: ${gain(pts[i][1], c.dataset.cur)}` : "Start";
+  dot.classList.remove("hidden"); tip.classList.remove("hidden");
+});
+$("home").addEventListener("pointerleave", () => document.querySelectorAll(".curve-dot, .curve-tip").forEach((el) => el.classList.add("hidden")));
+
+const tradeRows = (rows, cur) => `<div class="home-trades">${rows.map((t) => `<div><b>${escapeHtml(t.symbol)}</b><span class="${t.side === "BUY" ? "pos" : "neg"}">${t.side}</span>
+  <small>${t.size} from ${fmt(t.entry, decimals(t.entry))}${t.by ? ` · ${t.by}` : ""}</small><b class="${tone(t.pnl)}">${gain(t.pnl, cur)}</b></div>`).join("")}</div>`;
+
+function homeAccount(a) {
+  const cur = a.currency || "USD", r = a.results, limit = a.daily_loss_pct;
+  const start = r && a.balance - r.today_closed, lost = r && start > 0 ? Math.max(0, (-a.today / start) * 100) : null;
+  const used = limit && lost != null ? Math.min(100, (lost / limit) * 100) : 0;
+  const tile = (name, v, cls = "", note = "") => `<div class="home-tile"><small>${name}</small><b class="${cls}">${v}</b>${note ? `<small>${note}</small>` : ""}</div>`;
+  return `<article class="home-card home-main"><h3>${escapeHtml(a.company || a.broker || "Account")} ${escapeHtml(String(a.login))} <span class="tag ${a.kind === "real" ? "real" : ""}">${a.kind === "real" ? "REAL MONEY" : "DEMO"}</span></h3>
+    ${a.connected ? "" : `<p class="muted">MetaTrader is not on this account now${a.seen_at ? `. Balance from ${new Date(a.seen_at * 1000).toLocaleString()}` : ""}.</p>`}
+    <div class="home-tiles">${tile("Balance", money(a.balance, cur))}${tile("Equity", money(a.equity, cur))}
+      ${tile("Today", a.today == null ? "-" : gain(a.today, cur), tone(a.today), "closed and open trades")}
+      <div class="home-tile"><small>Daily loss limit</small><b>${lost == null ? "-" : limit ? `${lost.toFixed(1)}% of ${limit}%` : "Off"}</b><div class="meter ${used >= 100 ? "full" : used >= 70 ? "high" : ""}" role="meter" aria-label="Daily loss limit used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(used)}"><i style="width:${used}%"></i></div></div></div>
+    ${r?.points.length ? `<div class="home-result"><span>Result of closed trades</span><b class="${tone(r.result)}">${gain(r.result, cur)}</b></div>${curve(r.points, cur)}
+      <p class="muted">${r.trades} trades, ${r.win_rate_pct}% won. Biggest drop ${money(r.worst_drop, cur)}. APEX's own: ${r.apex_trades} trades, ${gain(r.apex_result, cur)}. Money paid in or out is not counted.</p>` : '<p class="muted">No closed trades to show yet.</p>'}</article>
+  <article class="home-card"><h3>Open on this account <small>${a.positions.length}</small></h3>${a.positions.length ? tradeRows(a.positions.map((p) => ({ ...p, size: `${p.lots} lots`, by: p.apex ? "APEX" : "by hand" })), cur) : '<p class="muted">No open trades.</p>'}</article>`;
+}
+
+function renderHome() {
+  const { data: d, bot } = home;
+  if (!d) return;
+  const closed = d.next_open && d.next_open * 1000 > Date.now();
+  $("home").innerHTML = `<header class="home-head"><h2>Home</h2>
+    <span class="home-chip ${d.active.active ? "good" : "wait"}">${d.active.active ? "Active on this PC" : `Standing by: ${escapeHtml(d.active.holder || "another PC")} is trading`}</span>
+    <span class="home-chip ${closed ? "wait" : "good"}">${closed ? `Markets open in ${countdown(d.next_open)} <small>${new Date(d.next_open * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}, crypto is open now</small>` : "All markets open"}</span></header>
+    <div class="home-grid">${d.accounts.map(homeAccount).join("") || '<article class="home-card home-main"><h3>Broker account</h3><p class="muted">No broker account is linked. Add one under Account.</p></article>'}
+    ${bot ? `<article class="home-card"><h3>Bot's practice trades <small>${bot.open.length}</small> <span class="tag">${bot.enabled ? "BOT ON" : "BOT OFF"}</span></h3>
+      <p class="muted">Practice balance ${money(bot.balance)}${bot.win_rate_pct == null ? "" : `, ${bot.win_rate_pct}% of closed trades won`}.</p>
+      ${bot.open.length ? tradeRows(bot.open.map((t) => ({ ...t, size: fmt(t.volume, 2) }))) : '<p class="muted">No open trades.</p>'}</article>` : ""}</div>`;
+}
+async function loadHome() {
+  if (!home.data) $("home").innerHTML = `<h2>Home</h2>${'<div class="skeleton"></div>'.repeat(4)}`;
+  try { [home.data, home.bot] = await Promise.all([api("/api/dashboard", null, 1), api("/api/bot", null, 1)]); }
+  catch (e) { if (!home.data) $("home").innerHTML = `<h2>Home</h2><p class="muted">${escapeHtml(e.message)}</p>`; return; }
+  if (!document.querySelector(".curve-tip:not(.hidden)")) renderHome(); // not while the curve is being read
+}
+setInterval(() => { if (inView("home")) loadHome(); }, 10_000);
+
+function spark(points, up) {
+  if (points.length < 2) return "<span></span>";
+  const lo = Math.min(...points), span = Math.max(...points) - lo || 1;
+  return `<svg class="spark ${up ? "pos" : "neg"}" viewBox="0 0 64 22" aria-hidden="true"><path d="${points.map((v, i) => `${i ? "L" : "M"}${((i / (points.length - 1)) * 62 + 1).toFixed(1)} ${(20 - ((v - lo) / span) * 18).toFixed(1)}`).join("")}"/></svg>`;
+}
+async function loadWatch() {
+  let d;
+  try { d = await api("/api/watchlist", null, 1); } catch { return; } // the next look is seconds away
+  const groups = {};
+  for (const m of d.markets) (groups[m.category] ??= []).push(m);
+  const focus = document.activeElement?.dataset?.watch;
+  $("watch-list").innerHTML = Object.entries(groups).map(([name, list]) => `<h3>${escapeHtml(name)}</h3>${list.map((m) => {
+    const c = m.change_pct, pct = m.score == null ? "" : ` ${Math.round(Math.abs(m.score) * 100)}%`;
+    const sig = !m.open ? '<span class="sig">Closed</span>' : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
+    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b>${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
+      <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
+  }).join("")}`).join("");
+  if (focus) document.querySelector(`[data-watch="${focus}"]`)?.focus();
+}
+setInterval(() => { if (inView("watch-list")) loadWatch(); }, 5000);
+$("watch-list").addEventListener("click", (e) => {
+  const s = e.target.closest("[data-watch]")?.dataset.watch;
+  if (!s) return;
+  $("symbol").value = s;
+  $("symbol").dispatchEvent(new Event("change"));
+  if (isPhone()) closePanel(); else loadWatch();
+});
 
 // ------------------------------------------------------------------ buttons on the right
 // Icons only, with the name shown on hover; the arrow at the bottom keeps the names open.

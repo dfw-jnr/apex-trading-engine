@@ -43,6 +43,7 @@ FRESH_SECONDS = 300
 DAILY_LOSS_PCT = 3.0
 from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
 from apex.hours import is_crypto  # noqa: E402
+from apex.overview import results  # noqa: E402
 
 
 def _epoch(when: Any) -> float:
@@ -491,6 +492,43 @@ class LiveAccount:
                            seen_at=(a.get("seen") or {}).get("at"))  # fmt: skip
             out.append(row)
         return {"accounts": out, "log": self.state["log"][:12]}
+
+    def overview(self) -> list[dict]:
+        """Each account with its open trades and results, for the Home screen. Looks only: it never starts a
+        terminal or logs in anywhere. Kept for a few seconds, so several open pages cost one look."""
+        hit = getattr(self, "_overview", None)
+        if hit and time.monotonic() - hit[0] < 5:
+            return hit[1]
+        rows = self.status()["accounts"]
+        info = self._main_info()
+        now = time.time()
+        for row in rows:
+            k = str(row["login"])
+            a = self.state["accounts"].get(k)
+            main = a is not None and self._main_on(a, info)
+            m = self.mt5 if main else self.terms.get(k)
+            row.update(positions=[], results=None, today=None)
+            if not a or m is None or not row.get("connected"):
+                continue
+            try:
+                with LOCK if main else self.locks.setdefault(k, threading.Lock()):
+                    deals = m.history_deals_get(0, now + 86400) or []
+                    held = m.positions_get() or []
+                res = results(list(deals), MAGIC, now - now % 86400)
+                open_pnl = sum(float(p.profit) + float(p.swap) for p in held)
+                row.update(
+                    results=res, open_pnl=round(open_pnl, 2), today=round(res["today_closed"] + open_pnl, 2),
+                    positions=[{
+                        "symbol": p.symbol, "side": "BUY" if int(p.type) == 0 else "SELL", "lots": float(p.volume),
+                        "entry": float(p.price_open), "price": float(p.price_current), "sl": float(p.sl) or None,
+                        "tp": float(p.tp) or None, "pnl": round(float(p.profit) + float(p.swap), 2),
+                        "apex": int(p.magic) == MAGIC,
+                    } for p in held],
+                )  # fmt: skip
+            except Exception:  # noqa: BLE001 - the balance is still shown
+                log.warning("could not read the account's trades", exc_info=True)
+        self._overview = (time.monotonic(), rows)
+        return rows
 
     # ------------------------------------------------------------------ copying the bot
 

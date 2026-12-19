@@ -141,7 +141,7 @@ def test_offline_alert_books_and_cancels(tmp_path, monkeypatch):
     assert hb.beat(1000.0)
     assert (
         calls[0][0] == "POST"
-        and calls[0][2]["X-Delay"] == "10m"
+        and calls[0][2]["X-Delay"] == "45m"
         and calls[0][1].startswith("https://ntfy.sh/topic/")
     )
     first = calls[0][1]
@@ -150,15 +150,15 @@ def test_offline_alert_books_and_cancels(tmp_path, monkeypatch):
     # unhealthy: no beat, so the booked alert goes off
     hb.healthy = lambda: (False, "MetaTrader is not giving prices")
     assert not hb.beat(1240.0) and len(calls) == 3
-    # back after 20 minutes: "back online", then beating again
+    # back after an hour: "back online", then beating again
     hb.healthy = None
-    hb.beat(1120.0 + 1200)
+    hb.beat(1120.0 + 3600)
     assert calls[3][2]["Title"] == "APEX back online" and calls[4][0] == "POST"
     hb.active = lambda: False  # standing by: the other laptop books the alerts
-    assert not hb.beat(2500.0)
+    assert not hb.beat(5000.0)
     monkeypatch.setenv("APEX_OFFLINE_ALERT", "0")
     hb.active = None
-    assert not hb.beat(3000.0)
+    assert not hb.beat(5500.0)
 
 
 def test_indices_count_points():

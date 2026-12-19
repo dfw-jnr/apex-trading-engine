@@ -1,10 +1,14 @@
 """Offline alert: a phone notification when APEX, its MetaTrader or the whole machine stops.
 
-APEX can't send a message once it has stopped, so it works the other way round. Every 2 minutes, while
-APEX is healthy, it books an "APEX is offline" notification on ntfy.sh, due 10 minutes later, and
+APEX can't send a message once it has stopped, so it works the other way round. Every 20 minutes, while
+APEX is healthy, it books an "APEX is offline" notification on ntfy.sh, due 45 minutes later, and
 cancels the one it booked before. While APEX runs, each booked alert is cancelled before it is due.
 When APEX, MetaTrader, the internet or the machine stops, the last booked alert is not cancelled,
-and ntfy delivers it to the phone about 10 minutes later. Nothing else has to run anywhere.
+and ntfy delivers it to the phone within about 45 minutes. Nothing else has to run anywhere.
+
+Not more often: ntfy.sh takes a limited number of messages a day (250 on the free plan), and the trade
+alerts share them. Booking every 2 minutes used them all up by the morning of 2026-12-19, and then
+neither alert got through. When ntfy does say "too many", APEX waits longer and longer (up to 2 hours).
 
 When APEX starts again after such a stop, it sends "APEX is back online".
 
@@ -22,6 +26,7 @@ import os
 import socket
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -36,7 +41,7 @@ def _request(url: str, data: bytes | None = None, method: str = "POST", headers:
 
 
 class Heartbeat:
-    def __init__(self, topic, path: Path, healthy=None, every: float = 120.0, delay_minutes: int = 10,
+    def __init__(self, topic, path: Path, healthy=None, every: float = 1200.0, delay_minutes: int = 45,
                  send=_request):  # fmt: skip
         self.topic = topic  # () -> ntfy topic or None
         self.path = path
@@ -45,6 +50,7 @@ class Heartbeat:
         self.delay = delay_minutes
         self.send = send
         self.machine = socket.gethostname()
+        self.refused = 0  # times in a row ntfy said "too many"
         self._stop = threading.Event()
         self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
         self.state = self._load()
@@ -78,6 +84,8 @@ class Heartbeat:
             try:
                 self.send(f"{NTFY}/{topic}", f"✅ APEX is back online on {self.machine} (stopped at {down} GMT).".encode(),
                           headers={"Title": "APEX back online", "Tags": "white_check_mark"})  # fmt: skip
+                self.state["back_sent"] = True  # said once, also when the booking below is refused
+                self._save()
             except Exception:  # noqa: BLE001
                 log.warning("back-online message failed", exc_info=True)
         if self.healthy:
@@ -118,13 +126,26 @@ class Heartbeat:
             except Exception:  # noqa: BLE001
                 log.warning("couldn't cancel the offline alert", exc_info=True)
 
+    def tick(self) -> float:
+        """One beat; returns the seconds to wait until the next."""
+        try:
+            self.beat()
+            self.refused = 0
+        except urllib.error.HTTPError as e:
+            if e.code != 429:
+                log.warning("heartbeat failed", exc_info=True)
+                return self.every
+            self.refused += 1
+            wait = min(self.every * 2**self.refused, 7200.0)
+            log.warning("ntfy takes no more messages for now; next try in %.0f minutes", wait / 60)
+            return wait
+        except Exception:  # noqa: BLE001 - a missed beat only risks a false alarm
+            log.warning("heartbeat failed", exc_info=True)
+        return self.every
+
     def start(self) -> None:
         def run():
             while not self._stop.is_set():
-                try:
-                    self.beat()
-                except Exception:  # noqa: BLE001 - a missed beat only risks a false alarm
-                    log.warning("heartbeat failed", exc_info=True)
-                self._stop.wait(self.every)
+                self._stop.wait(self.tick())
 
         threading.Thread(target=run, name="apex-heartbeat", daemon=True).start()

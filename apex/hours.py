@@ -31,6 +31,15 @@ def weekend(now: pd.Timestamp) -> bool:
     )
 
 
+def next_open(now: pd.Timestamp | None = None) -> pd.Timestamp | None:
+    """When the weekend pause ends, or None while the weekday markets are open."""
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if not weekend(now):
+        return None
+    days = (6 - now.day_of_week) % 7
+    return now.normalize() + pd.Timedelta(days=days, hours=SUNDAY_OPEN_HOUR)
+
+
 def market_open(symbol: str, now: pd.Timestamp | None = None) -> bool:
     if is_crypto(symbol) or symbol.startswith("DEMO:"):  # synthetic demo markets never close
         return True

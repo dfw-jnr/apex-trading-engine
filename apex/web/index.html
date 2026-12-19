@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%2336d399'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261219b" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219d" />
 </head>
 <body>
   <script>
@@ -61,6 +61,7 @@
         <div id="ai-box" class="ai-box"></div>
         <div id="tf-scores" class="tf-scores"></div>
         <h3>Indicator votes <small id="vote-count"></small></h3>
+        <div id="vote-bar" class="vote-bar"></div>
         <div id="votes" class="votes"></div>
       </div>
 
@@ -101,13 +102,13 @@
 
       <div class="panel-body hidden" data-panel="bot">
         <h2>Auto-trader</h2>
-        <p class="muted">Runs on the laptop, so it keeps trading while your phone is closed. Practice money only: it never sends orders to a broker. It acts on closed candles, uses whichever approach tested best on each market, sits out big news releases and stops after the loss limits.</p>
+        <p class="muted">Runs on your PC, so it keeps trading while your phone is closed. This account is practice money; broker accounts switched on under Account copy its trades with real orders. It acts on closed candles, uses whichever approach tested best on each market, sits out big news releases and stops after the loss limits.</p>
         <div id="bot-locked" class="bot-locked hidden">👀 You can watch this bot. Only the owner of this APEX can change it.</div>
         <div class="seg" id="bot-mode"><button data-mode="off" class="on">Off</button><button data-mode="on">On</button></div>
         <h3>Markets</h3>
         <div id="bot-markets" class="chips"></div>
         <label>Risk per trade (%) <input type="number" id="bot-risk" value="1" min="0.1" max="2" step="0.1" /></label>
-        <label class="switch-row"><input type="checkbox" id="bot-protect" checked> Protect profits: once a trade is 1.5R up, its stop trails 1.5 ATR behind the price (also on your MetaTrader accounts)</label>
+        <label class="switch-row"><input type="checkbox" id="bot-protect" checked><span>Protect profits: once a trade is 1.5R up, its stop trails 1.5 ATR behind the price (also on your MetaTrader accounts)</span></label>
         <div id="bot-acct" class="metrics"></div>
         <h3>Markets now</h3>
         <div id="bot-status" class="table"></div>
@@ -161,14 +162,14 @@
     </aside>
 
     <nav class="rail" aria-label="Panels">
-      <button data-open="signals" class="on"><i>◎</i>Signals</button>
-      <button data-open="desk"><i>☷</i>Desk</button>
-      <button data-open="replay"><i>↺</i>Replay</button>
-      <button data-open="backtest"><i>∿</i>Backtest</button>
-      <button data-open="accuracy"><i>✓</i>Accuracy</button>
-      <button data-open="bot"><i>⚙</i>Bot <span id="bot-state" class="bot-state">…</span></button>
-      <button data-open="maps"><i>⌖</i>Maps</button>
-      <button data-open="account"><i>◫</i>Account</button>
+      <button data-open="signals" class="on"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14a7 7 0 1 1 14 0M10 14l3-5"/></svg></i>Signals</button>
+      <button data-open="desk"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14v8H9l-4 3v-3H3z"/></svg></i>Desk</button>
+      <button data-open="replay"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M6 2.5v3h3"/></svg></i>Replay</button>
+      <button data-open="backtest"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v14h14M6 13l3-4 3 2 4-6"/></svg></i>Backtest</button>
+      <button data-open="accuracy"><i><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m7 10 2 2 4-4"/></svg></i>Accuracy</button>
+      <button data-open="bot"><i><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="7" width="12" height="9" rx="2"/><path d="M10 7V3.5M7.5 11v1.5M12.5 11v1.5"/></svg></i>Bot <span id="bot-state" class="bot-state">…</span></button>
+      <button data-open="maps"><i><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 5 5-2 4 2 5-2v12l-5 2-4-2-5 2zM8 3v12M12 5v12"/></svg></i>Maps</button>
+      <button data-open="account"><i><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="11" rx="2"/><path d="M12 10.5h5M3 8h14"/></svg></i>Account</button>
     </nav>
   </main>
 
@@ -191,6 +192,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261219b" type="module"></script>
+  <script src="/static/app.js?v=20261219d" type="module"></script>
 </body>
 </html>

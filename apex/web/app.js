@@ -218,6 +218,11 @@ function applyLook(changes = {}) {
     if (look[k]) root.style.setProperty(`--${k}`, look[k]);
     else root.style.removeProperty(`--${k}`);
   }
+  // Black or white text on the buy, sell and highlight colors, whichever reads better on the picked color.
+  for (const k of ["up", "down", "accent"]) {
+    const [r, g, b] = (cssVar(`--${k}`).match(/[0-9a-f]{2}/gi) || []).map((x) => (parseInt(x, 16) / 255) ** 2.2);
+    root.style.setProperty(`--on-${k}`, 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? "#0b0f14" : "#ffffff");
+  }
   const light = look.theme === "light";
   const up = cssVar("--up"), down = cssVar("--down");
   chart.applyOptions({
@@ -563,7 +568,8 @@ async function loadSymbol(symbol) {
   // The first look at a market can take up to half a minute: say so instead of an empty panel.
   $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…";
   $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
-  $("votes").innerHTML = `<p class="muted">Working out the signal for ${escapeHtml(symbol)}… Right after APEX starts, the first look at a market can take a few minutes.</p>`;
+  $("vote-bar").innerHTML = "";
+  $("votes").innerHTML = `<p class="muted wide">Working out the signal for ${escapeHtml(symbol)}… Right after APEX starts, the first look at a market can take a few minutes.</p>${'<div class="skeleton"></div>'.repeat(10)}`;
   state.candles = []; // never price the new market with the old market's candles
   state.allCandles = [];
   renderAccount(); // drop the old market's position lines right away
@@ -626,7 +632,7 @@ async function analyze(attempt = 1) {
     // leaving "Working out the signal" up until the next candle closes.
     if (!state.analysis) {
       const wait = Math.min(5 * 2 ** (attempt - 1), 60);
-      $("votes").innerHTML = `<p class="neg">Couldn't work out the signal for ${escapeHtml(symbol)}: ${escapeHtml(e.message)}</p><p class="muted">Trying again in ${wait} seconds…</p>`;
+      $("votes").innerHTML = `<p class="neg wide">Couldn't work out the signal for ${escapeHtml(symbol)}: ${escapeHtml(e.message)}</p><p class="muted wide">Trying again in ${wait} seconds…</p>`;
       setTimeout(() => { if (state.symbol === symbol && !state.analysis) analyze(attempt + 1); }, wait * 1000);
     }
     return;
@@ -637,7 +643,7 @@ async function analyze(attempt = 1) {
     updatePrices();
   } catch (e) {
     console.error(e);
-    $("votes").innerHTML = `<p class="neg">The signal arrived but couldn't be shown: ${escapeHtml(e.message)}. Reload the page.</p>`;
+    $("votes").innerHTML = `<p class="neg wide">The signal arrived but couldn't be shown: ${escapeHtml(e.message)}. Reload the page.</p>`;
   }
   if (!$("panel").querySelector('[data-panel="desk"]').classList.contains("hidden")) runDesk();
 }
@@ -663,8 +669,8 @@ function renderSignalPanel() {
   if (!sig) {
     // Never leave "Working out the signal" up once the answer is in.
     $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "-";
-    $("tf-scores").innerHTML = ""; $("vote-count").textContent = "";
-    $("votes").innerHTML = `<p class="muted">No signal yet for the candles on the chart. It appears when the next candle closes.</p>`;
+    $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("vote-bar").innerHTML = "";
+    $("votes").innerHTML = `<p class="muted wide">No signal yet for the candles on the chart. It appears when the next candle closes.</p>`;
     return;
   }
   const pill = $("signal-pill");
@@ -680,13 +686,14 @@ function renderSignalPanel() {
       .map(([tf, v]) => `<div><small class="muted">${tf}</small><b class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v == null ? "-" : v.toFixed(2)}</b></div>`).join("");
     const votes = Object.entries(latest.votes);
     const up = votes.filter(([, v]) => v > 0).length, down = votes.filter(([, v]) => v < 0).length;
+    $("vote-bar").innerHTML = `<i class="up" style="flex:${up}"></i><i class="flat" style="flex:${votes.length - up - down}"></i><i class="down" style="flex:${down}"></i>`;
     $("vote-count").textContent = `${up} up · ${down} down · ${votes.length - up - down} flat`;
     $("votes").innerHTML = votes.map(([name, v]) =>
       `<div class="vote ${v > 0 ? "up" : v < 0 ? "down" : "flat"}"><span>${label(name)}</span><b>${v > 0 ? "▲" : v < 0 ? "▼" : "•"}</b></div>`).join("");
   } else {
     $("tf-scores").innerHTML = "";
-    $("vote-count").textContent = "";
-    $("votes").innerHTML = `<p class="muted">During replay the panel shows the blended score only. Open the Desk for the full breakdown of the current bar.</p>`;
+    $("vote-count").textContent = ""; $("vote-bar").innerHTML = "";
+    $("votes").innerHTML = `<p class="muted wide">During replay the panel shows the blended score only. Open the Desk for the full breakdown of the current bar.</p>`;
   }
 }
 
@@ -1565,10 +1572,14 @@ function renderBot() {
   $("bot-acct").innerHTML = [["Balance", fmt(s.balance, 2)], ["Equity", fmt(s.equity, 2)],
     ["Closed P&L", fmt(s.closed_pnl, 2), s.closed_pnl >= 0 ? "pos" : "neg"], ["Win rate", s.win_rate_pct == null ? "-" : `${s.win_rate_pct}%`]]
     .map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
+  // Weekend hours, the same as apex/hours.py: everything but crypto is closed from Friday 21:00 to Sunday 22:00 GMT.
+  const now = new Date(), day = now.getUTCDay(), hour = now.getUTCHours();
+  const weekend = (day === 5 && hour >= 21) || day === 6 || (day === 0 && hour < 22);
+  const crypto = new Set(serverBot.symbols.filter((m) => m.category === "Crypto").map((m) => m.symbol));
   $("bot-status").innerHTML = s.symbols.map((sym) => {
     const m = s.markets[sym] || {};
     const sig = m.signal ?? "-";
-    const note = m.error ? `<span class="neg">${m.error}</span>` : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
+    const note = m.error ? `<span class="neg">${m.error}</span>` : s.enabled && weekend && !crypto.has(sym) ? "Closed for the weekend, opens Sunday 22:00 GMT" : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
     return `<div class="row"><b>${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
   }).join("") || `<p class="muted">Pick at least one market.</p>`;
   $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
@@ -1798,14 +1809,14 @@ function renderLive() {
     const on = a.copy && (a.kind !== "real" || a.allow_real);
     const money = a.balance != null ? `Balance <b>${fmt(a.balance, 2)}</b> ${a.currency || ""}${a.connected ? ` · Equity <b>${fmt(a.equity, 2)}</b>` : ` <small class="muted">(at ${time(a.seen_at)})</small>`}` : "";
     return `<div class="live-card" data-login="${a.login}"><b>${a.company || a.broker || ""}</b> · ${a.login} · ${a.server} · ${kind}${a.home ? ' <small class="muted">· chart prices</small>' : ""}<br>${money}
-      <label class="switch-row"><input type="checkbox" data-k="copy" ${a.copy ? "checked" : ""}> Let the bot trade this account</label>
-      ${a.kind === "real" ? `<label class="switch-row"><input type="checkbox" data-k="allow_real" ${a.allow_real ? "checked" : ""}> This is real money: I accept the bot can lose it</label>` : ""}
-      <label class="switch-row"><input type="checkbox" data-k="top_only" ${a.top_only ? "checked" : ""}> Top-tier trades only (gold and NAS100, 60%+ confidence)</label>
-      ${a.top_only ? `<label class="switch-row"><input type="checkbox" data-k="crypto_copy" ${a.crypto_copy ? "checked" : ""}> Also copy crypto, from <input type="number" data-k="crypto_min" min="40" max="95" step="5" value="${a.crypto_min ?? 60}" style="width:64px"> % confidence</label>` : ""}
-      <label class="switch-row"><input type="checkbox" data-k="smart" ${a.smart ? "checked" : ""}> Smart risk (more on strong signals and gold/NAS100, less on weak ones and after losses)</label>
-      <label class="switch-row">${a.smart ? "Normal risk" : "Risk per trade"} <input type="number" data-k="risk_pct" min="0.1" max="5" step="0.1" value="${a.risk_pct}" style="width:64px"> %</label>
-      <label class="switch-row">Never risk more than <input type="number" data-k="max_risk_pct" min="0.5" max="10" step="0.5" value="${a.max_risk_pct}" style="width:64px"> % on one trade</label>
-      <label class="switch-row">Stop for the day after losing <input type="number" data-k="daily_loss_pct" min="0" max="20" step="0.5" value="${a.daily_loss_pct ?? 3}" style="width:64px"> % <small class="muted">(0 = off${a.today_loss_pct != null ? `; today: ${a.today_loss_pct > 0 ? "down " + fmt(a.today_loss_pct, 1) + "%" : "not down"}` : ""})</small></label>
+      <label class="switch-row"><input type="checkbox" data-k="copy" ${a.copy ? "checked" : ""}><span>Let the bot trade this account</span></label>
+      ${a.kind === "real" ? `<label class="switch-row"><input type="checkbox" data-k="allow_real" ${a.allow_real ? "checked" : ""}><span>This is real money: I accept the bot can lose it</span></label>` : ""}
+      <label class="switch-row"><input type="checkbox" data-k="top_only" ${a.top_only ? "checked" : ""}><span>Top-tier trades only (gold and NAS100, 60%+ confidence)</span></label>
+      ${a.top_only ? `<label class="switch-row"><input type="checkbox" data-k="crypto_copy" ${a.crypto_copy ? "checked" : ""}><span>Also copy crypto, from <input type="number" data-k="crypto_min" min="40" max="95" step="5" value="${a.crypto_min ?? 60}" style="width:64px"> % confidence</span></label>` : ""}
+      <label class="switch-row"><input type="checkbox" data-k="smart" ${a.smart ? "checked" : ""}><span>Smart risk (more on strong signals and gold/NAS100, less on weak ones and after losses)</span></label>
+      <label class="switch-row"><span>${a.smart ? "Normal risk" : "Risk per trade"} <input type="number" data-k="risk_pct" min="0.1" max="5" step="0.1" value="${a.risk_pct}" style="width:64px"> %</span></label>
+      <label class="switch-row"><span>Never risk more than <input type="number" data-k="max_risk_pct" min="0.5" max="10" step="0.5" value="${a.max_risk_pct}" style="width:64px"> % on one trade</span></label>
+      <label class="switch-row"><span>Stop for the day after losing <input type="number" data-k="daily_loss_pct" min="0" max="20" step="0.5" value="${a.daily_loss_pct ?? 3}" style="width:64px"> % <small class="muted">(0 = off${a.today_loss_pct != null ? `; today: ${a.today_loss_pct > 0 ? "down " + fmt(a.today_loss_pct, 1) + "%" : "not down"}` : ""})</small></span></label>
       ${a.connected && a.copy ? `<button class="small" data-k="copy_open">Copy the bot's open trades now</button>` : ""}
       ${a.has_password ? "" : '<small class="bad">No password saved: add it (same details + password) before adding a second account.</small><br>'}
       <small class="muted">${on ? `The bot is trading this account${a.copying ? ` (${a.copying} open)` : ""}.` : "The bot is not trading this account."}</small>

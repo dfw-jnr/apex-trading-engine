@@ -464,6 +464,109 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .live-card .real { color: var(--down, #e55); font-weight: 700; }
 #live-log div { font-size: 12px; padding: 3px 0; border-bottom: 1px solid var(--border, #2a2a2a); }
 
+/* ---- one finish for every panel: readable colors, even spacing, the same cards and switches ---- */
+:root {
+  --on-up: #0b0f14; --on-down: #0b0f14;
+  /* buy and sell colors as text: pulled toward the text color, so a dark or grey pick still reads */
+  --up-ink: color-mix(in srgb, var(--up) 72%, var(--text));
+  --down-ink: color-mix(in srgb, var(--down) 72%, var(--text));
+  --edge: color-mix(in srgb, var(--line) 75%, transparent);
+}
+body { font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+button, select, input, textarea { transition: background-color .12s, border-color .12s, color .12s; }
+button:active { transform: translateY(1px); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+::placeholder { color: var(--muted); opacity: .8; }
+.panel, .look-menu { scrollbar-color: var(--line) transparent; }
+.pos, .metrics b.pos, .vote.up, .stance.bullish, .stance.approve, .verdict.v-buy b, .pill.p-buy { color: var(--up-ink); }
+.neg, .metrics b.neg, .vote.down, .stance.bearish, .stance.veto, .verdict.v-sell b, .pill.p-sell, .live-card .bad { color: var(--down-ink); }
+.live-card .real { color: var(--warn); } /* always stands out, whatever the sell color */
+
+/* top bar */
+.brand { color: var(--text); }
+.brand svg { color: var(--accent); }
+.tf, .seg { padding: 2px; gap: 2px; }
+.tf button, .seg button { border-radius: 6px; color: var(--muted); }
+.tf button { padding: 4px 11px; }
+.tf button:hover, .seg button:hover { color: var(--text); }
+.tf button.on:hover, .seg button.on:hover { color: var(--on-accent); }
+.badge.live { color: var(--text); border-color: var(--line); }
+.badge.live::before { color: #22c55e; }
+
+/* panels */
+.panel h3 { font-size: 12px; font-weight: 600; margin: 20px 0 8px; }
+.panel-body > p.muted { line-height: 1.45; font-size: 13px; margin: 0 0 14px; }
+.ai-box { gap: 8px; margin: 14px 0 0; }
+.ai-box div, .opinion, .map, .live-card { background: var(--surface-2); border: 1px solid var(--edge); border-radius: var(--radius); padding: 10px 12px; line-height: 1.45; }
+.ai-box small { font-size: 10.5px; margin-bottom: 2px; }
+.metrics { gap: 8px; }
+.metrics div, .tf-scores div, .j-cards div { border: 1px solid var(--edge); border-radius: var(--radius); padding: 9px 11px; }
+.metrics b { font-size: 15px; }
+.maps { margin-top: 12px; }
+.map[data-map]:hover { border-color: var(--accent); }
+.table .row { padding: 8px 4px; border-color: var(--edge); }
+.table .row:hover { background: var(--surface-2); }
+.table .row:last-child { border-bottom: 0; }
+.stance { background: color-mix(in srgb, currentColor 13%, transparent); font-weight: 600; font-size: 10.5px; }
+button.primary:hover { filter: brightness(1.08); }
+
+/* indicator votes: a bar for the count, then one tinted chip each */
+#vote-count { text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 6px; }
+.vote-bar { display: flex; gap: 2px; height: 5px; margin-bottom: 8px; }
+.vote-bar i { border-radius: 3px; background: var(--line); }
+.vote-bar .up { background: var(--up); }
+.vote-bar .down { background: var(--down); }
+.vote { align-items: center; padding: 5px 9px; }
+.vote span { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vote.flat span { color: var(--muted); }
+.vote.up { background: color-mix(in srgb, var(--up) 13%, var(--surface)); }
+.vote.down { background: color-mix(in srgb, var(--down) 13%, var(--surface)); }
+.votes .wide { grid-column: 1 / -1; margin: 0 0 6px; line-height: 1.45; }
+.skeleton { height: 27px; border-radius: 6px; background: var(--surface-2); animation: skeleton 1.2s ease-in-out infinite alternate; }
+@keyframes skeleton { to { opacity: .4; } }
+
+/* switches */
+input[type=checkbox] { width: auto; accent-color: var(--accent); }
+.switch-row { align-items: flex-start; gap: 10px; margin: 0; padding: 8px 0; color: var(--text); line-height: 1.5; }
+.live-card .switch-row { border-top: 1px solid var(--edge); }
+.live-card .switch-row:first-of-type { margin-top: 8px; }
+.switch-row > span { flex: 1; min-width: 0; }
+.switch-row input[type=checkbox] { appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 1px 0 0; padding: 0; border: 0; border-radius: 9px; background: color-mix(in srgb, var(--muted) 45%, var(--surface)); cursor: pointer; }
+.switch-row input[type=checkbox]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch-row input[type=checkbox]:checked { background: var(--accent); }
+.switch-row input[type=checkbox]:checked::after { transform: translateX(14px); }
+.switch-row input[type=checkbox]:disabled { opacity: .5; cursor: default; }
+.switch-row input[type=number] { display: inline-block; margin: 0 2px; padding: 3px 6px; background: var(--surface); }
+.live-card button.small { float: none; margin: 8px 8px 0 0; padding: 6px 10px; }
+
+/* the bot's markets: even tiles, the chosen ones lit */
+#bot-markets { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+#bot-markets label { position: relative; justify-content: center; border-radius: 7px; padding: 6px 4px; background: var(--surface-2); color: var(--muted); }
+#bot-markets label:hover { border-color: var(--accent); }
+#bot-markets label:has(input:checked) { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--text); font-weight: 600; }
+#bot-markets label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+#bot-markets input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
+/* buttons on the right */
+.rail button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rail button i { border-radius: 10px; background: transparent; color: var(--muted); transition: background-color .12s; }
+.rail button:hover, .rail button:hover i { color: var(--text); }
+.rail button:hover i { background: var(--surface-2); }
+.rail button.on { font-weight: 600; }
+.rail button.on i { background: var(--accent); color: var(--on-accent); }
+.rail .bot-state { font-weight: 700; }
+
+/* trade bar */
+.sell { color: var(--on-down); }
+.buy { color: var(--on-up); }
+.plan .accept { color: var(--on-up); }
+.sell span, .buy span { font-size: 13px; opacity: .92; }
+.sell:hover, .buy:hover { filter: brightness(1.1); }
+.acct-mini b { font-size: 15px; }
+.risk input { text-align: center; }
+.risk input::-webkit-inner-spin-button { display: none; }
+@media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; animation: none !important; } }
+
 /* Laptops, and Windows set to 125-150% size: everything around the chart is drawn smaller, so the chart
    gets the room. compactScreen in app.js uses the same sizes for the chart's own text. */
 @media (min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px) {
@@ -471,5 +574,6 @@ label input { display: block; width: 100%; margin-top: 4px; }
   .layout { grid-template-columns: 1fr 280px 60px; }
   .topbar, #standby, .panel, .rail, .tradebar, .draw-bar, .chart-bar { zoom: .8; }
   .legend { top: 42px; left: 48px; font-size: 11px; }
-  .panel { scrollbar-width: thin; }
+  .panel, .look-menu { scrollbar-width: thin; }
+  .look-menu { transform: scale(.86); transform-origin: top right; }
 }

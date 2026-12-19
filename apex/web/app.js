@@ -1796,7 +1796,7 @@ function renderLive() {
       <label class="switch-row"><input type="checkbox" data-k="copy" ${a.copy ? "checked" : ""}> Let the bot trade this account</label>
       ${a.kind === "real" ? `<label class="switch-row"><input type="checkbox" data-k="allow_real" ${a.allow_real ? "checked" : ""}> This is real money: I accept the bot can lose it</label>` : ""}
       <label class="switch-row"><input type="checkbox" data-k="top_only" ${a.top_only ? "checked" : ""}> Top-tier trades only (gold and NAS100, 60%+ confidence)</label>
-      ${a.top_only ? `<label class="switch-row"><input type="checkbox" data-k="btc_copy" ${a.btc_copy ? "checked" : ""}> Also copy Bitcoin, from <input type="number" data-k="btc_min" min="40" max="95" step="5" value="${a.btc_min ?? 60}" style="width:64px"> % confidence</label>` : ""}
+      ${a.top_only ? `<label class="switch-row"><input type="checkbox" data-k="crypto_copy" ${a.crypto_copy ? "checked" : ""}> Also copy crypto, from <input type="number" data-k="crypto_min" min="40" max="95" step="5" value="${a.crypto_min ?? 60}" style="width:64px"> % confidence</label>` : ""}
       <label class="switch-row"><input type="checkbox" data-k="smart" ${a.smart ? "checked" : ""}> Smart risk (more on strong signals and gold/NAS100, less on weak ones and after losses)</label>
       <label class="switch-row">${a.smart ? "Normal risk" : "Risk per trade"} <input type="number" data-k="risk_pct" min="0.1" max="5" step="0.1" value="${a.risk_pct}" style="width:64px"> %</label>
       <label class="switch-row">Never risk more than <input type="number" data-k="max_risk_pct" min="0.5" max="10" step="0.5" value="${a.max_risk_pct}" style="width:64px"> % on one trade</label>
@@ -1813,7 +1813,7 @@ $("live-status").addEventListener("change", (e) => {
   if (!card || !k) return;
   const account = card.dataset.login;
   if (k === "allow_real" && e.target.checked && !confirm("The bot will place REAL-MONEY trades on this account. Its backtests show only a thin edge and it can lose. Continue?")) { e.target.checked = false; return; }
-  const v = k === "risk_pct" || k === "max_risk_pct" || k === "daily_loss_pct" || k === "btc_min" ? +e.target.value : e.target.checked;
+  const v = k === "risk_pct" || k === "max_risk_pct" || k === "daily_loss_pct" || k === "crypto_min" ? +e.target.value : e.target.checked;
   postLive({ account, [k]: v }, k === "copy" ? (v ? "The bot will copy its trades to this account" : "The bot stopped trading this account") : "Saved");
 });
 $("live-status").addEventListener("click", (e) => {

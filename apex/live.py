@@ -35,14 +35,14 @@ MAGIC = 270_027
 # and the 2026-12-15 research), and only strong signals there.
 TOP_MARKETS = {"XAUUSD", "NAS100"}
 TOP_CONFIDENCE = 0.6
-# Bitcoin can be copied as well, per account, from its own signal strength (in %). Off unless switched on.
-BTC = "BTCUSD"
-BTC_MIN_PCT = 60.0
+# Crypto can be copied as well, per account, from its own signal strength (in %). Off unless switched on.
+CRYPTO_MIN_PCT = 60.0
 KINDS = {0: "demo", 1: "contest", 2: "real"}
 FRESH_SECONDS = 300
 # Daily loss limit: no new trades for the rest of the day (GMT) once the account is this % down today.
 DAILY_LOSS_PCT = 3.0
 from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
+from apex.hours import is_crypto  # noqa: E402
 
 
 def _epoch(when: Any) -> float:
@@ -374,7 +374,7 @@ class LiveAccount:
     def configure(self, login: str | None = None, copy: bool | None = None, allow_real: bool | None = None,
                   risk_pct: float | None = None, top_only: bool | None = None, smart: bool | None = None,
                   max_risk_pct: float | None = None, daily_loss_pct: float | None = None,
-                  btc_copy: bool | None = None, btc_min: float | None = None) -> dict:  # fmt: skip
+                  crypto_copy: bool | None = None, crypto_min: float | None = None) -> dict:  # fmt: skip
         a = (
             self.state["accounts"].get(str(login))
             if login
@@ -388,10 +388,10 @@ class LiveAccount:
             a["allow_real"] = bool(allow_real)
         if top_only is not None:
             a["top_only"] = bool(top_only)
-        if btc_copy is not None:
-            a["btc_copy"] = bool(btc_copy)
-        if btc_min is not None:
-            a["btc_min"] = min(max(float(btc_min), 40.0), 95.0)
+        if crypto_copy is not None:
+            a["crypto_copy"] = bool(crypto_copy)
+        if crypto_min is not None:
+            a["crypto_min"] = min(max(float(crypto_min), 40.0), 95.0)
         if smart is not None:
             a["smart"] = bool(smart)
         if max_risk_pct is not None:
@@ -438,8 +438,8 @@ class LiveAccount:
                 f: a.get(f) for f in ("broker", "server", "login", "kind", "copy", "allow_real", "risk_pct")
             }
             row["top_only"] = a.get("top_only", a.get("kind") == "real")
-            row["btc_copy"] = a.get("btc_copy", False)
-            row["btc_min"] = a.get("btc_min", BTC_MIN_PCT)
+            row["crypto_copy"] = a.get("crypto_copy", False)
+            row["crypto_min"] = a.get("crypto_min", CRYPTO_MIN_PCT)
             row["smart"] = a.get("smart", True)
             row["max_risk_pct"] = a.get("max_risk_pct", 3.0)
             row["daily_loss_pct"] = a.get("daily_loss_pct", DAILY_LOSS_PCT)
@@ -504,13 +504,13 @@ class LiveAccount:
 
     def wants(self, a: dict, t: dict) -> bool:
         top = a.get("top_only", a.get("kind") == "real")  # real accounts default to top-tier trades only
-        return self.allowed(a) and (not top or self.top_tier(t) or self.bitcoin(a, t))
+        return self.allowed(a) and (not top or self.top_tier(t) or self.crypto(a, t))
 
     @staticmethod
-    def bitcoin(a: dict, t: dict) -> bool:
-        """A Bitcoin trade strong enough for this account, when it has Bitcoin switched on."""
-        strong = abs(t.get("score") or 0) * 100 >= float(a.get("btc_min", BTC_MIN_PCT))
-        return bool(a.get("btc_copy")) and t.get("symbol") == BTC and strong
+    def crypto(a: dict, t: dict) -> bool:
+        """A crypto trade strong enough for this account, when it has crypto switched on."""
+        strong = abs(t.get("score") or 0) * 100 >= float(a.get("crypto_min", CRYPTO_MIN_PCT))
+        return bool(a.get("crypto_copy")) and is_crypto(t.get("symbol") or "") and strong
 
     def _symbol(self, symbol: str, m: Any = None) -> str:
         from apex.providers import resolve_mt5_symbol
@@ -530,9 +530,13 @@ class LiveAccount:
         if event == "open":
             for a in todo:
                 if self.allowed(a) and not self.wants(a, t) and t["id"] not in a["tickets"]:
-                    btc = f", or Bitcoin at {a.get('btc_min', BTC_MIN_PCT):g}%+" if a.get("btc_copy") else ""
+                    crypto = (
+                        f", or crypto at {a.get('crypto_min', CRYPTO_MIN_PCT):g}%+"
+                        if a.get("crypto_copy")
+                        else ""
+                    )
                     self._log(f"{a['login']} {t.get('symbol')}: not copied, top-tier only "
-                              f"(needs gold or NAS100 at 60%+{btc}, this was {abs(t.get('score') or 0) * 100:.0f}%).")  # fmt: skip
+                              f"(needs gold or NAS100 at 60%+{crypto}, this was {abs(t.get('score') or 0) * 100:.0f}%).")  # fmt: skip
         todo = [a for a in todo
                 if (event == "open" and self.wants(a, t) and t["id"] not in a["tickets"])
                 or (event in ("close", "modify") and t["id"] in a["tickets"])]  # fmt: skip

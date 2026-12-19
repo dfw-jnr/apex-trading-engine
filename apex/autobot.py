@@ -149,7 +149,7 @@ class AutoBot:
                     + ("on: stops trail 1.5 ATR behind price once a trade is 1.5R up." if protect else "off.")
                 )
             if symbols is not None:
-                self.state["symbols"] = [s for s in dict.fromkeys(symbols) if s][:8]
+                self.state["symbols"] = [s for s in dict.fromkeys(symbols) if s][:12]
             if risk_pct is not None:
                 self.state["risk_pct"] = max(0.1, min(float(risk_pct), 100 * self.risk.max_risk_per_trade))
             if enabled is not None and enabled != self.state["enabled"]:

@@ -468,7 +468,7 @@ def test_real_accounts_take_top_tier_trades_only():
     assert acct.wants({**real, "top_only": False}, {"symbol": "GBPUSD", "score": 0.3})
 
 
-def test_bitcoin_can_be_copied_from_its_own_strength(tmp_path):
+def test_crypto_can_be_copied_from_its_own_strength(tmp_path):
     from apex.live import LiveAccount
 
     acct = LiveAccount.__new__(LiveAccount)
@@ -477,12 +477,13 @@ def test_bitcoin_can_be_copied_from_its_own_strength(tmp_path):
     assert not acct.wants(real, strong)  # off unless switched on
     acct.state = {"accounts": {"1": real}}
     acct._save, acct.status = lambda: None, lambda: None
-    acct.configure("1", btc_copy=True)
+    acct.configure("1", crypto_copy=True)
     assert acct.wants(real, strong) and not acct.wants(real, {"symbol": "BTCUSD", "score": 0.59})
-    assert not acct.wants(real, {"symbol": "ETHUSD", "score": 0.9})  # Bitcoin only
+    assert acct.wants(real, {"symbol": "ETHUSD", "score": 0.6})
+    assert not acct.wants(real, {"symbol": "EURUSD", "score": 0.9})  # crypto only
     assert not acct.wants(real, {"symbol": "XAUUSD", "score": 0.59})  # the top-tier rule is unchanged
     assert acct.wants(real, {"symbol": "XAUUSD", "score": 0.6})
-    acct.configure("1", btc_min=75)
+    acct.configure("1", crypto_min=75)
     assert not acct.wants(real, strong) and acct.wants(real, {"symbol": "BTCUSD", "score": 0.75})
     assert not acct.wants({**real, "allow_real": False}, {"symbol": "BTCUSD", "score": 0.9})
 

@@ -1,8 +1,9 @@
 :root {
-  --bg: #0b0f14;
-  --surface: #121821;
-  --surface-2: #18202b;
-  --line: #232d3a;
+  --shell: #06080c;  /* behind the cards */
+  --bg: #0c1018;     /* the chart */
+  --surface: #111722;
+  --surface-2: #19212e;
+  --line: #232d3c;
   --text: #e6edf3;
   --muted: #8b98a8;
   --up: #36d399;
@@ -20,9 +21,10 @@
   color-scheme: dark;
 }
 [data-theme="light"] {
+  --shell: #e8ecf2;
   --bg: #ffffff;
-  --surface: #f7f8fa;
-  --surface-2: #eef1f5;
+  --surface: #ffffff;
+  --surface-2: #f3f5f9;
   --line: #dfe3ea;
   --text: #131722;
   --muted: #6a7383;
@@ -567,12 +569,127 @@ input[type=checkbox] { width: auto; accent-color: var(--accent); }
 .risk input::-webkit-inner-spin-button { display: none; }
 @media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; animation: none !important; } }
 
+/* ---- the platform as cards on a darker shell: top bar, chart, panel, buttons, trade bar ---- */
+body { background: var(--shell); }
+@media (min-width: 901px) {
+  body { padding: 8px; gap: 8px; }
+  .layout { gap: 8px; }
+  .topbar, .tradebar, .chart-wrap, .panel, .rail { border: 1px solid var(--edge); border-radius: 12px; }
+  .chart-wrap { overflow: hidden; background: var(--bg); }
+  .standby { border: 1px solid var(--warn); border-radius: 12px; }
+  .standby.hidden + .layout { margin-top: 0; }
+}
+select { appearance: none; padding-right: 28px; cursor: pointer;
+  background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27 fill=%27none%27 stroke=%27%238b98a8%27 stroke-width=%271.6%27%3E%3Cpath d=%27m2.5 4.5 3.5 3.5 3.5-3.5%27/%3E%3C/svg%3E") no-repeat right 9px center / 12px; }
+select option, select optgroup { background: var(--surface); color: var(--text); }
+#symbol { font-weight: 600; }
+.quote { display: flex; align-items: baseline; gap: 8px; padding: 0 6px; white-space: nowrap; }
+.quote b { font-size: 18px; letter-spacing: -.01em; }
+.quote span { font-size: 12px; font-weight: 600; }
+.topbar .ghost svg, .chart-bar svg { display: block; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#theme { padding: 7px 9px; }
+#theme svg path:last-child { stroke-width: 2.2; }
+.chart-bar, .draw-bar, .draw-style { box-shadow: 0 4px 16px rgba(0, 0, 0, .16); }
+.chart-bar button { display: flex; align-items: center; gap: 4px; min-height: 26px; }
+
+/* the signal, first thing in its panel */
+.hero { --tone: var(--muted); padding: 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); background: color-mix(in srgb, var(--tone) 10%, var(--surface)); }
+.hero.h-buy { --tone: var(--up); }
+.hero.h-sell { --tone: var(--down); }
+.hero-top { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 14px; }
+.hero small { display: block; color: var(--muted); font-size: 12px; }
+#hero-word { display: block; font-size: 30px; line-height: 1.1; letter-spacing: -.01em; }
+.h-buy #hero-word { color: var(--up-ink); }
+.h-sell #hero-word { color: var(--down-ink); }
+.hero-side { text-align: right; }
+#hero-score { font-size: 18px; }
+.hero .gauge { height: 8px; }
+#gauge-fill { top: -5px; box-shadow: 0 0 0 2px var(--surface); }
+
+/* trade bar */
+.sell, .buy { border-radius: 10px; font-size: 14px; }
+.risk { padding: 3px; gap: 2px; background: var(--surface-2); border: 1px solid var(--edge); border-radius: 10px; }
+.risk button { border: 0; padding: 5px 11px; font-size: 16px; line-height: 1.2; }
+.risk button:hover { background: var(--line); }
+.risk input { border: 0; background: transparent; width: 46px; padding: 5px 0; font-weight: 600; }
+.risk small { margin: 0 8px 0 6px; }
+
+@media (max-width: 700px) {
+  .topbar { border-bottom: 0; }
+  .brand { font-size: 0; gap: 0; }
+  .brand svg { width: 20px; height: 20px; }
+  .quote { flex-direction: column; align-items: flex-end; gap: 0; padding: 0; line-height: 1.2; }
+  .quote b { font-size: 15px; }
+  .quote span { font-size: 11px; }
+  #ind-btn { display: none; } /* the bar on the chart has the same button */
+  #theme { order: 7; margin-left: auto; padding: 5px 8px; }
+  .tf button { padding: 4px 7px; }
+  .pill { order: 4; }
+  #mode.live { order: 3; margin: 0; padding: 0; border: 0; font-size: 0; }
+  #mode.live::before { content: "●"; font-size: 10px; }
+  .risk button { padding: 4px 9px; }
+  .risk input { width: 34px; }
+}
+
+/* chart: a label that won't fit inside its box sits just outside it */
+.pbox.risk.slim.far-top span, .pbox.reward.slim.far-top span { top: -15px; }
+.pbox.risk.slim.far-bottom span, .pbox.reward.slim.far-bottom span { bottom: -15px; }
+.pbox.risk span, .pbox.reward span { right: 38px; } /* clear of the support and resistance tags */
+.pbox.risk.safe span { left: 6px; right: auto; }
+.pbox.risk { border-top: 1px solid color-mix(in srgb, var(--risk-ink) 45%, transparent); }
+.pbox.reward { border-bottom: 1px solid color-mix(in srgb, var(--reward-ink) 45%, transparent); }
+@media (min-width: 901px) { /* the top bar already has the candle sizes; full screen hides that bar */
+  .chart-wrap:not(:fullscreen) .cb-tf, .chart-wrap:not(:fullscreen) .cb-sep { display: none; }
+}
+
+/* the desk reads as a conversation: each analyst speaks in a bubble */
+#desk-list { display: grid; gap: 12px; margin-top: 14px; }
+.opinion { position: relative; margin: 0 0 0 40px; border-top-left-radius: 3px; }
+.opinion header { align-items: center; }
+.face { position: absolute; left: -40px; top: 0; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font-style: normal; font-weight: 700; font-size: 13px; color: var(--muted); background: var(--surface-2); border: 1.5px solid currentColor; }
+.face.bullish, .face.approve { color: var(--up-ink); }
+.face.bearish, .face.veto { color: var(--down-ink); }
+.opinion p { font-size: 13px; }
+.verdict { border: 1px solid var(--edge); border-left: 4px solid var(--warn); line-height: 1.45; }
+.verdict b { font-size: 24px; }
+.verdict.v-buy { border-left-color: var(--up); }
+.verdict.v-sell { border-left-color: var(--down); }
+.verdict:empty { display: none; }
+
+/* replay controls and short messages */
+.replay-bar { border-color: var(--line); box-shadow: 0 8px 28px rgba(0, 0, 0, .28); }
+#rb-play { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+@media (min-width: 701px) {
+  .toast:not(:empty) { position: fixed; z-index: 40; left: 50%; bottom: 76px; transform: translateX(-50%); max-width: 80vw; padding: 9px 16px; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .3); }
+}
+@media (max-width: 700px) {
+  .panel-close { width: 28px; height: 28px; margin: 12px 20px 0 0; }
+  .hero-top { align-items: flex-end; min-height: 56px; }
+}
+
+/* tablets and narrow windows: the top bar gives way before it can push the page wider than the screen */
+body { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 701px) and (max-width: 1150px) {
+  .topbar { gap: 8px; }
+  .brand { font-size: 0; gap: 0; margin: 0; }
+  #symbol { flex: 0 1 220px; min-width: 110px; }
+  #ind-btn .lbl, #mode.live { display: none; }
+}
+@media (min-width: 701px) and (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr) 64px; }
+  .tf { flex-shrink: 0; }
+  .tf button { padding: 4px 8px; }
+  .quote span { display: none; }
+  .pill { min-width: 0; white-space: nowrap; }
+}
+
 /* Laptops, and Windows set to 125-150% size: everything around the chart is drawn smaller, so the chart
    gets the room. compactScreen in app.js uses the same sizes for the chart's own text. */
 @media (min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px) {
-  body { grid-template-rows: 42px auto minmax(0, 1fr) 50px; }
+  body { grid-template-rows: 42px auto minmax(0, 1fr) 50px; padding: 6px; gap: 6px; }
+  .layout { gap: 6px; }
   .layout { grid-template-columns: 1fr 280px 60px; }
-  .topbar, #standby, .panel, .rail, .tradebar, .draw-bar, .chart-bar { zoom: .8; }
+  .topbar, #standby, .panel, .rail, .tradebar, .draw-bar, .chart-bar, .replay-bar { zoom: .8; }
   .legend { top: 42px; left: 48px; font-size: 11px; }
   .panel, .look-menu { scrollbar-width: thin; }
   .look-menu { transform: scale(.86); transform-origin: top right; }

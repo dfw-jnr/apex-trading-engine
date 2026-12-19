@@ -4,8 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%2336d399'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261219d" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%234c7dff'/></svg>" />
+  <link rel="stylesheet" href="/static/style.css?v=20261219i" />
 </head>
 <body>
   <script>
@@ -24,12 +24,13 @@
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 32 32" width="20" height="20"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>APEX</div>
     <select id="symbol" aria-label="Market"></select>
+    <div class="quote"><b id="q-price">-</b><span id="q-change"></span></div>
     <div class="tf" id="tf" role="group" aria-label="Chart timeframe">
       <button data-tf="5">5m</button><button data-tf="15" class="on">15m</button><button data-tf="30">30m</button><button data-tf="60">1h</button><button data-tf="240">4h</button>
     </div>
     <div class="spacer"></div>
     <button id="ind-btn" class="ghost" title="Indicators" aria-label="Indicators"><i>ƒx</i><span class="lbl"> Indicators</span></button>
-    <button id="theme" class="ghost" title="Colors and light/dark look" aria-label="Colors and light or dark look">🎨</button>
+    <button id="theme" class="ghost" title="Colors and light/dark look" aria-label="Colors and light or dark look"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14c1.3 0 1.7-.9 1.2-1.8-.6-1.200.2-2.200 1.400-2.200H15a2 2 0 0 0 2-2C17 6.500 14 3 10 3z"/><path d="M6.500 10h.01M8 6.800h.01M12 6.800h.01"/></svg></button>
     <div id="mode" class="badge">Demo data</div>
     <div id="signal-pill" class="pill p-hold">HOLD <span>0.00</span></div>
   </header>
@@ -44,8 +45,8 @@
       <div id="chart"></div>
       <div id="replay-bar" class="replay-bar hidden">
         <span class="rb-label">Replay</span>
-        <button id="rb-play" title="Play / pause">▶</button>
-        <button id="rb-step" title="Next bar">⏭</button>
+        <button id="rb-play" title="Play / pause">▶&#xFE0E;</button>
+        <button id="rb-step" title="Next bar">⏭&#xFE0E;</button>
         <select id="rb-speed" aria-label="Speed"><option value="1000">1x</option><option value="400">2x</option><option value="150" selected>5x</option><option value="50">20x</option></select>
         <span id="rb-time"></span>
         <button id="rb-exit" class="ghost">Exit replay</button>
@@ -55,9 +56,11 @@
     <aside class="panel" id="panel">
       <button id="panel-close" class="panel-close" aria-label="Close panel">×</button>
       <div class="panel-body" data-panel="signals">
-        <h2>Signal</h2>
-        <div class="gauge"><div id="gauge-fill"></div><div class="gauge-mid"></div></div>
-        <div class="gauge-scale"><span>Sell</span><span>Hold</span><span>Buy</span></div>
+        <div id="hero" class="hero h-wait">
+          <div class="hero-top"><span><small>APEX signal</small><b id="hero-word">…</b></span><span class="hero-side"><b id="hero-score"></b><small id="hero-note"></small></span></div>
+          <div class="gauge"><div id="gauge-fill"></div><div class="gauge-mid"></div></div>
+          <div class="gauge-scale"><span>Sell</span><span>Hold</span><span>Buy</span></div>
+        </div>
         <div id="ai-box" class="ai-box"></div>
         <div id="tf-scores" class="tf-scores"></div>
         <h3>Indicator votes <small id="vote-count"></small></h3>
@@ -192,6 +195,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261219d" type="module"></script>
+  <script src="/static/app.js?v=20261219i" type="module"></script>
 </body>
 </html>

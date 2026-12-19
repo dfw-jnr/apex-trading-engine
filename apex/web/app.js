@@ -78,8 +78,8 @@ function aggregate(candles, minutes) {
 const chartEl = $("chart");
 const chart = LW.createChart(chartEl, {
   autoSize: true,
-  layout: { background: { color: "#0b0f14" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
-  grid: { vertLines: { color: "#141b24" }, horzLines: { color: "#141b24" } },
+  layout: { background: { color: "#0c1018" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
+  grid: { vertLines: { color: "#161e2a" }, horzLines: { color: "#161e2a" } },
   rightPriceScale: { borderColor: "#232d3a" },
   timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, rightOffset: 30 },
   crosshair: { mode: LW.CrosshairMode.Normal },
@@ -167,14 +167,15 @@ function renderSignals() {
 
   // A marker each time the signal flips into BUY or SELL.
   const out = [];
-  let prev = "HOLD";
+  let prev = "HOLD", named = 0; // arrows close together share one word, so the words never pile up
+  const word = (time, text) => (time - named < 8 * state.displayMin * 60 ? "" : ((named = time), text));
   for (const s of sigs) {
     if (s.signal !== prev && s.signal !== "HOLD") {
       const time = barStart(s.time, bars);
       if (time != null && out.at(-1)?.time !== time) {
         out.push(s.signal === "BUY"
-          ? { time, position: "belowBar", color: cssVar("--up"), shape: "arrowUp", text: "BUY" }
-          : { time, position: "aboveBar", color: cssVar("--down"), shape: "arrowDown", text: "SELL" });
+          ? { time, position: "belowBar", color: cssVar("--up"), shape: "arrowUp", text: word(time, "BUY") }
+          : { time, position: "aboveBar", color: cssVar("--down"), shape: "arrowDown", text: word(time, "SELL") });
       }
     }
     prev = s.signal;
@@ -227,7 +228,7 @@ function applyLook(changes = {}) {
   const up = cssVar("--up"), down = cssVar("--down");
   chart.applyOptions({
     layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--muted"), panes: { separatorColor: cssVar("--line") } },
-    grid: { vertLines: { color: light ? "#f3f4f7" : "#141b24" }, horzLines: { color: light ? "#f3f4f7" : "#141b24" } },
+    grid: { vertLines: { color: light ? "#f3f4f7" : "#161e2a" }, horzLines: { color: light ? "#f3f4f7" : "#161e2a" } },
     rightPriceScale: { borderColor: cssVar("--line") },
     timeScale: { borderColor: cssVar("--line") },
   });
@@ -290,7 +291,7 @@ lookMenu.addEventListener("click", (e) => {
 lookMenu.addEventListener("input", (e) => { const k = e.target.dataset.pick; if (k) applyLook({ [k]: e.target.value, ...(k === "accent" ? {} : { candles: null }) }); });
 $("theme").addEventListener("click", (e) => {
   e.stopPropagation();
-  lookMenu.style.top = `${$("theme").getBoundingClientRect().bottom + 6}px`;
+  lookMenu.style.top = `${document.querySelector(".topbar").getBoundingClientRect().bottom + 6}px`;
   lookMenu.classList.toggle("hidden");
 });
 document.addEventListener("click", (e) => { if (!lookMenu.contains(e.target) && e.target !== $("theme")) lookMenu.classList.add("hidden"); });
@@ -426,7 +427,7 @@ indMenu.addEventListener("change", (e) => {
 $("ind-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   renderIndMenu();
-  indMenu.style.top = `${$("ind-btn").getBoundingClientRect().bottom + 6}px`;
+  indMenu.style.top = `${document.querySelector(".topbar").getBoundingClientRect().bottom + 6}px`;
   indMenu.classList.toggle("hidden");
   lookMenu.classList.add("hidden");
 });
@@ -441,10 +442,10 @@ chartBar.innerHTML = `
     <div class="cb-menu hidden">${[5, 15, 30, 60, 240].map((m) => `<button data-tfmin="${m}">${tfLabel(m)}</button>`).join("")}</div></div>
   <span class="cb-sep"></span>
   <button data-cb="ind" title="Indicators"><i>ƒx</i></button>
-  <button data-cb="undo" title="Undo drawing (Ctrl+Z)">↶</button>
-  <button data-cb="fit" title="Back to the latest candles">⇥</button>
-  <button data-cb="full" title="Full screen">⛶</button>
-  <button data-cb="shot" title="Save a picture of the chart">📷</button>`;
+  <button data-cb="undo" title="Undo drawing (Ctrl+Z)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 3.5 7.5 7 11M4 7.5h7.5a4.5 4.5 0 0 1 0 9H8"/></svg></button>
+  <button data-cb="fit" title="Back to the latest candles"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h10M9.5 6 13.5 10l-4 4M17 4v12"/></svg></button>
+  <button data-cb="full" title="Full screen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
+  <button data-cb="shot" title="Save a picture of the chart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5h3L7.5 4h5L14 6.5h3v10H3z"/><circle cx="10" cy="11" r="3"/></svg></button>`;
 chartEl.parentElement.appendChild(chartBar);
 chartBar.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -566,7 +567,8 @@ async function loadSymbol(symbol) {
   state.symbol = symbol;
   state.analysis = null;
   // The first look at a market can take up to half a minute: say so instead of an empty panel.
-  $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…";
+  $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…"; renderHero(null);
+  $("q-price").textContent = "-"; $("q-change").textContent = "";
   $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
   $("vote-bar").innerHTML = "";
   $("votes").innerHTML = `<p class="muted wide">Working out the signal for ${escapeHtml(symbol)}… Right after APEX starts, the first look at a market can take a few minutes.</p>${'<div class="skeleton"></div>'.repeat(10)}`;
@@ -668,7 +670,7 @@ function renderSignalPanel() {
   const sig = currentSignal();
   if (!sig) {
     // Never leave "Working out the signal" up once the answer is in.
-    $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "-";
+    $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "-"; renderHero(null);
     $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("vote-bar").innerHTML = "";
     $("votes").innerHTML = `<p class="muted wide">No signal yet for the candles on the chart. It appears when the next candle closes.</p>`;
     return;
@@ -676,6 +678,7 @@ function renderSignalPanel() {
   const pill = $("signal-pill");
   pill.className = `pill p-${sig.signal.toLowerCase()}`;
   pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;
+  renderHero(sig);
   $("gauge-fill").style.left = `calc(${((sig.score ?? 0) + 1) * 50}% - 2px)`;
 
   renderAiBox();
@@ -695,6 +698,25 @@ function renderSignalPanel() {
     $("vote-count").textContent = ""; $("vote-bar").innerHTML = "";
     $("votes").innerHTML = `<p class="muted wide">During replay the panel shows the blended score only. Open the Desk for the full breakdown of the current bar.</p>`;
   }
+}
+
+// The price at the top, and its move over the last 24 hours of candles.
+function renderQuote(price, d) {
+  const all = state.candles, from = (all.at(-1)?.time ?? 0) - 86400;
+  const then = all.findLast((c) => c.time <= from);
+  const move = then ? (price / then.close - 1) * 100 : null;
+  $("q-price").textContent = fmt(price, d);
+  $("q-change").textContent = move == null ? "" : `${move >= 0 ? "+" : "−"}${Math.abs(move).toFixed(2)}% 24h`;
+  $("q-change").className = move > 0 ? "pos" : move < 0 ? "neg" : "";
+}
+
+function renderHero(sig) {
+  const score = sig?.score ?? 0, word = sig?.signal ?? "…";
+  $("hero").className = `hero h-${word === "…" ? "wait" : word.toLowerCase()}`;
+  $("hero-word").textContent = word;
+  $("hero-score").textContent = sig ? `${score >= 0 ? "+" : "−"}${Math.abs(score).toFixed(2)}` : "";
+  $("hero-note").textContent = !sig ? "Waiting for the signal" : word !== "HOLD" ? `${Math.abs(score) >= 0.5 ? "Strong" : "Moderate"} ${word.toLowerCase()} score`
+    : Math.abs(score) < 0.1 ? "No clear direction" : `Leaning ${score > 0 ? "up" : "down"}, no trade`;
 }
 
 function renderAiBox() {
@@ -740,7 +762,7 @@ async function runDesk() {
     renderPlan(res);
     $("desk-list").innerHTML = res.opinions.map((o) => `
       <article class="opinion">
-        <header><span>${o.analyst}</span><span class="stance ${o.stance}">${o.stance}</span></header>
+        <header><i class="face ${o.stance}">${o.analyst[0]}</i><span>${o.analyst}</span><span class="stance ${o.stance}">${o.stance}</span></header>
         <p>${o.argument}</p>
         ${o.evidence.length ? `<details><summary>Evidence</summary>${o.evidence.map((e) => `<div>${e}</div>`).join("")}</details>` : ""}
       </article>`).join("");
@@ -1117,7 +1139,7 @@ function drawBoxes() {
     const top = Math.min(y1, y2), h = Math.max(2, Math.abs(y2 - y1)), left = Math.max(0, x);
     if (left >= W) return;
     const far = y2 < y1 ? "far-top" : "far-bottom"; // label at the end away from the entry
-    html.push(`<div class="pbox ${cls} ${far}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
+    html.push(`<div class="pbox ${cls} ${far}${h < 34 ? " slim" : ""}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
   };
   // the latest map's zone
   const m = mapState.items[0];
@@ -1136,8 +1158,11 @@ function drawBoxes() {
   if (t) {
     const x = xOf(t.time);
     const r = Math.abs(t.target - t.entry) / Math.abs(t.entry - t.stop);
-    box(x, yOf(t.entry), yOf(t.stop), "risk", `SL ${f(t.stop)}`);
-    box(x, yOf(t.entry), yOf(t.target), "reward", `TP ${f(t.target)} · ${r.toFixed(1)}R`);
+    // Once profits are protected the stop sits on the winning side: its label moves to the left, away from
+    // the target's, and the reward-to-risk figure no longer means anything.
+    const safe = (t.stop - t.entry) * (t.target - t.entry) > 0;
+    box(x, yOf(t.entry), yOf(t.stop), safe ? "risk safe" : "risk", `SL ${f(t.stop)}${safe ? " · in profit" : ""}`);
+    box(x, yOf(t.entry), yOf(t.target), "reward", `TP ${f(t.target)}${safe ? "" : ` · ${r.toFixed(1)}R`}`);
     const total = mine.reduce((a, p) => a + p.volume / contractSize(p.symbol), 0);
     entry(t, mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`);
   }
@@ -1337,6 +1362,7 @@ function updatePrices() {
   const spread = q && !state.replay ? Math.max(0, q.ask - q.bid) : 0;
   $("bid").textContent = fmt(p, d);
   $("ask").textContent = fmt(p + spread, d);
+  renderQuote(p, d);
   const sig = currentSignal();
   if (sig?.atr && state.config) {
     const mr = { ...state.config.risk, ...(state.analysis?.risk || {}) };

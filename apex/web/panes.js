@@ -17,7 +17,7 @@ const LADDER = { 2: [240, 15], 3: [240, 60, 15], 4: [240, 60, 15, 5] }; // "one 
 const FILL = ["BTCUSD", "NAS100", "XAUUSD", "EURUSD"];
 const KEY = "apex-panes";
 
-export function initPanes({ LW, chart, series, root, main, button, base, api, aggregate, decimals, fmt, tfLabel, current, show, setMin }) {
+export function initPanes({ LW, chart, series, root, main, button, base, api, aggregate, decimals, fmt, tfLabel, current, show, setMin, arranged = () => {} }) {
   const phone = matchMedia("(max-width: 700px)");
   let opt = { layout: "1", active: 0, max: false, cross: true, tf: false, list: [] };
   try { Object.assign(opt, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* keep the defaults */ }
@@ -31,50 +31,105 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
   const head = document.createElement("div");
   head.className = "pane-head";
   main.appendChild(head);
+  const dayMove = (bars) => {
+    const last = bars.at(-1), then = bars.findLast((b) => b.time <= last.time - 86400);
+    return then ? (last.close / then.close - 1) * 100 : null;
+  };
   const headHtml = (symbol, min, bars) => {
-    const last = bars?.at(-1);
-    const then = last && bars.findLast((b) => b.time <= last.time - 86400);
-    const move = then ? (last.close / then.close - 1) * 100 : null;
+    const last = bars?.at(-1), move = last ? dayMove(bars) : null;
     return `<b></b><em>${tfLabel(min)}</em>${last ? `<span>${fmt(last.close, decimals(last.close))}</span>` : ""}${move == null ? "" : `<i class="${move >= 0 ? "pos" : "neg"}">${move >= 0 ? "+" : "−"}${Math.abs(move).toFixed(2)}%</i>`}`;
   };
   const setHead = (el, symbol, min, bars) => { el.innerHTML = headHtml(symbol, min, bars); el.firstElementChild.textContent = symbol.replace("DEMO:", ""); };
 
   // ---------------------------------------------------------------- the crosshair moves on every chart
 
+  // Only the upright time line is shared: every market has its own prices, so a price line copied to
+  // another chart would mean nothing there. The date is only written under the chart the mouse is on.
   let leader = null;
+  function lead(c) {
+    if (leader === c) return;
+    leader = c;
+    for (const o of charts()) {
+      const own = !c || o.chart === c;
+      o.chart.applyOptions({ crosshair: { horzLine: { visible: own, labelVisible: own }, vertLine: { labelVisible: own } } });
+    }
+  }
   const charts = () => [{ chart, series, bars: current().bars, min: current().min }, ...[...lights.values()].map((l) => ({ chart: l.chart, series: l.series, bars: l.bars, min: l.min }))];
   function follow(c) {
     c.subscribeCrosshairMove((p) => {
       if (!opt.cross || count() === 1 || opt.max) return;
-      if (p.sourceEvent && p.time != null) leader = c;
+      if (p.sourceEvent && p.time != null) lead(c);
       else if (p.time != null || leader !== c) return; // moved by us, not by the mouse
       for (const o of charts()) {
         if (o.chart === c) continue;
         const b = p.time == null ? null : o.bars?.findLast((x) => x.time <= p.time);
-        const at = b && p.time < b.time + o.min * 60 ? b : null; // nothing while that market was closed
+        const seen = b && o.chart.timeScale().getVisibleRange();
+        // Nothing while that market was closed, or when that time is off the edge of its chart.
+        const at = seen && p.time < b.time + o.min * 60 && b.time >= seen.from && b.time <= seen.to ? b : null;
         if (at) o.chart.setCrosshairPosition(at.close, at.time, o.series);
         else o.chart.clearCrosshairPosition();
       }
-      if (p.time == null) leader = null;
+      if (p.time == null) lead(null);
     });
   }
   follow(chart);
 
+  // ---------------------------------------------------------------- how many candles a chart shows
+
+  // Every panel starts with as many candles as fit nicely in its width. After a zoom or a drag it keeps
+  // that view, also when the panel changes size or the full chart moves in or out of it.
+  const split = () => count() > 1 && !opt.max;
+  class View {
+    constructor(c, el, len, on = () => true) {
+      Object.assign(this, { c, len, on, want: null });
+      const moved = () => setTimeout(() => { if (on() && this.len()) this.want = this.read(); }, 50);
+      el.addEventListener("wheel", moved, { passive: true });
+      el.addEventListener("pointerdown", (e) => {
+        addEventListener("pointerup", (u) => { if (Math.hypot(u.clientX - e.clientX, u.clientY - e.clientY) > 5) moved(); }, { once: true });
+      });
+      c.timeScale().subscribeSizeChange(() => { if (on()) this.apply(); });
+    }
+    read() {
+      const r = this.c.timeScale().getVisibleLogicalRange();
+      return r && { span: r.to - r.from, right: r.to - (this.len() - 1) };
+    }
+    apply() {
+      this.set();
+      clearTimeout(this.again);
+      this.again = setTimeout(() => { if (this.on()) this.set(); }, 80); // the price scale takes its room a moment later
+    }
+    set() {
+      const n = this.len(), w = this.c.timeScale().width();
+      if (!n || !w) return;
+      const span = Math.round(Math.max(40, Math.min(150, w / 4.5)));
+      const v = this.want || { span, right: Math.max(4, Math.round(span * .07)) };
+      this.c.timeScale().setVisibleLogicalRange({ from: n - 1 + v.right - v.span, to: n - 1 + v.right });
+    }
+  }
+  const mainView = new View(chart, main, () => current().bars.length, split);
+
   // ---------------------------------------------------------------- light charts
 
+  // "Fri 18 Dec 20:45" is too wide for the axis of a small chart. Times are UTC, like the axis.
+  const shortTime = (t, year = false) => {
+    const d = new Date(t * 1000), two = (x) => String(x).padStart(2, "0");
+    return `${d.getUTCDate()} ${d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}${year ? ` ${d.getUTCFullYear()}` : ""} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+  };
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
   const chartLook = () => {
-    const o = chart.options();
+    const o = chart.options(), tag = getComputedStyle(document.documentElement).getPropertyValue("--pane-tag").trim();
     return {
       layout: { ...pick(o.layout, ["background", "textColor", "fontSize"]), attributionLogo: false },
       grid: { vertLines: { color: o.grid.vertLines.color }, horzLines: { color: o.grid.horzLines.color } },
       rightPriceScale: { borderColor: o.rightPriceScale.borderColor }, timeScale: { borderColor: o.timeScale.borderColor },
+      crosshair: tag ? { vertLine: { labelBackgroundColor: tag }, horzLine: { labelBackgroundColor: tag } } : {},
+      localization: { timeFormatter: (t) => shortTime(t) },
     };
   };
   const candleLook = () => pick(series.options(), ["upColor", "downColor", "borderVisible", "borderUpColor", "borderDownColor", "wickUpColor", "wickDownColor"]);
 
   class Light {
-    constructor(cell, symbol, min, rows) {
+    constructor(cell, symbol, min, rows, want = null) {
       Object.assign(this, { cell, symbol, min, rows: rows || [], bars: [], source: null, busy: false, gone: false, next: 0 });
       this.el = document.createElement("section");
       this.el.className = "pane-light";
@@ -85,10 +140,12 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
       const look = chartLook();
       this.chart = LW.createChart(this.el.children[1], {
         autoSize: true, ...look, timeScale: { ...look.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 6 },
-        crosshair: { mode: LW.CrosshairMode.Normal },
+        crosshair: { ...look.crosshair, mode: LW.CrosshairMode.Normal },
       });
       this.series = this.chart.addSeries(LW.CandlestickSeries, candleLook());
       follow(this.chart);
+      this.view = new View(this.chart, this.el, () => this.bars.length);
+      this.view.want = want;
       if (this.rows.length) this.draw(); else this.load();
       this.title();
     }
@@ -116,7 +173,7 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
       this.series.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 1 / 10 ** d } });
       this.series.setData(this.bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
       this.chart.priceScale("right").applyOptions({ autoScale: true });
-      this.chart.timeScale().scrollToRealTime();
+      this.view.apply();
       this.title();
     }
     async poll() {
@@ -143,13 +200,14 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
       } catch { /* next time */ } finally { this.busy = false; }
     }
     to(symbol, min) {
+      this.view.want = null;
       if (symbol !== this.symbol || (min === 5) !== (this.min === 5)) this.rows = [];
       Object.assign(this, { symbol, min, next: 0 });
       this.title();
       if (this.rows.length) this.draw(); else this.series.setData([]);
       this.load();
     }
-    remove() { this.gone = true; this.chart.remove(); this.el.remove(); }
+    remove() { this.gone = true; clearTimeout(this.view.again); this.chart.remove(); this.el.remove(); }
   }
 
   // ---------------------------------------------------------------- which chart is where
@@ -175,7 +233,14 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
     main.dataset.cell = cell;
     main.style.order = cell;
     const room = n > 1 && !max ? 6 : 30; // empty candles on the right: a small chart can't spare many
-    if (chart.options().timeScale.rightOffset !== room) { chart.applyOptions({ timeScale: { rightOffset: room } }); setTimeout(() => chart.timeScale().scrollToPosition(room, false), 150); } // once it has its new size
+    if (chart.options().timeScale.rightOffset !== room) {
+      chart.applyOptions({ timeScale: { rightOffset: room } });
+      setTimeout(() => { // once it has its new size
+        if (split()) { mainView.apply(); return; }
+        chart.timeScale().resetTimeScale();
+        chart.timeScale().scrollToPosition(room, false);
+      }, 150);
+    }
     for (const [i, l] of lights) if (i >= n || i === cell) { l.remove(); lights.delete(i); }
     for (let i = 0; i < n; i++) {
       if (i === cell) continue;
@@ -183,28 +248,43 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
       if (!l) lights.set(i, new Light(i, m.symbol, m.min));
       else if (l.symbol !== m.symbol || l.min !== m.min) l.to(m.symbol, m.min);
     }
+    tight();
+    chart.applyOptions({ localization: { timeFormatter: (t) => shortTime(t, !split()) } });
+    arranged(max ? 1 : n);
     button.classList.toggle("on", n > 1);
     save();
     renderMenu();
     tick();
   }
 
+  // Four charts in a row need room: in a narrow window they become two rows of two.
+  const tight = () => root.classList.toggle("tight", root.clientWidth < 1180);
+  new ResizeObserver(tight).observe(root);
+
   function activate(i) {
     const was = opt.active, now = current(), there = lights.get(i), to = market(i);
     if (i === was || !there) return;
-    const bars = there.bars;
+    const bars = there.bars, hisView = there.view.want, myView = mainView.want;
+    lead(null);
     opt.list[was] = { symbol: now.symbol, min: now.min };
     opt.active = i;
+    there.shown = there.view.read();
     there.remove(); lights.delete(i);
     main.dataset.cell = i; main.style.order = i;
-    lights.set(was, new Light(was, now.symbol, now.min, now.min === 5 ? null : now.rows.slice()));
+    lights.set(was, new Light(was, now.symbol, now.min, now.min === 5 ? null : now.rows.slice(), myView));
     show(to.symbol, to.min);
+    mainView.want = hisView;
     if (bars.length) { // the candles the small chart had, until the full ones are here
       const d = decimals(bars.at(-1).close);
       series.applyOptions({ priceFormat: { type: "price", precision: d, minMove: 1 / 10 ** d } });
       series.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
       chart.priceScale("right").applyOptions({ autoScale: true });
-      chart.timeScale().scrollToRealTime();
+      const { span, right } = there.shown || mainView.want || {};
+      if (span) chart.timeScale().setVisibleLogicalRange({ from: bars.length - 1 + right - span, to: bars.length - 1 + right });
+      const p = document.getElementById("q-price"), q = document.getElementById("q-change"), move = dayMove(bars);
+      p.textContent = fmt(bars.at(-1).close, d);
+      q.textContent = move == null ? "" : `${move >= 0 ? "+" : "−"}${Math.abs(move).toFixed(2)}% 24h`;
+      q.className = move > 0 ? "pos" : move < 0 ? "neg" : "";
     }
     setHead(head, to.symbol, to.min, bars);
     save();
@@ -280,6 +360,8 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
   function changed() { // another market or candle size on the active chart
     const c = current();
     if (!started || !c.symbol) return;
+    const was = opt.list[opt.active];
+    if (was?.symbol !== c.symbol || was?.min !== c.min) mainView.want = null; // another market or candle size starts fresh
     opt.list[opt.active] = { symbol: c.symbol, min: c.min };
     if (opt.tf) opt.list.forEach((x) => { if (x) x.min = c.min; });
     arrange();
@@ -288,12 +370,18 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
     started = true;
     if (!phone.matches && opt.active >= LAYOUTS[opt.layout].n) opt.active = 0;
     opt.list[opt.active] = { symbol, min };
+    look();
     arrange();
   }
-  function look() { for (const l of lights.values()) { l.chart.applyOptions(chartLook()); l.series.applyOptions(candleLook()); } }
+  function fit() { // the page has drawn new candles: true when the view is ours to set
+    if (!split()) return false;
+    mainView.apply();
+    return true;
+  }
+  function look() { chart.applyOptions({ crosshair: chartLook().crosshair }); for (const l of lights.values()) { l.chart.applyOptions(chartLook()); l.series.applyOptions(candleLook()); } }
 
   renderMenu();
   phone.addEventListener("change", () => { if (started) changed(); });
   setInterval(() => { if (!document.hidden) for (const l of lights.values()) l.poll(); }, 3000);
-  return { start, changed, tick, look };
+  return { start, changed, tick, look, fit };
 }

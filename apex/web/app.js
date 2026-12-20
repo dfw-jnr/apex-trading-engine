@@ -142,8 +142,10 @@ function renderChart(fit = false) {
     // A new market (or timeframe): undo any manual zoom or drag of the price axis, which would
     // otherwise keep the old market's price range and leave the chart looking empty.
     chart.priceScale("right").applyOptions({ autoScale: true });
-    chart.timeScale().resetTimeScale();
-    chart.timeScale().scrollToRealTime();
+    if (!panes.fit()) {
+      chart.timeScale().resetTimeScale();
+      chart.timeScale().scrollToRealTime();
+    }
   }
   updatePrices();
 }
@@ -471,10 +473,23 @@ chartBar.addEventListener("click", (e) => {
 });
 document.addEventListener("click", () => chartBar.querySelector(".cb-menu").classList.add("hidden"));
 // One, two, three or four markets on the screen.
+let chartsShown = 1;
 const panes = initPanes({
   LW, chart, series: candleSeries, root: $("panes"), main: chartEl.parentElement, button: $("layout-btn"),
   base: () => BASE_MIN, api, aggregate, decimals, fmt, tfLabel,
   current: () => ({ symbol: state.symbol, min: state.displayMin, rows: state.candles, bars: viewBars() }),
+  // With three or more charts the score pane goes (the score is in the top bar) and so does the side
+  // panel, until it is opened again: the candles need the room.
+  arranged: (n) => {
+    const few = n < 3;
+    if (scoreSeries.options().visible !== few) {
+      scoreSeries.applyOptions({ visible: few });
+      scoreSeries.moveToPane(few ? chart.panes().length : 0);
+      if (few) setTimeout(() => { if (scoreSeries.options().visible) scoreSeries.getPane().setHeight(110); }, 200); // once the chart has its new size
+    }
+    if (!few && chartsShown < 3 && !isPhone()) closePanel();
+    chartsShown = n;
+  },
   setMin: (min) => document.querySelector(`#tf button[data-tf="${min}"]`)?.click(),
   show: (symbol, min) => {
     document.querySelectorAll("#tf button").forEach((b) => b.classList.toggle("on", +b.dataset.tf === min));
@@ -579,6 +594,7 @@ async function refreshQuote(symbol) {
 
 const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5" };
 
+const lastSignal = {}; // what the top bar said for each market this visit
 async function loadSymbol(symbol) {
   exitReplay(false);
   clearPlan();
@@ -588,7 +604,13 @@ async function loadSymbol(symbol) {
   state.analysis = null;
   $("sltp").textContent = "SL / TP from ATR"; // not the last market's distances
   // The first look at a market can take up to half a minute: say so instead of an empty panel.
-  $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…"; renderHero(null);
+  // Until then the top bar shows this market's own last signal, dimmed, and never the last market's prices.
+  const known = lastSignal[symbol];
+  $("signal-pill").className = known ? `${known.className} old` : "pill";
+  $("signal-pill").innerHTML = known ? known.html : "…";
+  renderHero(null);
+  $("bid").textContent = $("ask").textContent = "-";
+  scoreSeries.setData([]); markers.setMarkers([]);
   $("q-price").textContent = "-"; $("q-change").textContent = "";
   $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
   $("vote-bar").innerHTML = "";
@@ -699,6 +721,7 @@ function renderSignalPanel() {
   const pill = $("signal-pill");
   pill.className = `pill p-${sig.signal.toLowerCase()}`;
   pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;
+  if (!state.replay) lastSignal[state.symbol] = { className: pill.className, html: pill.innerHTML };
   renderHero(sig);
   $("gauge-fill").style.left = `calc(${((sig.score ?? 0) + 1) * 50}% - 2px)`;
 

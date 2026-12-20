@@ -77,6 +77,7 @@ label input { display: block; width: 100%; margin-top: 4px; }
 .badge.replay { color: var(--warn); border-color: var(--warn); }
 .pill { font-weight: 700; padding: 6px 12px; border-radius: 999px; min-width: 110px; text-align: center; }
 .pill span { font-weight: 400; opacity: .8; margin-left: 6px; }
+.pill.old { opacity: .55; } /* this market's last signal, while the new one is worked out */
 .pill.p-buy { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
 .pill.p-sell { background: color-mix(in srgb, var(--down) 15%, transparent); color: var(--down); }
 .pill.p-hold { background: var(--surface-2); color: var(--muted); }
@@ -877,6 +878,14 @@ body { grid-template-columns: minmax(0, 1fr); }
   .panes.multi { padding-left: 42px; }
 }
 @media (max-width: 700px) { .panes { position: absolute; inset: 0; } #layout-btn { display: none; } }
+
+/* four in a row that don't fit become two rows of two */
+.panes.multi.tight[data-layout="4c"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+:root { --pane-tag: #3a4a63; } /* behind the time and price at the crosshair, so they stand out from the axis */
+[data-theme="light"] { --pane-tag: #55657d; }
+/* the first time on the axis is often cut in half by the edge: fade it out */
+.pane-chart::after, .panes.multi #chart::after { content: ""; position: absolute; z-index: 3; left: 0; bottom: 1px; width: 42px; height: 22px; pointer-events: none; background: linear-gradient(90deg, var(--bg) 70%, transparent); border-radius: 0 0 0 11px; }
+.panes.multi .pbox.zone-sell span, .panes.multi .pbox.zone-buy span { top: auto; bottom: -15px; } /* clear of the stop loss text */
 
 /* a closed side panel leaves its room to the charts */
 .panel.closed { display: none; }

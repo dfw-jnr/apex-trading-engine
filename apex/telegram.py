@@ -17,6 +17,8 @@ Setup (in .env):
   APEX_TELEGRAM_TOKEN=<the token BotFather gave you>
   APEX_TELEGRAM_CHAT=<chat id, or @channelname>   optional: without it, the chat that last wrote
                                                    to the bot (e.g. "/start") is used and remembered.
+  APEX_TELEGRAM_OWNER=<user id>                   optional: who may ask for /status in a private chat
+                                                   (apex.status_bot); by default the group's creator.
 """
 
 from __future__ import annotations

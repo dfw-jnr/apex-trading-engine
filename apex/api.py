@@ -36,6 +36,7 @@ from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, typical_sp
 from apex.regime import describe as describe_regime
 from apex.risk import LossProtection, PositionSizer
 from apex.signals import VOTES, SignalEngine
+from apex.status_bot import StatusBot, format_status
 from apex.strategy import CHOOSER, NAMES
 from apex.telegram import TelegramSignals
 
@@ -585,6 +586,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     telegram = TelegramSignals(_market_meta, bot_engine, settings.risk, Path(settings.data_dir) / "telegram.json",
                                quote=lambda sym: _quote(sym))  # fmt: skip
 
+    status_bot = StatusBot(lambda: format_status(live.overview(), bot.snapshot(), active.status(), next_open(),
+                                                 list(telegram.state.get("posts", [])), pd.Timestamp.now(tz="UTC")))  # fmt: skip
+    app.config["STATUS_BOT"] = status_bot
+
     @app.post("/api/telegram/test")
     def telegram_test():
         if _who() != owner_email:
@@ -612,7 +617,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     heartbeat.active = active  # only the active laptop books the offline alert
     app.config["HEARTBEAT"] = heartbeat
 
-    for part in (telegram, bots, maps, practice, live):
+    for part in (telegram, status_bot, bots, maps, practice, live):
         part.active = active
     active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload]
 
@@ -630,6 +635,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         active.start()
         heartbeat.start()
         telegram.start()
+        status_bot.start()
         bots.start()
         maps.start()
         practice.start()

@@ -639,7 +639,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .pbox.risk { border-top: 1px solid color-mix(in srgb, var(--risk-ink) 45%, transparent); }
 .pbox.reward { border-bottom: 1px solid color-mix(in srgb, var(--reward-ink) 45%, transparent); }
 @media (min-width: 901px) { /* the top bar already has the candle sizes; full screen hides that bar */
-  .chart-wrap:not(:fullscreen) .cb-tf, .chart-wrap:not(:fullscreen) .cb-sep { display: none; }
+  .panes:not(:fullscreen) .cb-tf, .panes:not(:fullscreen) .cb-sep { display: none; }
 }
 
 /* the desk reads as a conversation: each analyst speaks in a bubble */
@@ -817,7 +817,7 @@ body { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Home fills its whole area: the curve and the trade lists take the room that is left */
-.layout:has(> .home:not(.hidden)) > .chart-wrap { visibility: hidden; } /* the chart's divider used to show through as a grey bar */
+.layout:has(> .home:not(.hidden)) > .panes { visibility: hidden; } /* the chart's divider used to show through as a grey bar */
 @media (min-width: 1001px) {
   .home:not(.hidden) { display: flex; flex-direction: column; }
   .home-grid { flex: 1 0 auto; grid-template-rows: none; grid-auto-rows: 1fr; align-items: stretch; gap: 14px; }
@@ -829,3 +829,55 @@ body { grid-template-columns: minmax(0, 1fr); }
   .home-trades { flex: 1; display: flex; flex-direction: column; }
   .home-trades > div { flex: 1 0 auto; max-height: 60px; align-items: center; }
 }
+
+/* several markets side by side (panes.js) */
+.panes { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.panes > .chart-wrap { grid-area: auto; min-height: 0; }
+.panes:fullscreen { background: var(--shell); padding: 6px; }
+.panes.multi { padding-left: 54px; } /* the drawing tools get a strip of their own */
+.panes.multi[data-layout="2h"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.panes.multi[data-layout="2v"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.panes.multi[data-layout="3"] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.panes.multi[data-layout="3"] > [data-cell="0"] { grid-row: span 2; }
+.panes.multi[data-layout="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.panes.multi[data-layout="4c"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.panes.maxed > .pane-light { display: none; }
+.pane-light { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; }
+.pane-light:hover { border-color: var(--muted); }
+.pane-chart { position: absolute; inset: 0; }
+.panes.multi > .chart-wrap { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.panes.multi > .chart-wrap #chart { inset: 1px; }
+.pane-head { position: absolute; z-index: 5; top: 8px; left: 10px; display: flex; align-items: baseline; gap: 7px; max-width: calc(100% - 76px); overflow: hidden; white-space: nowrap; pointer-events: none; font-size: 12px; text-shadow: 0 0 4px var(--bg), 0 0 4px var(--bg); }
+.pane-head b { font-size: 13px; }
+.pane-head em { font-style: normal; color: var(--muted); background: var(--surface-2); border-radius: 5px; padding: 1px 6px; font-size: 11px; }
+.pane-head i { font-style: normal; font-size: 11px; }
+.pane-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; text-align: center; padding: 10px; color: var(--muted); pointer-events: none; z-index: 4; }
+.chart-wrap > .pane-head { display: none; }
+.panes.multi > .chart-wrap > .pane-head { display: flex; }
+.panes.multi .legend { display: none; }
+.panes.multi .chart-bar { top: auto; bottom: 36px; opacity: 0; transition: opacity .15s; }
+.panes.multi .chart-wrap:hover .chart-bar, .panes.multi .chart-bar:focus-within { opacity: 1; }
+#layout-btn { display: grid; place-items: center; padding: 6px 8px; flex-shrink: 0; }
+#layout-btn.on { border-color: var(--accent); }
+.pm-i { display: grid; gap: 2px; width: 22px; height: 16px; }
+.pm-i s { background: currentColor; opacity: .75; border-radius: 1px; }
+.pm-i[data-layout="2h"] { grid-template-columns: repeat(2, 1fr); }
+.pm-i[data-layout="3"] { grid-template-columns: 3fr 2fr; }
+.pm-i[data-layout="3"] s:first-child { grid-row: span 2; }
+.pm-i[data-layout="4"] { grid-template-columns: repeat(2, 1fr); }
+.pm-i[data-layout="4c"] { grid-template-columns: repeat(4, 1fr); }
+.pm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.pm-grid button { display: grid; justify-items: center; gap: 6px; padding: 10px 4px 8px; font-size: 11px; color: var(--muted); }
+.pm-grid button.on { border-color: var(--accent); color: var(--text); }
+.pm-grid .pm-i { width: 34px; height: 24px; color: var(--accent); }
+.pm-ladder { width: 100%; margin-bottom: 6px; }
+.pane-menu { width: 300px; }
+.pane-menu p { font-size: 11px; margin: 8px 0 0; }
+@media (min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px) {
+  .panes.multi { padding-left: 42px; }
+}
+@media (max-width: 700px) { .panes { position: absolute; inset: 0; } #layout-btn { display: none; } }
+
+/* a closed side panel leaves its room to the charts */
+.panel.closed { display: none; }
+.layout:has(> .panel.closed) > .panes { grid-column: 1 / -2; }

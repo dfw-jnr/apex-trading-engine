@@ -1,4 +1,5 @@
 import { initDrawing } from "/static/draw.js";
+import { initPanes } from "/static/panes.js";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -247,6 +248,7 @@ function applyLook(changes = {}) {
   // On first load the rest of the page isn't set up yet; later changes redraw everything in the new colors.
   try { if (state.candles?.length) renderChart(); drawPositionLines(); } catch { /* still starting up */ }
   renderLookMenu();
+  try { panes.look(); } catch { /* still starting up */ }
 }
 
 const lookMenu = document.createElement("div");
@@ -305,7 +307,7 @@ const displayBars = () => {
   return barsMemo.bars;
 };
 const drawing = initDrawing({
-  chart, series: candleSeries, wrap: chartEl.parentElement, chartEl, bars: displayBars,
+  chart, series: candleSeries, wrap: $("panes"), chartEl, bars: displayBars,
   symbol: () => state.symbol, minutes: () => state.displayMin, toast, decimals,
   onAlert: (p) => { const d = decimals(p); addAlert(state.symbol, +p.toFixed(d)); },
 });
@@ -458,7 +460,7 @@ chartBar.addEventListener("click", (e) => {
   else if (b.dataset.cb === "undo") drawing.undo();
   else if (b.dataset.cb === "fit") { chart.priceScale("right").applyOptions({ autoScale: true }); chart.timeScale().scrollToRealTime(); }
   else if (b.dataset.cb === "full") {
-    const el = chartEl.parentElement;
+    const el = $("panes");
     if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen?.().catch(() => toast("Full screen isn't available here"));
   } else if (b.dataset.cb === "shot") {
     const a = document.createElement("a");
@@ -468,6 +470,23 @@ chartBar.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("click", () => chartBar.querySelector(".cb-menu").classList.add("hidden"));
+// One, two, three or four markets on the screen.
+const panes = initPanes({
+  LW, chart, series: candleSeries, root: $("panes"), main: chartEl.parentElement, button: $("layout-btn"),
+  base: () => BASE_MIN, api, aggregate, decimals, fmt, tfLabel,
+  current: () => ({ symbol: state.symbol, min: state.displayMin, rows: state.candles, bars: viewBars() }),
+  setMin: (min) => document.querySelector(`#tf button[data-tf="${min}"]`)?.click(),
+  show: (symbol, min) => {
+    document.querySelectorAll("#tf button").forEach((b) => b.classList.toggle("on", +b.dataset.tf === min));
+    state.displayMin = min;
+    localStorage.setItem("apex-tf", min);
+    syncChartBar();
+    volumeSeries.setData([]);
+    $("symbol").value = symbol;
+    localStorage.setItem("apex-symbol", symbol);
+    loadSymbol(symbol);
+  },
+});
 function syncChartBar() { $("cb-tf-label").textContent = tfLabel(state.displayMin); }
 
 // ------------------------------------------------------------------ data loading
@@ -565,7 +584,9 @@ async function loadSymbol(symbol) {
   clearPlan();
   stopLive();
   state.symbol = symbol;
+  panes.changed();
   state.analysis = null;
+  $("sltp").textContent = "SL / TP from ATR"; // not the last market's distances
   // The first look at a market can take up to half a minute: say so instead of an empty panel.
   $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "…"; renderHero(null);
   $("q-price").textContent = "-"; $("q-change").textContent = "";
@@ -1354,6 +1375,7 @@ window.addEventListener("storage", (e) => {
 });
 
 function updatePrices() {
+  panes.tick();
   const p = account.price();
   if (!p) return;
   account.mark();
@@ -1522,8 +1544,8 @@ function closePanel() {
 }
 
 function openPanel(name) {
-  // On a phone the panel is a sheet over the chart: tapping the open tab again closes it.
-  if (isPhone() && !$("panel").classList.contains("closed") && document.querySelector(`.rail button.on[data-open="${name}"]`)) {
+  // Clicking the open button again closes its panel, which leaves more room for the charts.
+  if (document.querySelector(`.rail button.on[data-open="${name}"]`)) {
     closePanel();
     return;
   }
@@ -1543,6 +1565,7 @@ document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click
   state.displayMin = +b.dataset.tf;
   localStorage.setItem("apex-tf", state.displayMin);
   syncChartBar();
+  panes.changed();
   if (VIEW_TF[state.displayMin] && !state.replay) loadView().then(() => renderChart(true));
   else renderChart(true);
 }));
@@ -1782,6 +1805,7 @@ $("map-now").addEventListener("click", async () => {
   serverBot.symbols = symbols;
   loadBot();
   setInterval(loadBot, 20_000);
+  panes.start(first, state.displayMin);
   await loadSymbol(first);
   watchOtherMarkets();
   setInterval(watchOtherMarkets, 30_000);

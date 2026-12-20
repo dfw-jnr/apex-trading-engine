@@ -57,7 +57,10 @@ def format_status(accounts: list[dict], bot: dict, active: dict, next_open: pd.T
         out += [f"• {p['symbol']} {p['side']} {p['lots']:g} lots {money(p['pnl'], True)}" for p in held[:15]]
         if len(held) > 15:
             out.append(f"and {len(held) - 15} more")
-    out += ["", f"🤖 Bot {'ON' if bot.get('enabled') else 'OFF'}, {len(bot.get('open') or [])} practice trades open"]
+    out += [
+        "",
+        f"🤖 Bot {'ON' if bot.get('enabled') else 'OFF'}, {len(bot.get('open') or [])} practice trades open",
+    ]
     if (bot.get("protection") or {}).get("halted"):
         out.append("⚠️ Paused by its loss protection")
     if active.get("active"):

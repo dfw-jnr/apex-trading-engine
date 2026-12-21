@@ -36,8 +36,9 @@ from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, chart_only
 from apex.regime import describe as describe_regime
 from apex.risk import LossProtection, PositionSizer
 from apex.signals import VOTES, SignalEngine
+from apex.smart_money import card as smart_card
 from apex.status_bot import StatusBot, format_status
-from apex.strategy import CHOOSER, NAMES
+from apex.strategy import CHOOSER, NAMES, smart_money_may_trade
 from apex.telegram import TelegramSignals
 
 STATIC_DIR = Path(__file__).parent / "web"
@@ -257,10 +258,12 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     # ------------------------------------------------------------------ analysis
 
     def _strategy(symbol: str, df: pd.DataFrame, engine: SignalEngine):
-        sigs, choice, _ = CHOOSER.analyse(df, engine, symbol)
+        sigs, choice, parts = CHOOSER.analyse(df, engine, symbol)
+        smart = smart_card(parts["checks"])
         info = {
             "variant": choice.variant, "name": NAMES[choice.variant], "reason": choice.reason,
             "table": choice.table, "tested_from": choice.tested_from,
+            "smart_money": {**smart, "trades": smart_money_may_trade()} if smart else None,
         }  # fmt: skip
         return sigs, info
 

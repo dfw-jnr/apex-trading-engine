@@ -542,7 +542,14 @@ class LiveAccount:
     def top_tier(t: dict) -> bool:
         return t.get("symbol") in TOP_MARKETS and abs(t.get("score") or 0) >= TOP_CONFIDENCE
 
+    @staticmethod
+    def braked(a: dict, t: dict) -> bool:
+        """Real money sits out a strategy that has been losing on this market (apex.brake)."""
+        return bool(t.get("paused_until")) and a.get("kind") == "real"
+
     def wants(self, a: dict, t: dict) -> bool:
+        if self.braked(a, t):
+            return False
         top = a.get("top_only", a.get("kind") == "real")  # real accounts default to top-tier trades only
         return self.allowed(a) and (not top or self.top_tier(t) or self.crypto(a, t))
 
@@ -569,7 +576,10 @@ class LiveAccount:
         skipped: list = []
         if event == "open":
             for a in todo:
-                if self.allowed(a) and not self.wants(a, t) and t["id"] not in a["tickets"]:
+                if self.allowed(a) and self.braked(a, t) and t["id"] not in a["tickets"]:
+                    self._log(f"{a['login']} {t.get('symbol')}: not copied, {t.get('strategy')} has been losing here. "
+                              f"Real money sits it out until {str(t['paused_until'])[:10]}.")  # fmt: skip
+                elif self.allowed(a) and not self.wants(a, t) and t["id"] not in a["tickets"]:
                     crypto = (
                         f", or crypto at {a.get('crypto_min', CRYPTO_MIN_PCT):g}%+"
                         if a.get("crypto_copy")

@@ -1686,6 +1686,7 @@ function renderBot() {
   const now = new Date(), day = now.getUTCDay(), hour = now.getUTCHours();
   const weekend = (day === 5 && hour >= 21) || day === 6 || (day === 0 && hour < 22);
   const crypto = new Set(serverBot.symbols.filter((m) => m.category === "Crypto").map((m) => m.symbol));
+  $("bot-paused").innerHTML = (s.paused || []).map((p) => `<p class="muted">⏸ ${escapeHtml(p.symbol)}: ${escapeHtml(p.strategy)} has been losing, so real money sits it out until ${new Date(p.until).toLocaleDateString()}. Practice trades continue.</p>`).join("");
   $("bot-status").innerHTML = s.symbols.map((sym) => {
     const m = s.markets[sym] || {};
     const sig = m.signal ?? "-";
@@ -1944,6 +1945,7 @@ function copyRule(a, t) {
   const pct = Math.abs(t.score) * 100;
   const crypto = serverBot.symbols.some((m) => m.symbol === t.symbol && m.category === "Crypto");
   const min = crypto ? a.crypto_min ?? COPY_MIN : COPY_MIN;
+  if (a.kind === "real" && t.paused_until) return { pct, ok: false, why: "this strategy is paused after losing here" };
   if (crypto ? !a.crypto_copy : !COPY_MARKETS.includes(t.symbol)) return { pct, ok: false, why: "not one of your top-tier markets" };
   return { pct, ok: pct >= min, why: pct >= min ? "" : `below your ${min}% rule` };
 }

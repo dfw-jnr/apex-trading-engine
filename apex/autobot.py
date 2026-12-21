@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from apex import brake
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
@@ -219,6 +220,7 @@ class AutoBot:
                 "markets": self.status,
                 "notifications": bool(self.topic()),
                 "protection": self.guard.status(),
+                "paused": brake.paused(self.state["closed"], pd.Timestamp.now(tz="UTC")),
             }
 
     def _close(self, t: dict, price: float, reason: str, when: str | None = None) -> None:
@@ -398,6 +400,9 @@ class AutoBot:
                 "volume": volume, "time": now.isoformat(), "strategy": NAMES[choice.variant],
                 "spread": spread, "usd": usd, "score": None if pd.isna(row["score"]) else round(float(row["score"]), 3),
             }  # fmt: skip
+            until = brake.paused_until(self.state["closed"], symbol, t["strategy"], now)
+            if until is not None:  # practice only: real accounts sit this strategy out for now
+                t["paused_until"] = until.isoformat()
             self.state["open"].append(t)
             self._mirror("open", t)
             self._log(

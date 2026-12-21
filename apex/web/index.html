@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%234c7dff'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261221b" />
+  <link rel="stylesheet" href="/static/style.css?v=20261221c" />
 </head>
 <body>
   <script>
@@ -125,6 +125,7 @@
         <label class="switch-row"><input type="checkbox" id="bot-protect" checked><span>Protect profits: once a trade is 1.5R up, its stop trails 1.5 ATR behind the price (also on your MetaTrader accounts)</span></label>
         <div id="bot-acct" class="metrics"></div>
         <h3>Markets now</h3>
+        <div id="bot-paused"></div>
         <div id="bot-status" class="table"></div>
         <h3>Open positions</h3>
         <div id="bot-positions" class="table"></div>
@@ -210,6 +211,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261221b" type="module"></script>
+  <script src="/static/app.js?v=20261221c" type="module"></script>
 </body>
 </html>

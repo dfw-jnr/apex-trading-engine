@@ -1,10 +1,13 @@
 """Picks, per market, which way of trading actually holds up on bars it has not seen.
 
-Four candidates:
+Five candidates:
 - Rules: the equal-vote indicator score (the original APEX signal)
 - Rules + mood filter: the same, but sitting out sideways and very volatile bars
 - Learning model: the gradient-boosted model's out-of-sample score (apex.ml)
 - Learning model + mood filter
+- Smart-money checklist: BOS, liquidity sweep, FVG and OTE retracement all ticked (apex.smart_money).
+  It is tested and shown next to the others, but may only take charge with APEX_SMART_MONEY_TRADES=1:
+  its signals count as 100%, so they would also be copied to real broker accounts.
 
 Each is backtested on the same unseen bars, with the same costs, stops and fixed risk per trade.
 The plain rules stay in charge unless another candidate clearly does better, so the extra models
@@ -13,6 +16,7 @@ can only be switched on by evidence. Results are cached for a few hours per mark
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -20,25 +24,41 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pandas as pd
 
-from apex import ml, profiles, regime
+from apex import ml, profiles, regime, smart_money
 from apex.backtest import Backtester
 from apex.config import RiskSettings
 from apex.data import resample
 from apex.signals import BUY, HOLD, SELL, SignalEngine
 
 RULES, RULES_FILTERED, MODEL, MODEL_FILTERED = "rules", "rules+mood", "model", "model+mood"
+SMART = "smart"
 NAMES = {
     RULES: "Indicator rules",
     RULES_FILTERED: "Indicator rules + market-mood filter",
     MODEL: "Learning model",
     MODEL_FILTERED: "Learning model + market-mood filter",
+    SMART: "Smart-money checklist (4/4)",
 }
 MODEL_THRESHOLD = 0.2  # P(up) - P(down) needed for a BUY (or below minus this for a SELL)
 MIN_TRADES = 20
 
 
-def signals_for(variant: str, evaluated: pd.DataFrame, regimes: pd.Series, ml_score: pd.Series | None):
+def smart_money_may_trade() -> bool:
+    return os.getenv("APEX_SMART_MONEY_TRADES", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def signals_for(
+    variant: str,
+    evaluated: pd.DataFrame,
+    regimes: pd.Series,
+    ml_score: pd.Series | None,
+    checks: pd.DataFrame | None = None,
+):
     """A copy of SignalEngine.evaluate's output whose score/signal follow `variant`."""
+    if variant == SMART:
+        out = smart_money.smart_signals(evaluated, checks)
+        out["regime"] = regimes.reindex(out.index)
+        return out
     out = evaluated.copy()
     out["rules_score"] = evaluated["score"]
     if variant in (MODEL, MODEL_FILTERED):
@@ -111,25 +131,30 @@ class StrategyChooser:
                 ml_score = ml.FORECASTER.scores(df, engine, symbol, evaluated)
             except Exception:  # a model failure must never take the signals down
                 ml_score = None
-        choice = self.choose(df, engine, symbol, evaluated, regimes, ml_score)
+        checks = smart_money.checklist(base)
+        choice = self.choose(df, engine, symbol, evaluated, regimes, ml_score, checks)
         sigs = profiles.filter_signals(
-            signals_for(choice.variant, evaluated, regimes, ml_score), symbol, engine.timeframes
+            signals_for(choice.variant, evaluated, regimes, ml_score, checks), symbol, engine.timeframes
         )
         sigs["ml_score"] = ml_score.reindex(sigs.index) if ml_score is not None else np.nan
-        return sigs, choice, {"evaluated": evaluated, "regimes": regimes, "ml_score": ml_score}
+        return (
+            sigs,
+            choice,
+            {"evaluated": evaluated, "regimes": regimes, "ml_score": ml_score, "checks": checks},
+        )
 
-    def choose(self, df, engine, symbol, evaluated, regimes, ml_score) -> Choice:
-        key = (symbol, engine.timeframes, engine.threshold)
+    def choose(self, df, engine, symbol, evaluated, regimes, ml_score, checks=None) -> Choice:
+        key = (symbol, engine.timeframes, engine.threshold, smart_money_may_trade())
         with self._lock:
             hit = self._cache.get(key)
         if hit and time.time() - hit.at < self.ttl_seconds:
             return hit
-        choice = self._run(df, engine, evaluated, regimes, ml_score)
+        choice = self._run(df, engine, evaluated, regimes, ml_score, checks)
         with self._lock:
             self._cache[key] = choice
         return choice
 
-    def _run(self, df, engine, evaluated, regimes, ml_score) -> Choice:
+    def _run(self, df, engine, evaluated, regimes, ml_score, checks=None) -> Choice:
         variants = [RULES, RULES_FILTERED]
         if ml_score is not None and ml_score.notna().sum() >= 200:
             variants += [MODEL, MODEL_FILTERED]
@@ -137,6 +162,8 @@ class StrategyChooser:
         else:
             warm = min(200, len(evaluated) // 10)
             start = evaluated.index[warm] if len(evaluated) else None
+        if checks is not None:
+            variants.append(SMART)
         if start is None:
             return Choice(
                 RULES, "Not enough history to compare, using the indicator rules.", [], None, time.time()
@@ -145,7 +172,7 @@ class StrategyChooser:
         bt = self._bt(engine)
         table = []
         for v in variants:
-            sigs = signals_for(v, evaluated, regimes, ml_score)
+            sigs = signals_for(v, evaluated, regimes, ml_score, checks)
             sigs = sigs[sigs.index >= start]
             m = bt.run(part, "X", sigs).metrics()
             table.append({
@@ -162,7 +189,8 @@ class StrategyChooser:
         # Another variant takes over only with a clearly better profit factor and a better return.
         better = [
             r for r in table[1:]
-            if good(r) and (r["profit_factor"] or 0) >= base_pf * 1.1 and r["return_pct"] > base_row["return_pct"]
+            if (r["variant"] != SMART or smart_money_may_trade())
+            and good(r) and (r["profit_factor"] or 0) >= base_pf * 1.1 and r["return_pct"] > base_row["return_pct"]
         ]  # fmt: skip
         if better:
             best = max(better, key=lambda r: (r["profit_factor"], r["return_pct"]))

@@ -61,7 +61,7 @@ def test_chooser_keeps_rules_without_clear_evidence(sample):
     ch = StrategyChooser()
     sigs, choice, _ = ch.analyse(sample, SignalEngine(), "S")
     assert choice.variant in {"rules", "rules+mood", "model", "model+mood"}
-    assert {r["variant"] for r in choice.table} >= {"rules", "rules+mood"}
+    assert {r["variant"] for r in choice.table} >= {"rules", "rules+mood", "smart"}
     assert len(sigs) == len(resample(sample, "15min"))
 
 

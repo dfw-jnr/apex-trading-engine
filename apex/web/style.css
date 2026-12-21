@@ -890,3 +890,18 @@ body { grid-template-columns: minmax(0, 1fr); }
 /* a closed side panel leaves its room to the charts */
 .panel.closed { display: none; }
 .layout:has(> .panel.closed) > .panes { grid-column: 1 / -2; }
+
+/* Smart-money checklist */
+.smart { --tone: var(--muted); margin-top: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.smart.s-buy { --tone: var(--up); border-color: var(--up); }
+.smart.s-sell { --tone: var(--down); border-color: var(--down); }
+.smart-top, .smart-pct, .smart-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.smart-top small { color: var(--muted); }
+.smart-tag { font-size: 12px; font-weight: 700; color: var(--tone); }
+.smart-pct { padding: 4px 0 6px; border-bottom: 1px solid var(--line); }
+.smart-pct b { font-size: 26px; line-height: 1.1; color: var(--tone); }
+.smart-pct span { font-size: 12px; }
+.smart-row { padding: 5px 0 0; font-size: 13px; color: var(--muted); }
+.smart-row.ok { color: inherit; }
+.smart-row.ok b { color: var(--tone); }
+.smart p { margin: 8px 0 0; font-size: 11px; }

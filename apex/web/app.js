@@ -714,6 +714,7 @@ function renderSignalPanel() {
   if (!sig) {
     // Never leave "Working out the signal" up once the answer is in.
     $("signal-pill").className = "pill"; $("signal-pill").innerHTML = "-"; renderHero(null);
+    $("smart-box").innerHTML = "";
     $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("vote-bar").innerHTML = "";
     $("votes").innerHTML = `<p class="muted wide">No signal yet for the candles on the chart. It appears when the next candle closes.</p>`;
     return;
@@ -726,6 +727,7 @@ function renderSignalPanel() {
   $("gauge-fill").style.left = `calc(${((sig.score ?? 0) + 1) * 50}% - 2px)`;
 
   renderAiBox();
+  renderSmartMoney();
   // The detailed breakdown is for the latest bar of the full analysis (live mode).
   const latest = state.replay ? null : state.analysis.latest;
   if (latest) {
@@ -776,6 +778,20 @@ function renderAiBox() {
     next ? `<div><small>${n.blocked ? "News: no new trades now" : "Next big release"}</small>${next.currency} ${next.title}, ${when(next.time)}</div>` : `<div><small>News</small>No high-impact releases in the next 24 hours.</div>`,
   ].join("");
   renderStrategyTable();
+}
+
+// The smart-money checklist: four checks, 25% each, on the newest candle.
+function renderSmartMoney() {
+  const s = state.analysis?.strategy?.smart_money;
+  if (!s || state.replay) { $("smart-box").innerHTML = ""; return; }
+  const cls = s.signal === "BUY" ? "buy" : s.signal === "SELL" ? "sell" : "wait";
+  const tag = s.signal === "BUY" ? "BUY ↑" : s.signal === "SELL" ? "SELL ↓" : s.side ? `${s.side === "BUY" ? "Buy" : "Sell"} side, not ready` : "No setup";
+  $("smart-box").innerHTML = `<div class="smart s-${cls}">
+    <div class="smart-top"><small>Smart-money checklist</small><span class="smart-tag">${tag}</span></div>
+    <div class="smart-pct"><b>${s.pct}%</b><span>${s.met}/${s.total} criteria</span></div>
+    ${s.checks.map((c) => `<div class="smart-row ${c.ok ? "ok" : ""}"><span>${c.name}</span><b aria-label="${c.ok ? "met" : "not met"}">${c.ok ? "✓" : "–"}</b></div>`).join("")}
+    ${s.trades ? "" : `<p class="muted">For your information. The bot does not trade on this checklist.</p>`}
+  </div>`;
 }
 
 function renderStrategyTable() {

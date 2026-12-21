@@ -600,6 +600,7 @@ async function loadSymbol(symbol) {
   clearPlan();
   stopLive();
   state.symbol = symbol;
+  document.body.classList.toggle("chart-only", chartOnly.has(symbol));
   panes.changed();
   state.analysis = null;
   $("sltp").textContent = "SL / TP from ATR"; // not the last market's distances
@@ -662,8 +663,19 @@ function setModeBadge() {
 
 // ------------------------------------------------------------------ analysis + panels
 
+// Markets that are only there to look at (DXY): no signal and no order buttons. The server refuses them too.
+const chartOnly = new Set();
+function showChartOnly() {
+  const only = chartOnly.has(state.symbol);
+  document.body.classList.toggle("chart-only", only);
+  if (!only) return;
+  $("signal-pill").className = "pill"; $("signal-pill").textContent = "Chart only";
+  $("votes").innerHTML = `<p class="muted wide">${escapeHtml(state.symbol)} is here as a chart only. It has no signal and can't be traded.</p>`;
+}
+
 async function analyze(attempt = 1) {
   const symbol = state.symbol;
+  if (chartOnly.has(symbol)) return showChartOnly();
   try {
     // The server already has this market's candles: send only the name (uploading ~6,000 candles from a
     // phone was the slowest part of opening a market).
@@ -797,6 +809,11 @@ const LABELS = {
 const label = (n) => LABELS[n] ?? n;
 
 async function runDesk() {
+  if (chartOnly.has(state.symbol)) {
+    $("desk-verdict").className = "verdict"; $("desk-verdict").innerHTML = ""; $("desk-plan").innerHTML = "";
+    $("desk-list").innerHTML = `<p class="muted">${escapeHtml(state.symbol)} is a chart only, so the desk has nothing to decide.</p>`;
+    return;
+  }
   $("desk-list").innerHTML = `<p class="muted">The analysts are reading the chart...</p>`;
   try {
     const res = await api("/api/desk", { symbol: state.symbol, ...(state.replay ? { candles: state.candles.map(toApi) } : {}), equity: account.equity() });
@@ -950,6 +967,7 @@ const account = {
     if (p && state.symbol && !state.replay) this.prices[state.symbol] = p;
   },
   async trade(side, by = "you") {
+    if (chartOnly.has(state.symbol)) { toast(`${state.symbol} is a chart only. It can't be traded.`); return false; }
     const bid = this.price();
     const sig = currentSignal();
     if (!bid || !sig?.atr) { toast("Waiting for data..."); return false; }
@@ -1642,7 +1660,7 @@ function renderBot() {
   $("bot-protect").checked = s.protect !== false;
   $("bot-protect").disabled = locked;
   const chosen = new Set(s.symbols);
-  const live = serverBot.symbols.filter((m) => !m.symbol.startsWith("DEMO:") && m.category !== "Your files");
+  const live = serverBot.symbols.filter((m) => !m.symbol.startsWith("DEMO:") && m.category !== "Your files" && !m.chart_only);
   $("bot-markets").innerHTML = live.map((m) => `<label title="${m.name}"><input type="checkbox" value="${m.symbol}" ${chosen.has(m.symbol) ? "checked" : ""} ${locked ? "disabled" : ""}/>${m.symbol}</label>`).join("");
   $("bot-risk").disabled = locked;
   $("bot-acct").innerHTML = [["Balance", fmt(s.balance, 2)], ["Equity", fmt(s.equity, 2)],
@@ -1808,6 +1826,7 @@ $("map-now").addEventListener("click", async () => {
     });
   }
   const { symbols } = await api("/api/symbols");
+  for (const s of symbols) if (s.chart_only) chartOnly.add(s.symbol);
   const groups = {};
   for (const s of symbols) (groups[s.category] ??= []).push(s);
   $("symbol").innerHTML = Object.entries(groups).map(([cat, list]) =>
@@ -2058,7 +2077,7 @@ async function loadWatch() {
   const focus = document.activeElement?.dataset?.watch;
   $("watch-list").innerHTML = Object.entries(groups).map(([name, list]) => `<h3>${escapeHtml(name)}</h3>${list.map((m) => {
     const c = m.change_pct, pct = m.score == null ? "" : ` ${Math.round(Math.abs(m.score) * 100)}%`;
-    const sig = !m.open ? '<span class="sig">Closed</span>' : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
+    const sig = !m.open ? '<span class="sig">Closed</span>' : m.chart_only ? '<span class="sig">Chart</span>' : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
     return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b>${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
       <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
   }).join("")}`).join("");

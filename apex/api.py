@@ -32,7 +32,7 @@ from apex.news import GUARD as NEWS
 from apex.overview import Watchlist
 from apex.practice import PracticeBook, account_id
 from apex.profiles import filter_signals, risk_for
-from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, typical_spread
+from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, chart_only, typical_spread
 from apex.regime import describe as describe_regime
 from apex.risk import LossProtection, PositionSizer
 from apex.signals import VOTES, SignalEngine
@@ -270,9 +270,14 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             "blocked": NEWS.to_json(b) if (b := NEWS.blocked(symbol)) else None,
         }
 
+    def _not_chart_only(symbol) -> None:
+        if chart_only(str(symbol or "")):
+            raise ValueError(f"{symbol} is a chart only: it has no signal and can't be traded")
+
     @app.post("/api/analyze")
     def analyze():
         body = request.get_json(silent=True) or {}
+        _not_chart_only(body.get("symbol"))
         symbol, df = _frame(body)
         engine = _engine(body)
         # The same market asked again within the same candle (another device, a refresh): reuse the answer.
@@ -338,6 +343,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.post("/api/desk")
     def desk():
         body = request.get_json(silent=True) or {}
+        _not_chart_only(body.get("symbol"))
         symbol, df = _frame(body)
         engine = _engine(body)
         equity = float(body.get("equity", broker.equity()))
@@ -401,6 +407,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.post("/api/risk/size")
     def risk_size():
         body = request.get_json(silent=True) or {}
+        _not_chart_only(body.get("symbol"))
         equity, entry, stop = float(body["equity"]), float(body["entry"]), float(body["stop"])
         if body.get("symbol"):
             pct = min(
@@ -431,6 +438,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.post("/api/orders")
     def place_order():
         body = request.get_json(silent=True) or {}
+        _not_chart_only(body.get("symbol"))
         ok, why = guard.can_trade(broker.equity())
         if not ok:
             return jsonify(error=f"blocked by loss protection: {why}"), 409
@@ -645,6 +653,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             # model trained). Do that for every market once in the background after a start, so
             # opening one on the phone shows its signal at once.
             for i in market.catalogue():
+                if i.get("chart_only"):
+                    continue
                 try:
                     df, _ = _market_meta(i["symbol"])
                     _analysis(i["symbol"], df, _engine({}))
@@ -671,6 +681,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.post("/api/maps/now")
     def maps_now():
         symbol = (request.get_json(silent=True) or {}).get("symbol", "XAUUSD")
+        _not_chart_only(symbol)
         m = maps.make(symbol)
         if m is None:
             raise ValueError("not enough history to draw a map")
@@ -689,6 +700,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             bad = [s for s in symbols if s not in known]
             if bad:
                 raise ValueError(f"unknown market: {', '.join(bad)}")
+            for s in symbols:
+                _not_chart_only(s)
         return _my_bot().configure(body.get("enabled"), symbols, body.get("risk_pct"), body.get("protect"))
 
     @app.post("/api/bot/positions/<position_id>/close")

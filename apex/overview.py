@@ -64,6 +64,7 @@ class Watchlist:
             s = i["symbol"]
             sig = self.signals.get(s) or {}
             out.append({"symbol": s, "name": i["name"], "category": i["category"], "open": market_open(s),
+                        "chart_only": bool(i.get("chart_only")),
                         "price": None, "change_pct": None, "spark": [], "error": None, **self.rows.get(s, {}),
                         "signal": sig.get("signal"), "score": sig.get("score"), "signal_at": sig.get("at")})  # fmt: skip
         return {"markets": out}
@@ -72,8 +73,11 @@ class Watchlist:
         """Refresh the prices that are due, then at most one old signal."""
         now = time.monotonic() if now is None else now
         frames = {}
+        no_signal = set()
         for i in self.symbols():
             s = i["symbol"]
+            if i.get("chart_only"):
+                no_signal.add(s)
             if now < self._due.get(s, 0):
                 continue
             try:
@@ -84,6 +88,8 @@ class Watchlist:
                 self.rows[s] = {**self.rows.get(s, {}), "error": "no price right now"}
                 self._due[s] = now + FAILED_EVERY
         for s, df in frames.items():
+            if s in no_signal:
+                continue
             sig = self.signals.get(s)
             # A closed market's signal can't change, so the one it has is kept until it opens again.
             old = sig is None or (market_open(s) and time.time() - sig["at"] > SIGNAL_EVERY)

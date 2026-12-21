@@ -21,7 +21,7 @@ FEED = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 CURRENCIES = {
     "XAUUSD": ("USD",), "XAGUSD": ("USD",), "XPTUSD": ("USD",), "USOIL": ("USD",), "UKOIL": ("USD",),
     "NATGAS": ("USD",), "COPPER": ("USD", "CNY"), "US30": ("USD",), "NAS100": ("USD",), "SPX500": ("USD",),
-    "GER40": ("EUR",),
+    "GER40": ("EUR",), "DXY": ("USD",),
 }  # fmt: skip
 
 

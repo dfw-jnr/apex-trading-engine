@@ -890,3 +890,6 @@ body { grid-template-columns: minmax(0, 1fr); }
 /* a closed side panel leaves its room to the charts */
 .panel.closed { display: none; }
 .layout:has(> .panel.closed) > .panes { grid-column: 1 / -2; }
+
+/* A market that is only there to look at (DXY): no signal gauge and no order buttons */
+.chart-only #hero, .chart-only #sell, .chart-only #buy, .chart-only .tradebar .risk, .chart-only .sltp { display: none; }

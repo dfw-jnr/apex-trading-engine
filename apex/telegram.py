@@ -39,6 +39,7 @@ from apex.files import put_in_place
 from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
+from apex.providers import chart_only
 from apex.signals import BUY, SELL
 from apex.strategy import CHOOSER, NAMES
 
@@ -126,7 +127,7 @@ class TelegramSignals:
         return [
             s.strip().upper()
             for s in os.getenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,BTCUSD").split(",")
-            if s.strip()
+            if s.strip() and not chart_only(s)
         ]
 
     def _save(self) -> None:

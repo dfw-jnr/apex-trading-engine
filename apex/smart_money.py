@@ -23,6 +23,7 @@ import pandas as pd
 from apex import indicators as ind
 from apex.signals import BUY, HOLD, SELL
 
+NAME = "Smart-money checklist (4/4)"
 CHECKS = ("bos", "sweep", "fvg", "ote")
 LABELS = {"bos": "BOS", "sweep": "Liquidity Sweep", "fvg": "FVG", "ote": "OTE Retracement"}
 

@@ -45,6 +45,7 @@ from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
 from apex.files import put_in_place  # noqa: E402
 from apex.hours import is_crypto  # noqa: E402
 from apex.overview import results  # noqa: E402
+from apex.smart_money import NAME as CHECKLIST  # noqa: E402
 
 
 def _epoch(when: Any) -> float:
@@ -724,7 +725,8 @@ class LiveAccount:
     def risk_for(self, a: dict, t: dict, m: Any = None) -> tuple[float, str]:
         """Smart risk: the account's risk %, scaled for this trade, never above its cap.
 
-        - Confidence: 50% signal x0.75, 60% x1, 70% x1.25, 80%+ x1.5.
+        - Confidence: 50% signal x0.75, 60% x1, 70% x1.25, 80%+ x1.5. The smart-money checklist is always
+          x1: its 100% means four ticks, not a tested confidence.
         - Market: gold and NAS100 (the markets that held up in 2.5 years of tests) x1, others x0.5.
         - Form: 2 losses in a row x0.5, 3+ x0.25 (recovers after a win).
         """
@@ -733,11 +735,17 @@ class LiveAccount:
             return base, "fixed risk"
         conf = abs(t.get("score") or 0.5)
         c = 0.75 if conf < 0.6 else 1.0 if conf < 0.7 else 1.25 if conf < 0.8 else 1.5
+        checklist = t.get("strategy") == CHECKLIST
+        if checklist:
+            c = 1.0
         mk = 1.0 if t.get("symbol") in TOP_MARKETS else 0.5
         losses, _ = self._streak(m)
         f = 1.0 if losses < 2 else 0.5 if losses == 2 else 0.25
         pct = min(base * c * mk * f, float(a.get("max_risk_pct", 3.0)))
-        parts = [f"{conf * 100:.0f}% signal x{c:g}", "top market" if mk == 1 else "other market x0.5"]
+        parts = [
+            "checklist signal x1" if checklist else f"{conf * 100:.0f}% signal x{c:g}",
+            "top market" if mk == 1 else "other market x0.5",
+        ]
         if f < 1:
             parts.append(f"{losses} losses in a row x{f:g}")
         return pct, ", ".join(parts)

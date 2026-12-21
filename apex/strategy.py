@@ -28,6 +28,7 @@ from apex import ml, profiles, regime, smart_money
 from apex.backtest import Backtester
 from apex.config import RiskSettings
 from apex.data import resample
+from apex.providers import typical_spread
 from apex.signals import BUY, HOLD, SELL, SignalEngine
 
 RULES, RULES_FILTERED, MODEL, MODEL_FILTERED = "rules", "rules+mood", "model", "model+mood"
@@ -37,7 +38,7 @@ NAMES = {
     RULES_FILTERED: "Indicator rules + market-mood filter",
     MODEL: "Learning model",
     MODEL_FILTERED: "Learning model + market-mood filter",
-    SMART: "Smart-money checklist (4/4)",
+    SMART: smart_money.NAME,
 }
 MODEL_THRESHOLD = 0.2  # P(up) - P(down) needed for a BUY (or below minus this for a SELL)
 MIN_TRADES = 20
@@ -149,12 +150,12 @@ class StrategyChooser:
             hit = self._cache.get(key)
         if hit and time.time() - hit.at < self.ttl_seconds:
             return hit
-        choice = self._run(df, engine, evaluated, regimes, ml_score, checks)
+        choice = self._run(df, engine, evaluated, regimes, ml_score, checks, symbol)
         with self._lock:
             self._cache[key] = choice
         return choice
 
-    def _run(self, df, engine, evaluated, regimes, ml_score, checks=None) -> Choice:
+    def _run(self, df, engine, evaluated, regimes, ml_score, checks=None, symbol="") -> Choice:
         variants = [RULES, RULES_FILTERED]
         if ml_score is not None and ml_score.notna().sum() >= 200:
             variants += [MODEL, MODEL_FILTERED]
@@ -174,7 +175,10 @@ class StrategyChooser:
         for v in variants:
             sigs = signals_for(v, evaluated, regimes, ml_score, checks)
             sigs = sigs[sigs.index >= start]
+            if v == SMART:  # it trades often and can reach real accounts: it must win after the spread
+                bt.spread = typical_spread(symbol, float(part["close"].iloc[-1]))
             m = bt.run(part, "X", sigs).metrics()
+            bt.spread = 0.0
             table.append({
                 "variant": v, "name": NAMES[v], "trades": m["trades"], "return_pct": m["total_return_pct"],
                 "profit_factor": m["profit_factor"], "win_rate_pct": m["win_rate_pct"],

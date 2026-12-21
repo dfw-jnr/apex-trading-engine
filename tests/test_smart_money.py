@@ -9,6 +9,7 @@ from apex import strategy
 from apex.api import create_app
 from apex.config import Settings
 from apex.data import generate_sample
+from apex.live import LiveAccount
 from apex.signals import BUY, HOLD, SELL, SignalEngine
 
 # open, high, low, close: a swing low at 98, a sweep of it to 97.5, a gap up through the 101.2 swing high.
@@ -104,3 +105,12 @@ def test_the_page_gets_the_card(tmp_path):
     smart = client.post("/api/analyze", json={"symbol": "MYCSV"}).json["strategy"]["smart_money"]
     assert [c["name"] for c in smart["checks"]] == ["BOS", "Liquidity Sweep", "FVG", "OTE Retracement"]
     assert smart["pct"] == 25 * smart["met"] and smart["trades"] is False
+
+
+def test_real_trades_from_the_checklist_are_not_sized_up(tmp_path, monkeypatch):
+    acc = LiveAccount(tmp_path / "live.json")
+    monkeypatch.setattr(acc, "_streak", lambda m=None: (0, 0.0))
+    a = {"risk_pct": 1.0, "smart": True}
+    t = {"symbol": "XAUUSD", "score": 1.0}
+    assert acc.risk_for(a, {**t, "strategy": sm.NAME})[0] == 1.0
+    assert acc.risk_for(a, {**t, "strategy": strategy.NAMES[strategy.RULES]})[0] == 1.5

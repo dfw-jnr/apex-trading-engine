@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
-import { initPanes } from "/static/panes.js?v=20261223h";
-import { smartMoney } from "/static/smc.js?v=20261223h";
+import { initPanes } from "/static/panes.js?v=20261223i";
+import { smartMoney } from "/static/smc.js?v=20261223i";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -111,20 +111,98 @@ function placeMarks() {
   }
 }
 setInterval(() => { if (!document.hidden) placeMarks(); }, 1000);
-// The same mark drawn onto a downloaded picture of a chart.
-function stampPicture(canvas, ch) {
-  const g = canvas.getContext("2d"), k = canvas.width / (ch.timeScale().width() + ch.priceScale("right").width() || canvas.width);
-  const x = canvas.width - (ch.priceScale("right").width() + 12) * k, y = canvas.height - (ch.timeScale().height() + 12) * k;
+// Copy what's drawn over the chart (the drawings layer, smart-money and trade boxes, their labels) onto a picture.
+async function overlaysOnto(g, root, ox, oy, k) {
+  const base = root.getBoundingClientRect();
   g.save();
-  g.globalAlpha = 0.55;
-  g.fillStyle = cssVar("--text") || "#e6e8e6";
-  g.font = `700 ${Math.round(15 * k)}px Inter, system-ui, sans-serif`;
-  g.textAlign = "right"; g.textBaseline = "bottom";
-  g.fillText("APEX", x, y);
-  const w = g.measureText("APEX").width, s = 14 * k, lx = x - w - s - 5 * k, ly = y - 2 * k;
-  g.beginPath(); g.moveTo(lx + s / 2, ly - s); g.lineTo(lx + s, ly); g.lineTo(lx, ly); g.closePath(); g.fill();
+  g.beginPath(); g.rect(ox, oy, base.width * k, base.height * k); g.clip();
+  const X = (v) => ox + (v - base.left) * k, Y = (v) => oy + (v - base.top) * k;
+  for (const el of root.querySelectorAll(".box-layer *")) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    if (!r.width || !r.height || cs.display === "none" || cs.visibility === "hidden") continue;
+    g.globalAlpha = Number(cs.opacity) || 1;
+    const bg = cs.backgroundColor, bw = parseFloat(cs.borderTopWidth) || 0;
+    if (bg && !/rgba\(.*,\s*0\)$|transparent/.test(bg)) { g.fillStyle = bg; g.fillRect(X(r.left), Y(r.top), r.width * k, r.height * k); }
+    else if (cs.backgroundImage.includes("gradient") && bw) { g.fillStyle = cs.borderTopColor; g.globalAlpha *= 0.14; g.fillRect(X(r.left), Y(r.top), r.width * k, r.height * k); g.globalAlpha = Number(cs.opacity) || 1; }
+    if (bw && cs.borderTopStyle !== "none") {
+      g.strokeStyle = cs.borderTopColor; g.lineWidth = bw * k;
+      g.setLineDash(cs.borderTopStyle === "dashed" ? [4 * k, 3 * k] : cs.borderTopStyle === "dotted" ? [1.5 * k, 2.5 * k] : []);
+      g.strokeRect(X(r.left) + (bw * k) / 2, Y(r.top) + (bw * k) / 2, r.width * k - bw * k, r.height * k - bw * k);
+      g.setLineDash([]);
+    }
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(n);
+      const t = range.getBoundingClientRect();
+      g.font = `${cs.fontWeight} ${parseFloat(cs.fontSize) * k}px ${cs.fontFamily}`;
+      g.fillStyle = cs.color; g.textAlign = "left"; g.textBaseline = "middle";
+      g.fillText(n.textContent.trim(), X(t.left), Y(t.top + t.height / 2));
+    }
+  }
+  g.globalAlpha = 1;
+  for (const svg of root.querySelectorAll("svg.draw-layer")) {
+    const r = svg.getBoundingClientRect();
+    if (!r.width || !svg.childElementCount) continue;
+    const copy = svg.cloneNode(true), from = svg.querySelectorAll("*"), to = copy.querySelectorAll("*");
+    from.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      for (const prop of ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline", "display"]) to[i].style.setProperty(prop, cs.getPropertyValue(prop));
+    });
+    copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    copy.setAttribute("width", r.width); copy.setAttribute("height", r.height);
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+    try { await img.decode(); g.drawImage(img, X(r.left), Y(r.top), r.width * k, r.height * k); } catch { /* skip drawings that can't be copied */ }
+  }
   g.restore();
-  return canvas;
+}
+
+// A downloaded picture of the chart, framed like a shared chart: a title line with the market, timeframe and the
+// last candle's prices, a big faint timeframe and market in the middle, the drawings and boxes, and a footer with
+// the market and time on the left and the APEX logo on the right.
+async function stampPicture(shot) {
+  const k = shot.width / chartEl.clientWidth, pad = 14 * k, foot = 64 * k;
+  const out = document.createElement("canvas");
+  out.width = shot.width + 2 * pad; out.height = shot.height + pad + foot;
+  const g = out.getContext("2d");
+  const bg = cssVar("--surface") || "#1a1f1c", ink = cssVar("--text") || "#e6e8e6", muted = cssVar("--muted") || "#8a948e";
+  const font = (w, s) => `${w} ${Math.round(s * k)}px Inter, system-ui, -apple-system, "Segoe UI", sans-serif`;
+  g.fillStyle = bg; g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(shot, pad, pad);
+  const plotW = chart.timeScale().width() * k, plotH = (chart.panes()[0]?.getHeight() ?? chartEl.clientHeight) * k;
+  // the big faint timeframe and market in the middle
+  g.save(); g.globalAlpha = 0.07; g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = font(700, 84); g.fillText(tfLabel(state.displayMin).replace(/m$/, ""), pad + plotW / 2, pad + plotH / 2 - 44 * k);
+  g.font = font(700, 54); g.fillText(marketName(state.symbol), pad + plotW / 2, pad + plotH / 2 + 30 * k);
+  g.restore();
+  await overlaysOnto(g, chartEl, pad, pad, k);
+  // title line: market · timeframe · APEX   O H L C  change, in the candle colours
+  const bars = viewBars(), b = bars.at(-1), prev = bars.at(-2), so = candleSeries.options();
+  g.save();
+  g.fillStyle = bg; g.globalAlpha = 0.85; g.fillRect(pad, pad, Math.min(plotW, 560 * k), 30 * k); g.globalAlpha = 1;
+  let x = pad + 10 * k;
+  const put = (text, color, w = 500, s = 13) => { g.font = font(w, s); g.fillStyle = color; g.fillText(text, x, pad + 15 * k); x += g.measureText(text).width + 6 * k; };
+  g.textBaseline = "middle"; g.textAlign = "left";
+  put(`${marketName(state.symbol)} · ${tfLabel(state.displayMin).replace(/m$/, "")} · APEX`, ink, 700);
+  if (b) {
+    const d = decimals(b.close), ch = prev ? b.close - prev.close : 0;
+    const tone = b.close >= b.open ? (so.upColor || cssVar("--up")) : (so.downColor === "#4a5550" ? "#8f9b95" : so.downColor || cssVar("--down"));
+    for (const [l, v] of [["O", b.open], ["H", b.high], ["L", b.low], ["C", b.close]]) { put(l, muted); x -= 4 * k; put(fmt(v, d), tone); }
+    put(`${ch >= 0 ? "+" : ""}${fmt(ch, d)} (${ch >= 0 ? "+" : ""}${prev ? ((100 * ch) / prev.close).toFixed(2) : "0.00"}%)`, tone);
+  }
+  g.restore();
+  // footer: market, timeframe and time on the left; the APEX logo, big, on the right
+  const fy = pad + shot.height + foot / 2;
+  const when = new Date().toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", "");
+  g.textBaseline = "middle";
+  g.font = font(600, 15); g.fillStyle = muted; g.textAlign = "left";
+  g.fillText(`${marketName(state.symbol)} · ${tfLabel(state.displayMin)} · ${when}`, pad, fy);
+  g.font = font(800, 32); g.fillStyle = ink; g.textAlign = "right";
+  const right = out.width - pad;
+  g.fillText("APEX", right, fy + 1 * k);
+  const w = g.measureText("APEX").width, s = 28 * k, lx = right - w - s - 10 * k;
+  g.beginPath(); g.moveTo(lx + s / 2, fy - s / 2); g.lineTo(lx + s, fy + s / 2); g.lineTo(lx, fy + s / 2); g.closePath(); g.fill();
+  return out;
 }
 const chart = LW.createChart(chartEl, {
   autoSize: true,
@@ -558,10 +636,12 @@ chartBar.addEventListener("click", (e) => {
     const el = $("panes");
     if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen?.().catch(() => toast("Full screen isn't available here"));
   } else if (b.dataset.cb === "shot") {
-    const a = document.createElement("a");
-    a.href = stampPicture(chart.takeScreenshot(), chart).toDataURL("image/png");
-    a.download = `${state.symbol}-${new Date().toISOString().slice(0, 16).replace(":", "")}.png`;
-    a.click();
+    stampPicture(chart.takeScreenshot()).then((pic) => {
+      const a = document.createElement("a");
+      a.href = pic.toDataURL("image/png");
+      a.download = `${marketName(state.symbol)}-${new Date().toISOString().slice(0, 16).replace(":", "")}.png`;
+      a.click();
+    }).catch((e) => toast(`Couldn't make the picture: ${e.message || e}`));
   }
 });
 document.addEventListener("click", () => chartBar.querySelector(".cb-menu").classList.add("hidden"));

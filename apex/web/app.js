@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
 import { initPanes } from "/static/panes.js";
-import { smartMoney } from "/static/smc.js?v=20261223f";
+import { smartMoney } from "/static/smc.js?v=20261223g";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -240,17 +240,20 @@ function applyLook(changes = {}) {
     const [r, g, b] = (cssVar(`--${k}`).match(/[0-9a-f]{2}/gi) || []).map((x) => (parseInt(x, 16) / 255) ** 2.2);
     root.style.setProperty(`--on-${k}`, 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3 ? "#0b0f14" : "#ffffff");
   }
-  const light = look.theme === "light";
+  const light = look.theme === "light", minimal = look.theme === "minimal";
   const up = cssVar("--up"), down = cssVar("--down");
   chart.applyOptions({
     layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--muted"), panes: { separatorColor: cssVar("--line") } },
-    grid: { vertLines: { color: light ? "#f3f4f7" : "#161e2a" }, horzLines: { color: light ? "#f3f4f7" : "#161e2a" } },
+    grid: { vertLines: { visible: !minimal, color: light ? "#f3f4f7" : "#161e2a" }, horzLines: { visible: !minimal, color: light ? "#f3f4f7" : "#161e2a" } },
     rightPriceScale: { borderColor: cssVar("--line") },
     timeScale: { borderColor: cssVar("--line") },
   });
   // Black/white candles: draw rising candles hollow so they still read on a white chart.
   const hollow = look.up && look.up.toLowerCase() === "#131722";
-  if (look.candles === "classic") {
+  if (minimal && look.candles === "classic") {
+    // Minimal look: quiet candles, off-white up and grey-green down, so drawings and levels stand out.
+    candleSeries.applyOptions({ upColor: "#e6e8e6", downColor: "#4a5550", borderVisible: false, wickUpColor: "#e6e8e6", wickDownColor: "#4a5550" });
+  } else if (look.candles === "classic") {
     // Only the candles change: buy/sell buttons and profit keep their green and red.
     const ink = light ? "#131722" : "#d1d4dc", blue = light ? "#1e3fae" : "#3d6bff";
     candleSeries.applyOptions({ upColor: blue, downColor: cssVar("--bg"), borderVisible: true, borderUpColor: blue, borderDownColor: ink, wickUpColor: ink, wickDownColor: ink });
@@ -276,6 +279,7 @@ function renderLookMenu() {
     <div class="seg lm-theme">
       <button data-theme="light" class="${look.theme === "light" ? "on" : ""}">☀ Light</button>
       <button data-theme="dark" class="${look.theme === "dark" ? "on" : ""}">☾ Dark</button>
+      <button data-theme="minimal" class="${look.theme === "minimal" ? "on" : ""}" title="Near-black, quiet candles, no grid">◐ Minimal</button>
     </div>
     <h4>Candles</h4>
     <div class="lm-candles">${CANDLES.map(([name, u, d]) => u === "classic" ? `
@@ -664,6 +668,7 @@ async function loadSymbol(symbol) {
   $("signal-pill").innerHTML = known ? known.html : "…";
   renderHero(null);
   $("bid").textContent = $("ask").textContent = "-";
+  $("spread").textContent = "";
   scoreSeries.setData([]); markers.setMarkers([]);
   $("q-price").textContent = "-"; $("q-change").textContent = "";
   $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
@@ -1589,6 +1594,7 @@ function updatePrices() {
   const spread = q && !state.replay ? Math.max(0, q.ask - q.bid) : 0;
   $("bid").textContent = fmt(p, d);
   $("ask").textContent = fmt(p + spread, d);
+  $("spread").textContent = `spread ${fmt(spread, d)}`;
   renderQuote(p, d);
   const sig = currentSignal();
   if (sig?.atr && state.config) {
@@ -1786,6 +1792,10 @@ async function tapTrade(side) {
 $("buy").addEventListener("click", () => tapTrade("BUY"));
 $("sell").addEventListener("click", () => tapTrade("SELL"));
 $("risk-up").addEventListener("click", () => ($("risk").value = Math.min(2, +$("risk").value + 0.1).toFixed(1)));
+document.querySelector(".risk-chips")?.addEventListener("click", (e) => {
+  const v = e.target.closest("[data-risk]")?.dataset.risk;
+  if (v) { $("risk").value = v; document.querySelectorAll(".risk-chips button").forEach((b) => b.classList.toggle("on", b.dataset.risk === v)); }
+});
 $("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, +$("risk").value - 0.1).toFixed(1)));
 $("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); });
 $("acct-reset").addEventListener("click", () => account.reset());

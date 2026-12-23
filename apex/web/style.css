@@ -946,3 +946,57 @@ body { grid-template-columns: minmax(0, 1fr); }
 .ind-colors input[type=color]::-webkit-color-swatch { border: none; border-radius: 3px; }
 .ind-row input[type=range] { flex: 1; margin-left: 10px; }
 .ind-reset { margin-top: 10px; width: 100%; }
+
+/* ------------------------------------------------------------------ Minimal look (Look menu → ◐ Minimal) */
+.spread-tag, .risk-chips { display: none; }
+[data-theme="minimal"] {
+  --shell: #0d100e;
+  --bg: #121614;
+  --surface: #1a1f1c;
+  --surface-2: #222824;
+  --line: #2a312d;
+  --text: #e6e8e6;
+  --muted: #8a948e;
+  --up: #5fbf8f;
+  --down: #e07a72;
+  --accent: #c9d1cb;
+  --warn: #e0a84a;
+  --on-accent: #121614;
+  --radius: 12px;
+  color-scheme: dark;
+}
+[data-theme="minimal"] body { gap: 8px; padding: 8px; background: var(--shell); }
+[data-theme="minimal"] .layout { gap: 8px; }
+[data-theme="minimal"] .topbar, [data-theme="minimal"] .chart-wrap, [data-theme="minimal"] .panel,
+[data-theme="minimal"] .rail, [data-theme="minimal"] .tradebar, [data-theme="minimal"] .home {
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+}
+[data-theme="minimal"] .chart-wrap { background: var(--bg); }
+[data-theme="minimal"] .tf { background: transparent; gap: 2px; }
+[data-theme="minimal"] .tf button { border-radius: 999px; border: 0; background: transparent; color: var(--muted); }
+[data-theme="minimal"] .tf button.on { background: var(--surface-2); color: var(--text); box-shadow: none; }
+[data-theme="minimal"] .rail button.on i { background: var(--surface-2); color: var(--text); outline: 1px solid var(--line); }
+/* the trade ticket: two big price tiles with the spread between, risk with quick chips */
+[data-theme="minimal"] .sell, [data-theme="minimal"] .buy { border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); min-width: 150px; text-align: left; padding: 6px 14px; }
+[data-theme="minimal"] .sell { color: var(--down); }
+[data-theme="minimal"] .buy { color: var(--up); }
+[data-theme="minimal"] .sell span, [data-theme="minimal"] .buy span { display: block; font-size: 17px; font-weight: 600; color: var(--text); opacity: 1; }
+[data-theme="minimal"] .sell:hover { border-color: var(--down); filter: none; }
+[data-theme="minimal"] .buy:hover { border-color: var(--up); filter: none; }
+[data-theme="minimal"] .spread-tag { display: inline-block; font-size: 11px; color: var(--muted); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; }
+[data-theme="minimal"] .tradebar > * { order: 9; }
+[data-theme="minimal"] .tradebar > .acct-mini { order: 0; }
+[data-theme="minimal"] #sell { order: 1; }
+[data-theme="minimal"] #spread { order: 2; }
+[data-theme="minimal"] #buy { order: 3; }
+[data-theme="minimal"] .tradebar > .risk { order: 4; margin-left: 8px; }
+[data-theme="minimal"] .risk { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; }
+[data-theme="minimal"] .risk button, [data-theme="minimal"] .risk input { background: transparent; border: 0; }
+[data-theme="minimal"] .risk-chips { display: inline-flex; gap: 4px; margin-left: 6px; }
+[data-theme="minimal"] .risk-chips button { border: 1px solid var(--line) !important; border-radius: 999px; padding: 2px 8px; font-size: 11px; color: var(--muted); }
+[data-theme="minimal"] .risk-chips button.on { background: var(--bg) !important; color: var(--text); }
+[data-theme="minimal"] .pill, [data-theme="minimal"] .badge { border-radius: 999px; }
+@media (max-width: 760px) {
+  [data-theme="minimal"] body { padding: 4px; gap: 4px; }
+  [data-theme="minimal"] .risk-chips, [data-theme="minimal"] .spread-tag { display: none; }
+}

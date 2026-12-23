@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
 import { initPanes } from "/static/panes.js";
-import { smartMoney } from "/static/smc.js?v=20261223d";
+import { smartMoney } from "/static/smc.js?v=20261223e";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -349,6 +349,20 @@ const IND = {
   smc_fvg: { name: "Fair value gaps and IFVGs", group: "Smart money (drawn for you)", color: "#26a69a", smc: true },
   smc_ob: { name: "Order blocks", group: "Smart money (drawn for you)", color: "#ab47bc", smc: true },
 };
+// Colours chosen in the Indicators menu (swatches are colour pickers), kept on this device.
+const SMC_COLORS = {
+  smc_bos: [["bull", "Up", "#26a69a"], ["bear", "Down", "#ef5350"]],
+  smc_liq: [["liq", "Lines", "#f5a623"]],
+  smc_fvg: [["fbull", "Bullish", "#26a69a"], ["fbear", "Bearish", "#ef5350"]],
+  smc_ob: [["obull", "Demand", "#7c9cff"], ["obear", "Supply", "#ce93d8"]],
+};
+const indColors = JSON.parse(localStorage.getItem("apex-ind-colors") || "{}");
+const indColor = (id) => indColors[id] || IND[id]?.color;
+function applySmcColors() {
+  const root = document.documentElement.style;
+  for (const list of Object.values(SMC_COLORS)) for (const [k, , def] of list) root.setProperty(`--smc-${k}`, indColors[`smc:${k}`] || def);
+  root.setProperty("--smc-alpha", `${indColors["smc:alpha"] ?? 16}%`);
+}
 const indOn = new Set(JSON.parse(localStorage.getItem("apex-indicators") || '["volume"]'));
 const indSeries = {}; // id -> [series...]
 const ema = (v, n) => { const k = 2 / (n + 1); const out = []; let e; v.forEach((x, i) => { e = i === 0 ? x : x * k + e * (1 - k); out.push(i >= n - 1 ? e : null); }); return out; };
@@ -406,15 +420,15 @@ function makeSeries(id) {
   const line = (color, extra = {}, pane = 0) => chart.addSeries(LW.LineSeries, { color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, ...extra }, pane);
   if (id === "volume" || spec.smc) return [];
   if (!spec.pane) {
-    if (id === "bb") return [line(spec.color, { lineStyle: LW.LineStyle.Dashed, lineWidth: 1 }), line(spec.color, { lineWidth: 1 }), line(spec.color, { lineWidth: 1 })];
+    if (id === "bb") return [line(indColor(id), { lineStyle: LW.LineStyle.Dashed, lineWidth: 1 }), line(indColor(id), { lineWidth: 1 }), line(indColor(id), { lineWidth: 1 })];
     if (id === "pdhl") return [line(cssVar("--up"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDH" }), line(cssVar("--down"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDL" })];
-    return [line(spec.color, { title: "" })];
+    return [line(indColor(id), { title: "" })];
   }
   const pane = chart.panes().length;
   let out;
   if (id === "macd") out = [chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, title: "MACD" }, pane), line("#2962ff", {}, pane), line("#ff6d00", {}, pane)];
   else if (id === "stoch") out = [line("#2962ff", { title: "Stoch %K", lastValueVisible: true }, pane), line("#ff6d00", {}, pane)];
-  else out = [line(spec.color, { title: spec.name.split(" ")[0], lastValueVisible: true }, pane)];
+  else out = [line(indColor(id), { title: spec.name.split(" ")[0], lastValueVisible: true }, pane)];
   if (id === "rsi" || id === "stoch") for (const lvl of [70, 30].map((v) => (id === "stoch" ? (v === 70 ? 80 : 20) : v))) out[0].createPriceLine({ price: lvl, color: cssVar("--muted"), lineStyle: LW.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
   chart.panes()[pane]?.setHeight(90);
   return out;
@@ -436,9 +450,29 @@ function renderIndMenu() {
   const groups = {};
   for (const [id, s] of Object.entries(IND)) (groups[s.group] ??= []).push([id, s]);
   indMenu.innerHTML = `<div class="lm-row"><b>Indicators</b><button class="lm-x" data-act="close" aria-label="Close">✕</button></div>` +
-    Object.entries(groups).map(([g, list]) => `<h4>${g}</h4>${list.map(([id, s]) => `<label class="ind-row"><input type="checkbox" data-ind="${id}" ${indOn.has(id) ? "checked" : ""}><i style="background:${s.color}"></i>${s.name}</label>`).join("")}`).join("");
+    Object.entries(groups).map(([g, list]) => `<h4>${g}</h4>${list.map(([id, s]) => `<div class="ind-row"><label><input type="checkbox" data-ind="${id}" ${indOn.has(id) ? "checked" : ""}>${s.name}</label><span class="ind-colors">${
+      (SMC_COLORS[id] || [[null, "Colour", indColor(id)]]).map(([k, name, def]) => `<input type="color" title="${name}: tap to change" aria-label="${s.name} ${name} colour" data-color="${k ? `smc:${k}` : id}" value="${k ? indColors[`smc:${k}`] || def : indColor(id)}">`).join("")}</span></div>`).join("")}`).join("") +
+    `<h4>Smart money boxes</h4><label class="ind-row">Fill <input type="range" min="5" max="45" step="1" data-alpha value="${indColors["smc:alpha"] ?? 16}"></label>` +
+    `<button class="ghost ind-reset" data-act="reset-colors">Reset colours</button>`;
 }
-indMenu.addEventListener("click", (e) => { e.stopPropagation(); if (e.target.closest("[data-act=close]")) indMenu.classList.add("hidden"); });
+indMenu.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (e.target.closest("[data-act=close]")) indMenu.classList.add("hidden");
+  if (e.target.closest("[data-act=reset-colors]")) { for (const k of Object.keys(indColors)) delete indColors[k]; saveColors(); renderIndMenu(); }
+});
+function saveColors(id) {
+  localStorage.setItem("apex-ind-colors", JSON.stringify(indColors));
+  applySmcColors();
+  // lines take a new colour by being made again
+  for (const k of id ? [id] : Object.keys(indSeries)) if (indSeries[k] && !IND[k]?.smc) { indSeries[k].forEach((s) => chart.removeSeries(s)); delete indSeries[k]; }
+  renderIndicators();
+  drawBoxes();
+}
+indMenu.addEventListener("input", (e) => {
+  const c = e.target.dataset.color;
+  if (c) { indColors[c] = e.target.value; saveColors(c.startsWith("smc:") ? null : c); }
+  if (e.target.dataset.alpha != null) { indColors["smc:alpha"] = +e.target.value; saveColors(); }
+});
 indMenu.addEventListener("change", (e) => {
   const id = e.target.dataset.ind; if (!id) return;
   if (e.target.checked) indOn.add(id); else indOn.delete(id);
@@ -454,6 +488,7 @@ $("ind-btn").addEventListener("click", (e) => {
   lookMenu.classList.add("hidden");
 });
 document.addEventListener("click", (e) => { if (!indMenu.contains(e.target)) indMenu.classList.add("hidden"); });
+applySmcColors();
 
 // ------------------------------------------------------------------ quick bar on top of the chart
 

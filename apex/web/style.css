@@ -913,23 +913,36 @@ body { grid-template-columns: minmax(0, 1fr); }
 .odds-box b.warn { color: var(--warn, #d9a400); }
 .odds-box .muted { font-size: 11px; }
 
-/* Smart-money drawings (smc.js) */
+/* Smart-money drawings (smc.js): colours come from the Indicators menu (--smc-*) */
 .smc-box { position: absolute; border: 1px solid; border-radius: 2px; }
 .smc-box span { position: absolute; right: 4px; top: 1px; font-size: 9px; font-weight: 600; white-space: nowrap; opacity: .9; }
-.smc-box.fvg.bull { background: rgba(38,166,154,.16); border-color: rgba(38,166,154,.55); color: #26a69a; }
-.smc-box.fvg.bear { background: rgba(239,83,80,.14); border-color: rgba(239,83,80,.55); color: #ef5350; }
-.smc-box.ifvg.bull { background: repeating-linear-gradient(45deg, rgba(38,166,154,.18) 0 4px, transparent 4px 8px); border-color: rgba(38,166,154,.7); border-style: dashed; color: #26a69a; }
-.smc-box.ifvg.bear { background: repeating-linear-gradient(45deg, rgba(239,83,80,.16) 0 4px, transparent 4px 8px); border-color: rgba(239,83,80,.7); border-style: dashed; color: #ef5350; }
-.smc-box.ob.bull { background: rgba(124,156,255,.16); border-color: rgba(124,156,255,.6); color: #7c9cff; }
-.smc-box.ob.bear { background: rgba(171,71,188,.16); border-color: rgba(171,71,188,.6); color: #ce93d8; }
+.smc-box.fvg.bull { --c: var(--smc-fbull, #26a69a); }
+.smc-box.fvg.bear { --c: var(--smc-fbear, #ef5350); }
+.smc-box.ifvg.bull { --c: var(--smc-fbull, #26a69a); }
+.smc-box.ifvg.bear { --c: var(--smc-fbear, #ef5350); }
+.smc-box.ob.bull { --c: var(--smc-obull, #7c9cff); }
+.smc-box.ob.bear { --c: var(--smc-obear, #ce93d8); }
+.smc-box.fvg, .smc-box.ob { background: color-mix(in srgb, var(--c) var(--smc-alpha, 16%), transparent); border-color: color-mix(in srgb, var(--c) 60%, transparent); color: var(--c); }
+.smc-box.ifvg { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--c) var(--smc-alpha, 16%), transparent) 0 4px, transparent 4px 8px); border-color: color-mix(in srgb, var(--c) 70%, transparent); border-style: dashed; color: var(--c); }
 .smc-box.touched { opacity: .5; }
 .smc-line { position: absolute; height: 0; border-top: 1px dashed; }
 .smc-line span { position: absolute; left: 50%; transform: translate(-50%, -100%); font-size: 9px; font-weight: 700; white-space: nowrap; padding: 0 2px; }
-.smc-line.bos.bull { border-color: #26a69a; color: #26a69a; }
-.smc-line.bos.bear { border-color: #ef5350; color: #ef5350; }
-.smc-line.liq, .smc-line.level { border-top-style: dotted; border-color: #f5a623; color: #f5a623; }
+.smc-line.bos.bull { border-color: var(--smc-bull, #26a69a); color: var(--smc-bull, #26a69a); }
+.smc-line.bos.bear { border-color: var(--smc-bear, #ef5350); color: var(--smc-bear, #ef5350); }
+.smc-line.liq, .smc-line.level { border-top-style: dotted; border-color: var(--smc-liq, #f5a623); color: var(--smc-liq, #f5a623); }
 .smc-line.level span, .smc-line.liq span { left: auto; right: 2px; transform: translateY(-100%); }
 .smc-line.swept { opacity: .55; }
-.smc-mark { position: absolute; transform: translate(-50%, -50%); font-size: 9px; font-weight: 700; color: #f5a623; white-space: nowrap; }
+.smc-mark { position: absolute; transform: translate(-50%, -50%); font-size: 9px; font-weight: 700; color: var(--smc-liq, #f5a623); white-space: nowrap; }
 .smc-mark.bull { margin-top: 9px; }
 .smc-mark.bear { margin-top: -9px; }
+
+/* Indicators menu: colour pickers */
+.ind-menu { width: 300px; }
+.ind-row { justify-content: space-between; }
+.ind-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 0; }
+.ind-colors { display: flex; gap: 4px; flex-shrink: 0; }
+.ind-colors input[type=color] { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; cursor: pointer; }
+.ind-colors input[type=color]::-webkit-color-swatch-wrapper { padding: 2px; }
+.ind-colors input[type=color]::-webkit-color-swatch { border: none; border-radius: 3px; }
+.ind-row input[type=range] { flex: 1; margin-left: 10px; }
+.ind-reset { margin-top: 10px; width: 100%; }

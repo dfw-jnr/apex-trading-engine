@@ -1,5 +1,6 @@
 import { initDrawing } from "/static/draw.js";
 import { initPanes } from "/static/panes.js";
+import { smartMoney } from "/static/smc.js?v=20261223d";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -343,6 +344,10 @@ const IND = {
   stoch: { name: "Stochastic (14, 3)", group: "Below the chart", color: "#00897b", pane: true },
   atr: { name: "ATR 14", group: "Below the chart", color: "#ff6d00", pane: true },
   volume: { name: "Volume", group: "Below the chart", color: "#787b86" },
+  smc_bos: { name: "BOS / CHoCH", group: "Smart money (drawn for you)", color: "#7c9cff", smc: true },
+  smc_liq: { name: "Liquidity: EQH/EQL, PDH/PDL, Asia, sweeps", group: "Smart money (drawn for you)", color: "#f5a623", smc: true },
+  smc_fvg: { name: "Fair value gaps and IFVGs", group: "Smart money (drawn for you)", color: "#26a69a", smc: true },
+  smc_ob: { name: "Order blocks", group: "Smart money (drawn for you)", color: "#ab47bc", smc: true },
 };
 const indOn = new Set(JSON.parse(localStorage.getItem("apex-indicators") || '["volume"]'));
 const indSeries = {}; // id -> [series...]
@@ -399,7 +404,7 @@ function rsiLikeAvg(v, n) { const out = []; let a = 0; v.forEach((x, i) => { a =
 function makeSeries(id) {
   const spec = IND[id];
   const line = (color, extra = {}, pane = 0) => chart.addSeries(LW.LineSeries, { color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, ...extra }, pane);
-  if (id === "volume") return [];
+  if (id === "volume" || spec.smc) return [];
   if (!spec.pane) {
     if (id === "bb") return [line(spec.color, { lineStyle: LW.LineStyle.Dashed, lineWidth: 1 }), line(spec.color, { lineWidth: 1 }), line(spec.color, { lineWidth: 1 })];
     if (id === "pdhl") return [line(cssVar("--up"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDH" }), line(cssVar("--down"), { lineStyle: LW.LineStyle.Dotted, lineWidth: 1, title: "PDL" })];
@@ -439,6 +444,7 @@ indMenu.addEventListener("change", (e) => {
   if (e.target.checked) indOn.add(id); else indOn.delete(id);
   localStorage.setItem("apex-indicators", JSON.stringify([...indOn]));
   renderIndicators();
+  drawBoxes();
 });
 $("ind-btn").addEventListener("click", (e) => {
   e.stopPropagation();
@@ -1260,6 +1266,44 @@ function drawPositionLines() {
   drawBoxes();
 }
 
+// Smart-money drawings (smc.js): worked out again only when the candles change, drawn on every frame.
+const SMC_OF = { bos: "smc_bos", liq: "smc_liq", level: "smc_liq", fvg: "smc_fvg", ifvg: "smc_fvg", ob: "smc_ob" };
+let smcCache = { key: "", shapes: null };
+function drawSmartMoney(html, xOf, yOf, W, vb) {
+  if (state.replay && !vb.length) return;
+  if (!["smc_bos", "smc_liq", "smc_fvg", "smc_ob"].some((id) => indOn.has(id)) || vb.length < 30) return;
+  const key = `${state.symbol}|${state.displayMin}|${vb.length}|${vb.at(-1).time}|${vb.at(-1).close}`;
+  if (smcCache.key !== key) {
+    try { smcCache = { key, shapes: smartMoney(vb) }; } catch (e) { console.warn("smart-money drawings", e); smcCache = { key, shapes: null }; }
+  }
+  const s = smcCache.shapes;
+  if (!s) return;
+  const on = (cls) => indOn.has(SMC_OF[cls.split(" ")[0]]);
+  const x = (time) => (time == null ? W : xOf(time));
+  // labels that would sit on top of another one are left off (the shape stays), so the chart stays readable
+  const used = [];
+  const label = (y, text) => { if (used.some((u) => Math.abs(u - y) < 11)) return ""; used.push(y); return `<span>${text}</span>`; };
+  for (const bx of s.boxes) {
+    if (!on(bx.cls)) continue;
+    const x0 = x(bx.t0), x1 = x(bx.t1), y1 = yOf(bx.top), y2 = yOf(bx.bot);
+    if (x0 == null || x1 == null || y1 == null || y2 == null || x0 >= W) continue;
+    const left = Math.max(0, x0);
+    html.push(`<div class="smc-box ${bx.cls}" style="left:${left}px;top:${Math.min(y1, y2)}px;width:${Math.max(2, x1 - left)}px;height:${Math.max(2, Math.abs(y2 - y1))}px">${x1 >= W - 1 ? label(Math.min(y1, y2), bx.label) : `<span>${bx.label}</span>`}</div>`);
+  }
+  for (const ln of s.lines) {
+    if (!on(ln.cls)) continue;
+    const x0 = x(ln.t0), x1 = x(ln.t1), y = yOf(ln.price);
+    if (x0 == null || x1 == null || y == null || x0 >= W || x1 <= 0) continue;
+    const left = Math.max(0, x0);
+    html.push(`<div class="smc-line ${ln.cls}" style="left:${left}px;top:${y}px;width:${Math.max(4, x1 - left)}px">${x1 >= W - 1 ? label(y - 10, ln.label) : `<span>${ln.label}</span>`}</div>`);
+  }
+  if (indOn.has("smc_liq")) for (const m of s.marks) {
+    const mx = xOf(m.t), my = yOf(m.price);
+    if (mx == null || my == null || mx < 0 || mx >= W) continue;
+    html.push(`<div class="smc-mark ${m.dir > 0 ? "bull" : "bear"}" style="left:${mx}px;top:${my}px">${m.label}</div>`);
+  }
+}
+
 const boxLayer = document.createElement("div");
 boxLayer.className = "box-layer";
 chartEl.appendChild(boxLayer);
@@ -1287,6 +1331,7 @@ function drawBoxes() {
     const far = y2 < y1 ? "far-top" : "far-bottom"; // label at the end away from the entry
     html.push(`<div class="pbox ${cls} ${far}${h < 34 ? " slim" : ""}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
   };
+  drawSmartMoney(html, xOf, yOf, W, vb);
   // the latest map's zone
   const m = mapState.items[0];
   if (m && !state.replay && m.symbol === state.symbol) {

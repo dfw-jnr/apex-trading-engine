@@ -912,3 +912,24 @@ body { grid-template-columns: minmax(0, 1fr); }
 /* Odds from past prices: information only */
 .odds-box b.warn { color: var(--warn, #d9a400); }
 .odds-box .muted { font-size: 11px; }
+
+/* Smart-money drawings (smc.js) */
+.smc-box { position: absolute; border: 1px solid; border-radius: 2px; }
+.smc-box span { position: absolute; right: 4px; top: 1px; font-size: 9px; font-weight: 600; white-space: nowrap; opacity: .9; }
+.smc-box.fvg.bull { background: rgba(38,166,154,.16); border-color: rgba(38,166,154,.55); color: #26a69a; }
+.smc-box.fvg.bear { background: rgba(239,83,80,.14); border-color: rgba(239,83,80,.55); color: #ef5350; }
+.smc-box.ifvg.bull { background: repeating-linear-gradient(45deg, rgba(38,166,154,.18) 0 4px, transparent 4px 8px); border-color: rgba(38,166,154,.7); border-style: dashed; color: #26a69a; }
+.smc-box.ifvg.bear { background: repeating-linear-gradient(45deg, rgba(239,83,80,.16) 0 4px, transparent 4px 8px); border-color: rgba(239,83,80,.7); border-style: dashed; color: #ef5350; }
+.smc-box.ob.bull { background: rgba(124,156,255,.16); border-color: rgba(124,156,255,.6); color: #7c9cff; }
+.smc-box.ob.bear { background: rgba(171,71,188,.16); border-color: rgba(171,71,188,.6); color: #ce93d8; }
+.smc-box.touched { opacity: .5; }
+.smc-line { position: absolute; height: 0; border-top: 1px dashed; }
+.smc-line span { position: absolute; left: 50%; transform: translate(-50%, -100%); font-size: 9px; font-weight: 700; white-space: nowrap; padding: 0 2px; }
+.smc-line.bos.bull { border-color: #26a69a; color: #26a69a; }
+.smc-line.bos.bear { border-color: #ef5350; color: #ef5350; }
+.smc-line.liq, .smc-line.level { border-top-style: dotted; border-color: #f5a623; color: #f5a623; }
+.smc-line.level span, .smc-line.liq span { left: auto; right: 2px; transform: translateY(-100%); }
+.smc-line.swept { opacity: .55; }
+.smc-mark { position: absolute; transform: translate(-50%, -50%); font-size: 9px; font-weight: 700; color: #f5a623; white-space: nowrap; }
+.smc-mark.bull { margin-top: 9px; }
+.smc-mark.bear { margin-top: -9px; }

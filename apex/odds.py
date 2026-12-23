@@ -387,9 +387,12 @@ class Odds:
         self._busy: set[str] = set()
         self._lock = threading.Lock()
         self._one = threading.Lock()  # one market at a time: this is heavy work beside a live bot
+        self._asked: dict[str, float] = {}  # when each market was last asked for
+        self.stale_after = 20.0  # a queued market nobody has asked about for this long is skipped
 
     def get(self, symbol: str) -> dict:
         with self._lock:
+            self._asked[symbol] = time.time()
             hit = self._done.get(symbol)
             fresh = hit and time.time() - hit[0] < self.max_age
             if not fresh and symbol not in self._busy:
@@ -404,6 +407,15 @@ class Odds:
     def _work(self, symbol: str) -> None:
         try:
             with self._one:
+                # Flicking through markets queues one job each; only work on the ones still being looked at,
+                # so a queue of old markets can't keep the PC busy (and the page slow) for minutes.
+                with self._lock:
+                    newest = max(self._asked.values(), default=0.0)
+                    seen = self._asked.get(symbol, 0.0)
+                if seen < newest and time.time() - seen > self.stale_after:
+                    with self._lock:
+                        self._busy.discard(symbol)
+                    return
                 df = self._history(symbol)
                 dxy = self._dxy() if self._dxy and symbol == "XAUUSD" else None
                 price = float(df["close"].iloc[-1])

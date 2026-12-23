@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
-import { initPanes } from "/static/panes.js?v=20261223k";
-import { smartMoney } from "/static/smc.js?v=20261223k";
+import { initPanes } from "/static/panes.js?v=20261224a";
+import { smartMoney } from "/static/smc.js?v=20261224a";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -1426,6 +1426,7 @@ function drawPositionLines() {
 // Smart-money drawings (smc.js): worked out again only when the candles change, drawn on every frame.
 const SMC_OF = { bos: "smc_bos", liq: "smc_liq", level: "smc_liq", fvg: "smc_fvg", ifvg: "smc_fvg", ob: "smc_ob" };
 let smcCache = { key: "", shapes: null };
+let smcFault = null;
 function drawSmartMoney(html, xOf, yOf, W, vb) {
   if (state.replay && !vb.length) return;
   if (!["smc_bos", "smc_liq", "smc_fvg", "smc_ob"].some((id) => indOn.has(id)) || vb.length < 30) return;
@@ -1488,7 +1489,10 @@ function drawBoxes() {
     const far = y2 < y1 ? "far-top" : "far-bottom"; // label at the end away from the entry
     html.push(`<div class="pbox ${cls} ${far}${h < 34 ? " slim" : ""}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
   };
-  drawSmartMoney(html, xOf, yOf, W, vb);
+  // A fault in the smart-money drawings must not stop the trade boxes, or repeat four times a second.
+  try { drawSmartMoney(html, xOf, yOf, W, vb); smcFault = null; } catch (e) {
+    if (smcFault !== String(e)) { smcFault = String(e); pageError(e); }
+  }
   // the latest map's zone
   const m = mapState.items[0];
   if (m && !state.replay && m.symbol === state.symbol) {

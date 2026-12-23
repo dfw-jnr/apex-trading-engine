@@ -194,3 +194,15 @@ Charts by [TradingView Lightweight Charts™](https://www.tradingview.com/lightw
 - **Always-on bot** (`apex/autobot.py`): runs inside `apex serve`, trades several markets on paper only, acts on closed candles, watches every stop and target each minute, respects the news guard and loss limits, and keeps its account in `data/bot_account.json`. Set `APEX_NTFY_TOPIC` and subscribe to that topic in the free ntfy app to get a phone notification for every trade.
 
 Install the extras with `pip install -e ".[ml,ai]"` (start.bat does it for you).
+
+## Page check (before putting page changes live)
+
+Start a test copy with no broker on another port, then run:
+
+```
+node tools/pagecheck.mjs http://127.0.0.1:8011/
+```
+
+It opens every look (Light, Dark, Minimal), every chart layout and every candle size at PC and phone size, switches
+markets, indicators and colours, takes a camera picture and reloads. It fails on any page error, a chart with no
+size or no candles, or a camera picture that doesn't come out. It refuses to run against the live APEX on port 8000.

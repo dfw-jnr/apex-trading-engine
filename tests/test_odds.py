@@ -109,3 +109,23 @@ def test_a_stray_candle_off_the_grid_doesnt_break_it():
     odd.index = odd.index + pd.Timedelta("7min")
     r = odds.analyse(pd.concat([df, odd]).sort_index(), spread=0.2)
     assert "similar" in r
+
+
+def test_flicking_through_markets_only_works_on_what_is_still_looked_at():
+    calls = []
+
+    def slow(symbol):
+        calls.append(symbol)
+        time.sleep(0.3)
+        raise RuntimeError("stop here")
+
+    o = odds.Odds(slow, lambda s, p: 0.1, lambda s: 2.0)
+    o.stale_after = 0.1
+    for s in ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]:
+        o.get(s)
+    for _ in range(40):  # keep looking at gold, as the page does
+        time.sleep(0.05)
+        if "error" in o.get("XAUUSD"):
+            break
+    time.sleep(0.4)
+    assert "XAUUSD" in calls and len(calls) <= 2, calls  # the first one may already have started

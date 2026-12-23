@@ -244,14 +244,31 @@ def _model_opinion(row: pd.Series, using_model: bool) -> Opinion | None:
     )  # fmt: skip
 
 
-def _news_opinion(events: list[dict], blocked: dict | None) -> Opinion:
+def _local(t: pd.Timestamp) -> str:
+    """A release time as this PC's clock shows it, with GMT beside it (the broker's server time)."""
+    return f"{t.to_pydatetime().astimezone():%H:%M} ({t.tz_convert('UTC'):%H:%M} GMT)"
+
+
+def _news_opinion(events: list[dict], blocked: dict | None, now: pd.Timestamp | None = None) -> Opinion:
     if blocked:
-        return Opinion(
-            "News", "veto", 1.0,
-            f"{blocked['currency']} {blocked['title']} is due at {blocked['time']:%H:%M} UTC. "
-            "Prices jump around releases like this and stops slip. No new trades from 30 minutes before to 30 after.",
-            [],
-        )  # fmt: skip
+        t = pd.Timestamp(blocked["time"])
+        t = t.tz_localize("UTC") if t.tzinfo is None else t
+        now = pd.Timestamp.now(tz="UTC") if now is None else now
+        mins = round(abs((now - t).total_seconds()) / 60)
+        resume = (t + pd.Timedelta(minutes=30)).to_pydatetime().astimezone()
+        name = f"{blocked['currency']} {blocked['title']}"
+        if now >= t:  # it has already come out: say so, and when trading starts again
+            text = (
+                f"{name} came out at {_local(t)}, {mins} minute{'s' if mins != 1 else ''} ago. "
+                f"Prices are still settling and stops slip. New trades resume at {resume:%H:%M}."
+            )
+        else:
+            text = (
+                f"{name} is due at {_local(t)}, in {mins} minute{'s' if mins != 1 else ''}. "
+                "Prices jump around releases like this and stops slip. "
+                f"No new trades from 30 minutes before to 30 after (until {resume:%H:%M})."
+            )
+        return Opinion("News", "veto", 1.0, text, [])
     if not events:
         return Opinion(
             "News", "approve", 0.0, "No high-impact releases for this market in the next 24 hours.", []
@@ -259,8 +276,8 @@ def _news_opinion(events: list[dict], blocked: dict | None) -> Opinion:
     nxt = events[0]
     return Opinion(
         "News", "approve", 0.0,
-        f"Next high-impact release: {nxt['currency']} {nxt['title']} at {nxt['time']:%a %H:%M} UTC.",
-        [f"{e['currency']} {e['title']}: {e['time']:%a %H:%M} UTC" for e in events[:5]],
+        f"Next high-impact release: {nxt['currency']} {nxt['title']} at {pd.Timestamp(nxt['time']).to_pydatetime().astimezone():%a} {_local(pd.Timestamp(nxt['time']))}.",
+        [f"{e['currency']} {e['title']}: {pd.Timestamp(e['time']).to_pydatetime().astimezone():%a} {_local(pd.Timestamp(e['time']))}" for e in events[:5]],
     )  # fmt: skip
 
 

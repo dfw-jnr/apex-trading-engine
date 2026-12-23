@@ -4,7 +4,7 @@
 // Drawing only: nothing here is a signal and nothing trades on it.
 
 const K = 3; // candles each side of a swing high/low
-const KEEP = { fvg: 4, ifvg: 2, ob: 2, eq: 2, sweep: 4, bos: 5 };
+const KEEP = { fvg: 4, ifvg: 2, ob: 2, eq: 2, sweep: 2, bos: 4 };
 
 function atrOf(b, n = 14) {
   const out = new Array(b.length).fill(null);

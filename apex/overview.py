@@ -67,7 +67,7 @@ class Watchlist:
             s = i["symbol"]
             sig = self.signals.get(s) or {}
             out.append({"symbol": s, "name": i["name"], "category": i["category"], "open": market_open(s),
-                        "chart_only": bool(i.get("chart_only")),
+                        "watch_only": bool(i.get("watch_only")),
                         "price": None, "change_pct": None, "spark": [], "error": None, **self.rows.get(s, {}),
                         "signal": sig.get("signal"), "score": sig.get("score"), "signal_at": sig.get("at")})  # fmt: skip
         return {"markets": out}
@@ -76,11 +76,8 @@ class Watchlist:
         """Refresh the prices that are due, then at most one old signal."""
         now = time.monotonic() if now is None else now
         frames = {}
-        no_signal = set()
         for i in self.symbols():
             s = i["symbol"]
-            if i.get("chart_only"):
-                no_signal.add(s)
             if now < self._due.get(s, 0):
                 continue
             try:
@@ -91,8 +88,6 @@ class Watchlist:
                 self.rows[s] = {**self.rows.get(s, {}), "error": "no price right now"}
                 self._due[s] = now + FAILED_EVERY
         for s, df in frames.items():
-            if s in no_signal:
-                continue
             sig = self.signals.get(s)
             # A closed market's signal can't change, so the one it has is kept until it opens again.
             old = sig is None or (market_open(s) and time.time() - sig["at"] > SIGNAL_EVERY)
@@ -155,3 +150,34 @@ def results(deals: list, magic: int, day0: float) -> dict:
         "apex_trades": sum(t["apex"] for t in closed),
         "apex_result": round(sum(t["pnl"] for t in closed if t["apex"]), 2),
     }  # fmt: skip
+
+
+def dollar_and_gold(gold: pd.DataFrame, dxy: pd.DataFrame, bars: int = 100) -> dict:
+    """The correlation of gold's and the dollar index's hourly moves over the last `bars` hours, the dollar's
+    move over the last 24 hours, and one plain sentence about both. Information, not a signal."""
+    g = gold["close"].resample("1h").last().dropna()
+    d = dxy["close"].resample("1h").last().dropna()
+    both = pd.concat({"gold": g, "dxy": d}, axis=1, join="inner").dropna().iloc[-(bars + 1) :]
+    moves = both.pct_change().dropna()
+    if len(moves) < 20:
+        return {
+            "corr": None,
+            "hours": len(moves),
+            "dxy_24h_pct": None,
+            "text": "Not enough shared hours of gold and DXY prices yet.",
+        }
+    corr = float(moves["gold"].corr(moves["dxy"]))
+    last, day_ago = d.iloc[-1], d[d.index <= d.index[-1] - pd.Timedelta(hours=24)]
+    move = float((last / day_ago.iloc[-1] - 1) * 100) if len(day_ago) else None
+    link = ("moving opposite each other" if corr <= -0.3 else "moving together" if corr >= 0.3
+            else "not clearly linked")  # fmt: skip
+    text = f"Over the last {len(moves)} hours gold and the dollar index were {link} ({corr:+.2f})."
+    if move is not None:
+        way = "up" if move > 0 else "down"
+        text += f" The dollar is {way} {abs(move):.2f}% in 24 hours"
+        if corr <= -0.3:
+            text += ", which has tended to go with gold " + ("falling." if move > 0 else "rising.")
+        else:
+            text += "."
+    return {"corr": round(corr, 2), "hours": len(moves), "dxy_24h_pct": None if move is None else round(move, 2),
+            "text": text}  # fmt: skip

@@ -891,8 +891,8 @@ body { grid-template-columns: minmax(0, 1fr); }
 .panel.closed { display: none; }
 .layout:has(> .panel.closed) > .panes { grid-column: 1 / -2; }
 
-/* A market that is only there to look at (DXY): no signal gauge and no order buttons */
-.chart-only #hero, .chart-only #sell, .chart-only #buy, .chart-only .tradebar .risk, .chart-only .sltp { display: none; }
+/* A market that is only there to watch (DXY): its analysis shows, but no order buttons */
+.watch-only #sell, .watch-only #buy, .watch-only .tradebar .risk, .watch-only .sltp { display: none; }
 
 /* Smart-money checklist */
 .smart { --tone: var(--muted); margin-top: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }

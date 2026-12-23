@@ -32,7 +32,7 @@ from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.practice import settle
 from apex.profiles import risk_for
-from apex.providers import chart_only
+from apex.providers import watch_only
 from apex.risk import LossProtection
 from apex.signals import BUY, SELL, SignalEngine
 from apex.strategy import CHOOSER, NAMES
@@ -140,7 +140,7 @@ class AutoBot:
                     + ("on: stops trail 1.5 ATR behind price once a trade is 1.5R up." if protect else "off.")
                 )
             if symbols is not None:
-                self.state["symbols"] = [s for s in dict.fromkeys(symbols) if s and not chart_only(s)][:12]
+                self.state["symbols"] = [s for s in dict.fromkeys(symbols) if s and not watch_only(s)][:12]
             if risk_pct is not None:
                 self.state["risk_pct"] = max(0.1, min(float(risk_pct), 100 * self.risk.max_risk_per_trade))
             if enabled is not None and enabled != self.state["enabled"]:
@@ -284,7 +284,7 @@ class AutoBot:
         for symbol in symbols:
             try:
                 self._step_symbol(
-                    symbol, now, enabled and symbol in self.state["symbols"] and not chart_only(symbol)
+                    symbol, now, enabled and symbol in self.state["symbols"] and not watch_only(symbol)
                 )
             except Exception as exc:  # noqa: BLE001
                 with self.lock:

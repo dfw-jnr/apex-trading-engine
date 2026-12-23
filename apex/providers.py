@@ -39,7 +39,7 @@ class Instrument:
     name: str
     category: str  # Forex | Commodities | Indices | Crypto
     tickers: dict[str, str] = field(default_factory=dict)  # source -> ticker
-    chart_only: bool = False  # only a chart: no signal, and nothing trades it
+    watch_only: bool = False  # analysed and charted, but never traded (no orders, bot, copying or Telegram)
 
 
 def _fx(pair: str, name: str) -> Instrument:
@@ -90,7 +90,7 @@ CATALOGUE: dict[str, Instrument] = {
         Instrument("NAS100", "Nasdaq 100", "Indices", {"mt5": "NAS100", "yahoo": "NQ=F"}),
         Instrument("SPX500", "S&P 500", "Indices", {"mt5": "SPX500", "yahoo": "ES=F"}),
         Instrument("GER40", "DAX 40", "Indices", {"mt5": "GER40", "yahoo": "^GDAXI"}),
-        Instrument("DXY", "US Dollar Index", "Indices", {"mt5": "DXY", "yahoo": "DX-Y.NYB"}, chart_only=True),
+        Instrument("DXY", "US Dollar Index", "Indices", {"mt5": "DXY", "yahoo": "DX-Y.NYB"}, watch_only=True),
         _crypto("BTC", "Bitcoin"),
         _crypto("ETH", "Ethereum"),
         _crypto("SOL", "Solana"),
@@ -103,10 +103,10 @@ CATALOGUE: dict[str, Instrument] = {
 }
 
 
-def chart_only(symbol: str) -> bool:
-    """A market that is only there to look at (the dollar index): no signals, no orders."""
+def watch_only(symbol: str) -> bool:
+    """A market that is only there to watch (the dollar index): its analysis shows, nothing trades it."""
     inst = CATALOGUE.get(symbol.strip().upper())
-    return inst is not None and inst.chart_only
+    return inst is not None and inst.watch_only
 
 
 # Notes shown in the UI so nobody mistakes a proxy for the exact instrument.
@@ -535,6 +535,6 @@ class MarketData:
     def catalogue() -> list[dict]:
         return [
             {"symbol": i.symbol, "name": i.name, "category": i.category}
-            | ({"chart_only": True} if i.chart_only else {})
+            | ({"watch_only": True} if i.watch_only else {})
             for i in CATALOGUE.values()
         ]

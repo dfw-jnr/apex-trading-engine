@@ -1000,3 +1000,11 @@ body { grid-template-columns: minmax(0, 1fr); }
   [data-theme="minimal"] body { padding: 4px; gap: 4px; }
   [data-theme="minimal"] .risk-chips, [data-theme="minimal"] .spread-tag { display: none; }
 }
+
+/* The APEX mark in each chart's bottom-right corner (placed by markChart in app.js) */
+.pane-chart { position: relative; }
+.apex-mark { position: absolute; right: 70px; bottom: 38px; z-index: 4; pointer-events: none; display: flex; align-items: center; gap: 5px;
+  color: var(--text); opacity: .45; font-weight: 800; font-size: 15px; letter-spacing: .08em; user-select: none; }
+.apex-mark svg { width: 15px; height: 15px; }
+.pane-chart .apex-mark { font-size: 12px; }
+.pane-chart .apex-mark svg { width: 12px; height: 12px; }

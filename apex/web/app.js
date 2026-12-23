@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
-import { initPanes } from "/static/panes.js";
-import { smartMoney } from "/static/smc.js?v=20261223g";
+import { initPanes } from "/static/panes.js?v=20261223h";
+import { smartMoney } from "/static/smc.js?v=20261223h";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -90,6 +90,42 @@ function aggregate(candles, minutes) {
 // ------------------------------------------------------------------ chart
 
 const chartEl = $("chart");
+// The APEX mark in the chart's bottom-right corner (inside the price and time axes), so screenshots of the
+// screen and the camera button's pictures carry it. It never takes clicks.
+const APEX_LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>';
+const marked = [];
+function markChart(container, ch) {
+  const el = document.createElement("div");
+  el.className = "apex-mark";
+  el.innerHTML = `${APEX_LOGO}<span>APEX</span>`;
+  container.appendChild(el);
+  marked.push([el, ch]);
+}
+function placeMarks() {
+  for (const [el, ch] of marked) {
+    if (!el.isConnected) continue;
+    try {
+      el.style.right = `${(ch.priceScale("right").width() || 60) + 10}px`;
+      el.style.bottom = `${(ch.timeScale().height() || 28) + 10}px`;
+    } catch { /* that chart was removed */ }
+  }
+}
+setInterval(() => { if (!document.hidden) placeMarks(); }, 1000);
+// The same mark drawn onto a downloaded picture of a chart.
+function stampPicture(canvas, ch) {
+  const g = canvas.getContext("2d"), k = canvas.width / (ch.timeScale().width() + ch.priceScale("right").width() || canvas.width);
+  const x = canvas.width - (ch.priceScale("right").width() + 12) * k, y = canvas.height - (ch.timeScale().height() + 12) * k;
+  g.save();
+  g.globalAlpha = 0.55;
+  g.fillStyle = cssVar("--text") || "#e6e8e6";
+  g.font = `700 ${Math.round(15 * k)}px Inter, system-ui, sans-serif`;
+  g.textAlign = "right"; g.textBaseline = "bottom";
+  g.fillText("APEX", x, y);
+  const w = g.measureText("APEX").width, s = 14 * k, lx = x - w - s - 5 * k, ly = y - 2 * k;
+  g.beginPath(); g.moveTo(lx + s / 2, ly - s); g.lineTo(lx + s, ly); g.lineTo(lx, ly); g.closePath(); g.fill();
+  g.restore();
+  return canvas;
+}
 const chart = LW.createChart(chartEl, {
   autoSize: true,
   layout: { background: { color: "#0c1018" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
@@ -523,7 +559,7 @@ chartBar.addEventListener("click", (e) => {
     if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen?.().catch(() => toast("Full screen isn't available here"));
   } else if (b.dataset.cb === "shot") {
     const a = document.createElement("a");
-    a.href = chart.takeScreenshot().toDataURL("image/png");
+    a.href = stampPicture(chart.takeScreenshot(), chart).toDataURL("image/png");
     a.download = `${state.symbol}-${new Date().toISOString().slice(0, 16).replace(":", "")}.png`;
     a.click();
   }
@@ -531,8 +567,9 @@ chartBar.addEventListener("click", (e) => {
 document.addEventListener("click", () => chartBar.querySelector(".cb-menu").classList.add("hidden"));
 // One, two, three or four markets on the screen.
 let chartsShown = 1;
+markChart(chartEl.parentElement, chart);
 const panes = initPanes({
-  LW, chart, series: candleSeries, root: $("panes"), main: chartEl.parentElement, button: $("layout-btn"),
+  mark: markChart, LW, chart, series: candleSeries, root: $("panes"), main: chartEl.parentElement, button: $("layout-btn"),
   base: () => BASE_MIN, api, aggregate, decimals, fmt, tfLabel,
   current: () => ({ symbol: state.symbol, min: state.displayMin, rows: state.candles, bars: viewBars() }),
   // With three or more charts the score pane goes (the score is in the top bar) and so does the side

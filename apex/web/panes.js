@@ -17,7 +17,7 @@ const LADDER = { 2: [240, 15], 3: [240, 60, 15], 4: [240, 60, 15, 5] }; // "one 
 const FILL = ["BTCUSD", "NAS100", "XAUUSD", "EURUSD"];
 const KEY = "apex-panes";
 
-export function initPanes({ LW, chart, series, root, main, button, base, api, aggregate, decimals, fmt, tfLabel, current, show, setMin, arranged = () => {} }) {
+export function initPanes({ mark, LW, chart, series, root, main, button, base, api, aggregate, decimals, fmt, tfLabel, current, show, setMin, arranged = () => {} }) {
   const phone = matchMedia("(max-width: 700px)");
   let opt = { layout: "1", active: 0, max: false, cross: true, tf: false, list: [] };
   try { Object.assign(opt, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* keep the defaults */ }
@@ -143,6 +143,7 @@ export function initPanes({ LW, chart, series, root, main, button, base, api, ag
         crosshair: { ...look.crosshair, mode: LW.CrosshairMode.Normal },
       });
       this.series = this.chart.addSeries(LW.CandlestickSeries, candleLook());
+      mark?.(this.el.children[1], this.chart);
       follow(this.chart);
       this.view = new View(this.chart, this.el, () => this.bars.length);
       this.view.want = want;

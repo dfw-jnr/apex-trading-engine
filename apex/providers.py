@@ -416,6 +416,19 @@ class MarketData:
     _cache: dict[str, tuple[float, pd.DataFrame, dict]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
+    def history(self, symbol: str, bars: int = 40000) -> pd.DataFrame:
+        """A long stretch of past candles for the odds (apex.odds): ~40,000 from MetaTrader when it is
+        the source, otherwise the usual candles. Not cached here: the odds keep their own answers."""
+        inst = CATALOGUE.get(symbol)
+        if inst is None:
+            raise KeyError(symbol)
+        if "mt5" in self.sources_for(inst) and "mt5" in inst.tickers:
+            try:
+                return fetch_mt5(inst.tickers["mt5"], bars=bars, interval=self.interval)
+            except ProviderError as exc:
+                log.warning("long history from mt5 for %s failed, using the usual candles: %s", symbol, exc)
+        return self.fetch(symbol)[0]
+
     def sources_for(self, inst: Instrument) -> list[str]:
         order = []
         if self.data_source == "mt5":

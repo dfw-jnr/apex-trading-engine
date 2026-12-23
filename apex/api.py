@@ -30,6 +30,7 @@ from apex.live import LiveAccount
 from apex.maps import MapBook
 from apex.money import Fx, contract_size, quote_currency
 from apex.news import GUARD as NEWS
+from apex.odds import Odds
 from apex.overview import Watchlist, dollar_and_gold
 from apex.practice import PracticeBook, account_id
 from apex.profiles import filter_signals, risk_for
@@ -377,6 +378,26 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         if watch_only(symbol):  # the analysts' view only: no trade plan to accept
             out.pop("plan", None)
         return out
+
+    def _history(symbol: str) -> pd.DataFrame:
+        if symbol in DEMO_MARKETS or symbol not in {i["symbol"] for i in market.catalogue()}:
+            return _market(symbol)
+        return market.history(symbol)
+
+    odds = Odds(
+        _history,
+        typical_spread,
+        lambda s: risk_for(settings.risk, s).stop_atr_multiple,
+        dxy=lambda: _history("DXY"),
+    )
+
+    @app.get("/api/odds")
+    def market_odds():
+        """Honest odds from past prices for one market (apex.odds). Information only: never traded on."""
+        symbol = request.args.get("symbol") or _symbols()[0]
+        if symbol not in {i["symbol"] for i in market.catalogue()} and symbol not in DEMO_MARKETS:
+            return jsonify(error=f"unknown market {symbol}"), 404
+        return odds.get(symbol)
 
     @app.get("/api/correlation")
     def correlation():

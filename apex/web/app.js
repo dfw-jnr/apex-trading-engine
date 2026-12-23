@@ -691,9 +691,63 @@ async function loadDollarGold() {
   } catch { box.innerHTML = ""; }
 }
 
+// Honest odds from past prices (apex.odds): information only, never traded on. The server works them
+// out in the background, so the first ask may just say it's working; ask again shortly after.
+let oddsTimer = null;
+async function loadOdds() {
+  const symbol = state.symbol, box = $("odds-box");
+  clearTimeout(oddsTimer);
+  try {
+    const o = await api(`/api/odds?symbol=${encodeURIComponent(symbol)}`, null, 1);
+    if (state.symbol !== symbol) return;
+    if (o.working || o.updating) oddsTimer = setTimeout(() => { if (state.symbol === symbol) loadOdds(); }, 25000);
+    if (o.working) { box.innerHTML = '<div><small>Odds from past prices</small><span class="muted">Working them out from past prices…</span></div>'; return; }
+    if (o.error) { box.innerHTML = `<div><small>Odds from past prices</small><span class="muted">${escapeHtml(o.error)}</span></div>`; return; }
+    box.innerHTML = oddsHtml(o, symbol);
+  } catch { box.innerHTML = ""; }
+}
+
+function oddsHtml(o, symbol) {
+  const pct = (v) => (v == null ? "–" : `${v}%`);
+  const tone = (v, usual) => (v == null || usual == null ? "" : v >= usual + 5 ? "pos" : v <= usual - 5 ? "neg" : "");
+  const low = (x) => (x.low_confidence ? ' <span class="muted">(few cases: low confidence)</span>' : "");
+  const d = decimals(state.candles?.at(-1)?.close ?? 1000);
+  const parts = [];
+  const s = o.similar;
+  if (s) {
+    parts.push(`<div><small>Similar setups before</small>${escapeHtml(s.setup)}.<br>` +
+      `It happened <b>${s.n}</b> times. A BUY reached +2R first <b class="${tone(s.buy_pct, s.usual_buy_pct)}">${pct(s.buy_pct)}</b> of the time (usual ${pct(s.usual_buy_pct)}), ` +
+      `a SELL <b class="${tone(s.sell_pct, s.usual_sell_pct)}">${pct(s.sell_pct)}</b> (usual ${pct(s.usual_sell_pct)}).${low(s)}</div>`);
+  }
+  const m = o.model;
+  if (m?.available) {
+    const rec = (r) => r.n ? `when it said ${r.said}%+ it came true ${r.came_true}% (${r.n} times)` : `it never said ${r.said}%+`;
+    const b = m.big_move;
+    parts.push(`<div><small>AI model (all technical analysis)</small>` +
+      `BUY reaching +2R: <b class="${tone(m.buy.pct, m.buy.usual_pct)}">${m.buy.pct}%</b> (usual ${m.buy.usual_pct}%) · SELL: <b class="${tone(m.sell.pct, m.sell.usual_pct)}">${m.sell.pct}%</b> (usual ${m.sell.usual_pct}%)<br>` +
+      `<span class="muted">Its record on ${m.checked_on.toLocaleString()} candles it never learned from: BUY ${rec(m.buy.record.at(-1))}; SELL ${rec(m.sell.record.at(-1))}.</span><br>` +
+      `${b.flag ? '<b class="warn">Big move likely in the next 4 hours</b>' : "No big move expected in the next 4 hours"} ` +
+      `<span class="muted">(${b.pct}%, usual ${b.usual_pct}%; ${rec(b.record[0])})</span></div>`);
+  }
+  const L = o.levels;
+  if (L && (L.pdh || L.pdl || L.text)) {
+    const lv = (name, x) => !x ? "" : x.already ? `${name}: already passed today.` :
+      `${name} (${x.atr_away} ATR away): reached before 21:00 GMT <b>${pct(x.pct)}</b> of the time from this far with this long left (${x.n} times).${low(x)}`;
+    parts.push(`<div><small>Yesterday's high and low</small>${L.text ? escapeHtml(L.text) : [lv("High", L.pdh), lv("Low", L.pdl)].filter(Boolean).join("<br>")}</div>`);
+  }
+  const R = o.range;
+  if (R && (R["4h"] || R.day)) {
+    const r = (name, x) => x ? `${name}: usually about ${x.usual.toFixed(d)} from high to low, 8 in 10 under ${x.high.toFixed(d)}` : "";
+    parts.push(`<div><small>Expected range</small>${[r("Next 4 hours", R["4h"]), r("Next day", R.day)].filter(Boolean).join("<br>")}</div>`);
+  }
+  parts.push(`<div class="muted">From ${o.candles.toLocaleString()} past 15-minute candles since ${escapeHtml(o.since)}. ${escapeHtml(o.risk_note)} Odds, not a forecast: the bot doesn't use them.${o.updating ? " Updating…" : ""}</div>`);
+  return parts.join("");
+}
+
 async function analyze(attempt = 1) {
   const symbol = state.symbol;
   loadDollarGold();
+  loadOdds();
   try {
     // The server already has this market's candles: send only the name (uploading ~6,000 candles from a
     // phone was the slowest part of opening a market).

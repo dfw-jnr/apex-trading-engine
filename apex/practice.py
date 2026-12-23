@@ -15,13 +15,13 @@ import json
 import logging
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 import pandas as pd
 
+from apex import ntfy
 from apex.data import resample
-from apex.files import put_in_place
+from apex.files import put_in_place, read_json
 
 log = logging.getLogger("apex.practice")
 KEYS = ("balance", "open", "closed", "prices", "alerts", "ntfy")
@@ -33,14 +33,7 @@ def account_id(email: str | None) -> str:
 
 
 def notify(topic: str | None, msg: str, title: str = "APEX") -> None:
-    if not topic:
-        return
-    try:
-        req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=msg.encode(), method="POST",
-                                     headers={"Title": title, "Tags": "chart_with_upwards_trend"})  # fmt: skip
-        urllib.request.urlopen(req, timeout=10).close()  # noqa: S310 (fixed https host)
-    except Exception:  # noqa: BLE001 - a failed notification must not stop anything
-        log.warning("notification failed", exc_info=True)
+    ntfy.post(topic, msg, title=title)  # never raises: a failed notification must not stop anything
 
 
 def same_feed(t: dict, bars: pd.DataFrame, rule_sec: int = 900) -> bool:
@@ -133,10 +126,8 @@ class PracticeBook:
 
     @staticmethod
     def read_path(path: Path) -> dict:
-        try:
-            return json.loads(path.read_text())
-        except (OSError, ValueError):
-            return {"rev": 0}
+        doc = read_json(path, None)
+        return doc if isinstance(doc, dict) else {"rev": 0}
 
     def read(self, email: str | None) -> dict:
         with self.lock:

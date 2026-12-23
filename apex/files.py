@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import shutil
 import time
 from pathlib import Path
+
+log = logging.getLogger("apex.files")
 
 
 def put_in_place(tmp: Path, path: Path, tries: int = 8) -> None:
@@ -20,3 +25,36 @@ def put_in_place(tmp: Path, path: Path, tries: int = 8) -> None:
             if i == tries - 1:
                 raise
             time.sleep(0.05 * 2**i if i < 5 else 1.0)
+
+
+def read_json(path: Path, default, tries: int = 8):
+    """A saved state file, read safely.
+
+    - No file yet: `default` (a fresh start).
+    - Locked for a moment (OneDrive syncing it, Windows refuses the read): tried again for about 4 seconds.
+    - Broken (half written, a sync conflict) or still unreadable: a copy is kept beside it as
+      <name>.bad-<time> before `default` is used. Starting fresh used to happen silently and the next save
+      then overwrote the real file: the bot's balance and trades, the Telegram record of what was posted
+      and the broker accounts' links to their trades would all be gone.
+    """
+    path = Path(path)
+    for i in range(tries):
+        if not path.exists():
+            return default
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if i < tries - 1:
+                time.sleep(0.05 * 2**i if i < 5 else 1.0)
+                continue
+            why = "still locked by another program"
+        except (OSError, ValueError) as e:
+            why = f"unreadable ({type(e).__name__}: {e})"
+        keep = path.with_name(f"{path.name}.bad-{time.strftime('%Y%m%d-%H%M%S')}")
+        try:
+            shutil.copy2(path, keep)
+            log.error("%s is %s; kept a copy as %s and started from a fresh one", path.name, why, keep.name)
+        except OSError:
+            log.error("%s is %s and couldn't be copied aside; starting from a fresh one", path.name, why)
+        return default
+    return default

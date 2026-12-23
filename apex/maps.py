@@ -21,7 +21,7 @@ import pandas as pd
 
 from apex import indicators as ind
 from apex.data import resample
-from apex.files import put_in_place
+from apex.files import put_in_place, read_json
 from apex.hours import market_open
 
 log = logging.getLogger("apex.maps")
@@ -189,10 +189,8 @@ class MapBook:
         self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
 
     def _load(self) -> list[dict]:
-        try:
-            return json.loads(self.path.read_text())
-        except (OSError, ValueError):
-            return []
+        doc = read_json(self.path, [])
+        return doc if isinstance(doc, list) else []
 
     def reload(self) -> None:
         with self.lock:

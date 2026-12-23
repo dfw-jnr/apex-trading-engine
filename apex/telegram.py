@@ -35,7 +35,7 @@ import pandas as pd
 
 from apex.checks import pips, stale_reason, unit
 from apex.data import resample
-from apex.files import put_in_place
+from apex.files import put_in_place, read_json
 from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
@@ -106,10 +106,8 @@ class TelegramSignals:
         self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
 
     def _load(self) -> dict:
-        try:
-            return json.loads(self.path.read_text())
-        except (OSError, ValueError):
-            return {"sent": {}, "chat": None}
+        doc = read_json(self.path, None)
+        return doc if isinstance(doc, dict) else {"sent": {}, "chat": None}
 
     def reload(self) -> None:
         self.state = self._load()

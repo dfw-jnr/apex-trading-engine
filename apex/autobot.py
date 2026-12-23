@@ -17,18 +17,17 @@ import json
 import logging
 import threading
 import time
-import urllib.request
 import uuid
 from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
 
-from apex import brake
+from apex import brake, ntfy
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
-from apex.files import put_in_place
+from apex.files import put_in_place, read_json
 from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.practice import settle
@@ -96,10 +95,9 @@ class AutoBot:
     # ---------------------------------------------------------------- persistence
 
     def _load(self) -> dict:
-        try:
-            return {**DEFAULT_STATE, **json.loads(self.path.read_text())}
-        except (OSError, ValueError):
-            return json.loads(json.dumps(DEFAULT_STATE))
+        doc = read_json(self.path, None)
+        fresh = json.loads(json.dumps(DEFAULT_STATE))
+        return {**fresh, **doc} if isinstance(doc, dict) else fresh
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -118,17 +116,7 @@ class AutoBot:
         return self.notify_topic() if callable(self.notify_topic) else self.notify_topic
 
     def _notify(self, msg: str) -> None:
-        topic = self.topic()
-        if not topic:
-            return
-        try:
-            req = urllib.request.Request(
-                f"https://ntfy.sh/{topic}", data=msg.encode(), method="POST",
-                headers={"Title": "APEX bot", "Tags": "chart_with_upwards_trend"},
-            )  # fmt: skip
-            urllib.request.urlopen(req, timeout=10).close()  # noqa: S310 (fixed https host)
-        except Exception:  # noqa: BLE001 - a failed notification must not stop trading
-            log.warning("notification failed", exc_info=True)
+        ntfy.post(self.topic(), msg, title="APEX bot")  # never raises: a lost alert must not stop trading
 
     # ---------------------------------------------------------------- control
 
@@ -470,7 +458,10 @@ class BotBook:
     def start(self) -> None:
         def run():
             while not self._stop.is_set():
-                self.step()
+                try:
+                    self.step()
+                except Exception:  # noqa: BLE001 - the thread must outlive any bad round
+                    log.exception("bots round failed")
                 self._stop.wait(self.interval)
 
         threading.Thread(target=run, name="apex-bots", daemon=True).start()

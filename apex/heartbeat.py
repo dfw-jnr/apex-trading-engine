@@ -31,6 +31,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from apex import ntfy
+
 log = logging.getLogger("apex.heartbeat")
 NTFY = "https://ntfy.sh"
 
@@ -59,7 +61,7 @@ class Heartbeat:
         try:
             doc = json.loads(self.path.read_text())
             return doc if isinstance(doc, dict) else {}
-        except (OSError, ValueError):
+        except (OSError, ValueError):  # only alert bookkeeping: a fresh start is harmless
             return {}
 
     @property
@@ -86,8 +88,12 @@ class Heartbeat:
                           headers={"Title": "APEX back online", "Tags": "white_check_mark"})  # fmt: skip
                 self.state["back_sent"] = True  # said once, also when the booking below is refused
                 self._save()
-            except Exception:  # noqa: BLE001
-                log.warning("back-online message failed", exc_info=True)
+            except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    raise  # ntfy's daily limit: tick() waits longer and longer
+                log.warning("back-online message failed: ntfy answered %s", e.code)
+            except Exception as e:  # noqa: BLE001
+                log.warning("back-online message failed: %s", e)
         if self.healthy:
             ok, why = self.healthy()
             if not ok:
@@ -133,14 +139,17 @@ class Heartbeat:
             self.refused = 0
         except urllib.error.HTTPError as e:
             if e.code != 429:
-                log.warning("heartbeat failed", exc_info=True)
+                log.warning("heartbeat failed: ntfy answered %s", e.code)
                 return self.every
             self.refused += 1
             wait = min(self.every * 2**self.refused, 7200.0)
-            log.warning("ntfy takes no more messages for now; next try in %.0f minutes", wait / 60)
+            ntfy.refused()  # the trade alerts share the same daily limit: they pause too
+            log.warning(
+                "ntfy takes no more messages for now; next offline-alert booking in %.0f minutes", wait / 60
+            )
             return wait
-        except Exception:  # noqa: BLE001 - a missed beat only risks a false alarm
-            log.warning("heartbeat failed", exc_info=True)
+        except Exception as e:  # noqa: BLE001 - a missed beat only risks a false alarm
+            log.warning("heartbeat failed: %s", e)
         return self.every
 
     def start(self) -> None:

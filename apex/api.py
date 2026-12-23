@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from flask import Flask, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
+from werkzeug.exceptions import HTTPException
 
 from apex import __version__, ai_analyst, money
 from apex.active import ActiveLock
@@ -144,6 +145,13 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.errorhandler(ProviderError)
     def _upstream(exc):
         return jsonify(error=str(exc)), 502
+
+    @app.errorhandler(Exception)
+    def _unexpected(exc):
+        if isinstance(exc, HTTPException):  # 404, 405...: Flask's own answer, as JSON
+            return jsonify(error=exc.description), exc.code
+        app.logger.exception("request %s %s failed", request.method, request.path)
+        return jsonify(error=f"APEX hit an unexpected error ({type(exc).__name__}: {str(exc)[:200]})"), 500
 
     @app.errorhandler(KeyError)
     def _not_found(exc):

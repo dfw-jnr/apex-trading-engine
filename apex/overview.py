@@ -7,6 +7,7 @@ request gets the rows as they are, at once, and never waits for prices or for th
 from __future__ import annotations
 
 import contextlib
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -15,6 +16,8 @@ from typing import Any
 import pandas as pd
 
 from apex.hours import market_open
+
+log = logging.getLogger("apex.overview")
 
 SPARK_POINTS = 32
 OPEN_EVERY, CLOSED_EVERY, FAILED_EVERY = 30.0, 600.0, 60.0  # seconds between looks at one market's prices
@@ -101,7 +104,10 @@ class Watchlist:
 
     def _run(self) -> None:
         while True:
-            self.step()
+            try:
+                self.step()
+            except Exception:  # noqa: BLE001 - the watchlist thread must outlive a bad round
+                log.exception("watchlist round failed")
             with self._lock:
                 if time.monotonic() - self._asked > WATCHED_FOR:
                     self._thread = None

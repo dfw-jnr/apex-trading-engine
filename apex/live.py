@@ -42,7 +42,7 @@ FRESH_SECONDS = 300
 # Daily loss limit: no new trades for the rest of the day (GMT) once the account is this % down today.
 DAILY_LOSS_PCT = 3.0
 from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
-from apex.files import put_in_place  # noqa: E402
+from apex.files import put_in_place, read_json  # noqa: E402
 from apex.hours import is_crypto  # noqa: E402
 from apex.overview import results  # noqa: E402
 from apex.smart_money import NAME as CHECKLIST  # noqa: E402
@@ -116,10 +116,8 @@ class LiveAccount:
         return self._mt5
 
     def _load(self) -> dict:
-        try:
-            s = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            s = {}
+        s = read_json(self.path, {})
+        s = s if isinstance(s, dict) else {}
         if "login" in s and "accounts" not in s:  # the first version kept a single account
             one = {k: s.pop(k) for k in ("broker", "server", "login", "password", "kind", "copy", "allow_real",
                                          "risk_pct", "tickets") if k in s}  # fmt: skip
@@ -651,7 +649,11 @@ class LiveAccount:
                 self._log(f"{a['login']} {t['symbol']}: skipped, daily loss limit: down {down:.1f}% today "
                           f"(limit {limit:g}%). Trading starts again at 00:00 GMT.")  # fmt: skip
                 return
+        if self._adopt(a, t, sym, mt5):
+            return  # this trade is already open at the broker (an earlier answer got lost): never send it twice
         si, tick = mt5.symbol_info(sym), mt5.symbol_info_tick(sym)
+        if si is None or tick is None or not tick.bid or not tick.ask:
+            raise RuntimeError(f"no price for {sym} from the broker right now")
         buy = t["dir"] > 0
         price = float(tick.ask if buy else tick.bid)
         spread = float(tick.ask) - float(tick.bid)
@@ -687,6 +689,9 @@ class LiveAccount:
             "type_filling": self._filling(sym, mt5),
         })  # fmt: skip
         if r is None or r.retcode != mt5.TRADE_RETCODE_DONE:
+            # No answer can still mean the order went through: look before calling it failed.
+            if self._adopt(a, t, sym, mt5):
+                return
             raise RuntimeError(f"order rejected ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})")
         a["tickets"][t["id"]] = {
             "ticket": int(r.order),
@@ -695,6 +700,26 @@ class LiveAccount:
         }
         self._log(f"{a['login']} {t['symbol']}: opened {t['side']} {lots:.2f} lots @ {r.price:g}, "
                   f"risking {pct:.2f}% ({why}).")  # fmt: skip
+
+    def _adopt(self, a: dict, t: dict, sym: str, mt5: Any) -> bool:
+        """Link a position APEX already opened for this bot trade (same magic number and comment) instead
+        of opening another. True when one was found."""
+        try:
+            found = [p for p in (mt5.positions_get(symbol=sym) or [])
+                     if getattr(p, "magic", None) == MAGIC and str(getattr(p, "comment", "")) == f"APEX bot {t['id']}"]  # fmt: skip
+        except Exception:  # noqa: BLE001 - can't look: let the caller go on as before
+            return False
+        if not found:
+            return False
+        p = found[0]
+        a["tickets"][t["id"]] = {
+            "ticket": int(p.ticket),
+            "symbol": sym,
+            "offset": float(p.price_open) - float(t["entry"]),
+        }
+        self._log(f"{a['login']} {t['symbol']}: already open at the broker (ticket {p.ticket}), linked it "
+                  "instead of opening it again.")  # fmt: skip
+        return True
 
     def today_loss_pct(self, m: Any = None) -> float:
         """How far the account is down today (since 00:00 GMT), in % of its balance at the start of the day.

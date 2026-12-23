@@ -47,6 +47,18 @@ const api = async (path, body, tries = 3) => {
 const fmt = (v, d) => (v == null || Number.isNaN(v) ? "-" : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
 const decimals = (p) => (p >= 1000 ? 2 : p >= 10 ? 3 : 5);
 const toast = (msg) => { $("toast").textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000); };
+// Any error nobody caught: logged for debugging and said once in a while, instead of the page silently
+// stopping half way (a blank panel or buttons that do nothing).
+let lastPageError = 0;
+function pageError(what) {
+  console.error("APEX page error:", what);
+  if (Date.now() - lastPageError < 30_000) return;
+  lastPageError = Date.now();
+  const msg = String(what?.message ?? what ?? "unknown error").slice(0, 120);
+  try { toast(`Something went wrong on the page (${msg}). Reload it if anything looks stuck.`); } catch { /* the page isn't ready yet */ }
+}
+window.addEventListener("error", (e) => { if (e.error || e.message) pageError(e.error ?? e.message); });
+window.addEventListener("unhandledrejection", (e) => pageError(e.reason));
 const parseTf = (tf) => { const m = /^(\d+)\s*(min|h|d)$/i.exec(tf) || [0, 15, "min"]; return +m[1] * ({ min: 1, h: 60, d: 1440 })[m[2].toLowerCase()]; };
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 // A theme color made see-through, e.g. tint("--up", .25), for the chart library (which needs real colors).

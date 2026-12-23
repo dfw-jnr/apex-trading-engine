@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
 import { initPanes } from "/static/panes.js";
-import { smartMoney } from "/static/smc.js?v=20261223e";
+import { smartMoney } from "/static/smc.js?v=20261223f";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -2210,13 +2210,22 @@ function homeAccount(a) {
   <article class="home-card"><h3>Open on this account <small>${a.positions.length}</small></h3>${a.positions.length ? tradeRows(a.positions.map((p) => ({ ...p, size: `${p.lots} lots`, by: p.apex ? "APEX" : "by hand" })), cur) : '<p class="muted">No open trades.</p>'}</article>`;
 }
 
+// When APEX last started and the last problem it logged (from the server), so a restart or a fault is visible.
+function systemChip(s) {
+  if (!s) return "";
+  const up = s.uptime_s, dur = up < 3600 ? `${Math.max(1, Math.round(up / 60))} min` : up < 86400 ? `${Math.floor(up / 3600)} h ${Math.round((up % 3600) / 60)} min` : `${Math.floor(up / 86400)} days`;
+  const e = s.last_error, at = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return `<span class="home-chip good" title="Started ${at(s.started)}">APEX running ${dur}</span>` +
+    (e ? `<span class="home-chip wait" title="${escapeHtml(e.where)}: ${escapeHtml(e.text)}">Last problem ${at(e.time)}: ${escapeHtml(e.text.slice(0, 60))}${e.text.length > 60 ? "…" : ""}</span>` : "");
+}
+
 function renderHome() {
   const { data: d, bot } = home;
   if (!d) return;
   const closed = d.next_open && d.next_open * 1000 > Date.now();
   $("home").innerHTML = `<header class="home-head"><h2>Home</h2>
     <span class="home-chip ${d.active.active ? "good" : "wait"}">${d.active.active ? "Active on this PC" : `Standing by: ${escapeHtml(d.active.holder || "another PC")} is trading`}</span>
-    <span class="home-chip ${closed ? "wait" : "good"}">${closed ? `Markets open in ${countdown(d.next_open)} <small>${new Date(d.next_open * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}, crypto is open now</small>` : "All markets open"}</span></header>
+    <span class="home-chip ${closed ? "wait" : "good"}">${closed ? `Markets open in ${countdown(d.next_open)} <small>${new Date(d.next_open * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}, crypto is open now</small>` : "All markets open"}</span>${systemChip(d.system)}</header>
     <div class="home-grid">${d.accounts.map(homeAccount).join("") || '<article class="home-card home-main"><h3>Broker account</h3><p class="muted">No broker account is linked. Add one under Account.</p></article>'}
     ${bot ? `<article class="home-card"><h3>Bot's practice trades <small>${bot.open.length}</small> <span class="tag">${bot.enabled ? "BOT ON" : "BOT OFF"}</span></h3>
       <p class="muted">Practice balance ${money(bot.balance)}${bot.win_rate_pct == null ? "" : `, ${bot.win_rate_pct}% of closed trades won`}.</p>

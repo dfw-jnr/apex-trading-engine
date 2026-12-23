@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import logging
 import math
 import os
 import threading
@@ -71,6 +72,36 @@ class NumpyJSONProvider(DefaultJSONProvider):
 
 def _clean(value: float) -> float | None:
     return None if value is None or (isinstance(value, float) and math.isnan(value)) else float(value)
+
+
+class SystemStatus(logging.Handler):
+    """When APEX started and the last problem it logged, for the Home screen and /api/health."""
+
+    def __init__(self):
+        super().__init__(level=logging.ERROR)
+        self.started = time.time()
+        self.last: dict | None = None
+
+    def emit(self, record):
+        try:
+            text = record.getMessage().splitlines()[0][:200]
+            if record.exc_info and record.exc_info[1] is not None:
+                text = f"{text} ({type(record.exc_info[1]).__name__}: {str(record.exc_info[1])[:120]})"
+            self.last = {"time": int(record.created), "text": text, "where": record.name}
+        except Exception:  # noqa: S110 - a status line must never break logging
+            pass
+
+    def status(self) -> dict:
+        return {
+            "started": int(self.started),
+            "uptime_s": int(time.time() - self.started),
+            "last_error": self.last,
+        }
+
+
+SYSTEM = SystemStatus()
+if SYSTEM not in logging.getLogger().handlers:
+    logging.getLogger().addHandler(SYSTEM)
 
 
 def create_app(settings: Settings | None = None, start_bot: bool = False) -> Flask:
@@ -205,7 +236,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.get("/api/health")
     def health():
         return {"status": "ok", "version": __version__, "broker": settings.broker, "active": active.is_active(),
-                "machine": active.machine}  # fmt: skip
+                "machine": active.machine, **SYSTEM.status()}  # fmt: skip
 
     @app.get("/api/config")
     def config():
@@ -475,6 +506,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.post("/api/orders")
     def place_order():
+        if (
+            no := _owner_only()
+        ):  # the shared paper broker: other phone-link users have their own practice account
+            return no
         body = request.get_json(silent=True) or {}
         _no_trading(body.get("symbol"))
         ok, why = guard.can_trade(broker.equity())
@@ -492,6 +527,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.post("/api/positions/<position_id>/close")
     def close_position(position_id: str):
+        if no := _owner_only():
+            return no
         body = request.get_json(silent=True) or {}
         trade = broker.close_position(position_id, _clean(body.get("price")))
         guard.on_trade_closed(trade.pnl)
@@ -554,6 +591,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             "accounts": live.overview(),
             "active": active.status(),
             "next_open": int(opens.timestamp()) if opens is not None else None,
+            "system": SYSTEM.status(),
         }
 
     @app.get("/api/watchlist")

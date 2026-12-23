@@ -71,6 +71,33 @@ def _evaluate(args, settings: Settings, engine: SignalEngine) -> None:
         print("\n" + reports[0]["verdict"]["detail"])
 
 
+def _setup_logging() -> None:
+    """Warnings and errors to the log with a time on each line, and without the web server's line for
+    every successful request (the page asks several times a second, which grew the log by ~25 MB a
+    week). Failed requests (4xx/5xx) are still written."""
+    import logging
+    import re
+
+    root = logging.getLogger()
+    if not any(type(h) is logging.StreamHandler for h in root.handlers):
+        h = logging.StreamHandler()
+        h.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+        )
+        root.addHandler(h)
+    if root.level == logging.NOTSET or root.level > logging.WARNING:
+        root.setLevel(logging.WARNING)
+    ok = re.compile(r'" [23]\d\d ')
+
+    class _Drop(logging.Filter):
+        def filter(self, record):
+            return not ok.search(record.getMessage())
+
+    web = logging.getLogger("werkzeug")
+    web.setLevel(logging.INFO)  # "Running on ..." and failed requests
+    web.addFilter(_Drop())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="apex", description="APEX trading engine")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -110,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     engine = SignalEngine(settings.timeframes, settings.timeframe_weights, settings.signal_threshold)
 
     if args.cmd == "serve":
+        _setup_logging()
         from apex.api import create_app
 
         create_app(settings, start_bot=True).run(

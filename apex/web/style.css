@@ -1002,7 +1002,6 @@ body { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* The APEX mark in each chart's bottom-right corner (placed by markChart in app.js) */
-.pane-chart { position: relative; }
 .apex-mark { position: absolute; right: 70px; bottom: 38px; z-index: 4; pointer-events: none; display: flex; align-items: center; gap: 5px;
   color: var(--text); opacity: .45; font-weight: 800; font-size: 15px; letter-spacing: .08em; user-select: none; }
 .apex-mark svg { width: 15px; height: 15px; }

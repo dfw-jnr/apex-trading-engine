@@ -6,6 +6,8 @@ DataFrame aligned to the same index, so results can be joined without reindexing
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -20,9 +22,21 @@ def ema(s: pd.Series, n: int) -> pd.Series:
     return s.ewm(span=n, adjust=False, min_periods=n).mean()
 
 
+def _windows(s: pd.Series, n: int) -> np.ndarray | None:
+    """The last-n windows of a series as one array (no copy), or None when it's too short."""
+    v = s.to_numpy(dtype=float)
+    return np.lib.stride_tricks.sliding_window_view(v, n) if n >= 1 and len(v) >= n else None
+
+
 def wma(s: pd.Series, n: int) -> pd.Series:
+    # Same as rolling(n).apply(dot(x, weights) / sum(weights)), done in one go instead of a Python call
+    # per candle: this ran for every market every few seconds and was most of APEX's CPU use.
     weights = np.arange(1, n + 1, dtype=float)
-    return s.rolling(n, min_periods=n).apply(lambda x: np.dot(x, weights) / weights.sum(), raw=True)
+    out = np.full(len(s), np.nan)
+    w = _windows(s, n)
+    if w is not None:
+        out[n - 1 :] = w @ weights / weights.sum()  # a window with a gap gives NaN, as before
+    return pd.Series(out, index=s.index)
 
 
 def hma(s: pd.Series, n: int) -> pd.Series:
@@ -77,7 +91,10 @@ def stoch_rsi(close: pd.Series, n: int = 14) -> pd.Series:
 
 def cci(df: pd.DataFrame, n: int = 20) -> pd.Series:
     tp = (df["high"] + df["low"] + df["close"]) / 3
-    mean_dev = tp.rolling(n).apply(lambda x: np.abs(x - x.mean()).mean(), raw=True)
+    mean_dev = pd.Series(np.full(len(tp), np.nan), index=tp.index)
+    w = _windows(tp, n)
+    if w is not None:  # mean absolute deviation of each window, without a Python call per candle
+        mean_dev.iloc[n - 1 :] = np.abs(w - w.mean(axis=1, keepdims=True)).mean(axis=1)
     return (tp - sma(tp, n)) / (0.015 * mean_dev.replace(0, np.nan))
 
 
@@ -129,9 +146,16 @@ def adx(df: pd.DataFrame, n: int = 14) -> pd.DataFrame:
 
 
 def aroon(df: pd.DataFrame, n: int = 25) -> pd.DataFrame:
-    up = df["high"].rolling(n + 1).apply(lambda x: 100 * x.argmax() / n, raw=True)
-    down = df["low"].rolling(n + 1).apply(lambda x: 100 * x.argmin() / n, raw=True)
-    return pd.DataFrame({"up": up, "down": down})
+    def where(s: pd.Series, pick) -> pd.Series:  # position of the high/low in each window, one pass
+        out = np.full(len(s), np.nan)
+        w = _windows(s, n + 1)
+        if w is not None:
+            bad = np.isnan(w).any(axis=1)
+            res = 100 * pick(np.where(np.isnan(w), 0.0, w), axis=1) / n
+            out[n:] = np.where(bad, np.nan, res)
+        return pd.Series(out, index=s.index)
+
+    return pd.DataFrame({"up": where(df["high"], np.argmax), "down": where(df["low"], np.argmin)})
 
 
 def ichimoku(df: pd.DataFrame, tenkan: int = 9, kijun: int = 26, senkou: int = 52) -> pd.DataFrame:
@@ -176,17 +200,20 @@ def supertrend(df: pd.DataFrame, n: int = 10, mult: float = 3.0) -> pd.Series:
     """Returns +1 while the Supertrend is bullish and -1 while bearish."""
     a = atr(df, n).to_numpy()
     hl2 = ((df["high"] + df["low"]) / 2).to_numpy()
-    close = df["close"].to_numpy()
-    upper, lower = hl2 + mult * a, hl2 - mult * a
-    direction = np.full(len(df), np.nan)
-    for i in range(1, len(df)):
-        if np.isnan(a[i]) or np.isnan(a[i - 1]):
+    upper_a, lower_a = hl2 + mult * a, hl2 - mult * a
+    # Plain Python numbers in the loop: the same steps, several times faster than numpy scalars.
+    a, close = a.tolist(), df["close"].to_numpy(dtype=float).tolist()
+    upper, lower = upper_a.tolist(), lower_a.tolist()
+    direction = [math.nan] * len(close)
+    isnan = math.isnan
+    for i in range(1, len(close)):
+        if isnan(a[i]) or isnan(a[i - 1]):
             continue
         if close[i - 1] <= upper[i - 1]:
             upper[i] = min(upper[i], upper[i - 1])
         if close[i - 1] >= lower[i - 1]:
             lower[i] = max(lower[i], lower[i - 1])
-        prev = direction[i - 1] if not np.isnan(direction[i - 1]) else 1.0
+        prev = direction[i - 1] if not isnan(direction[i - 1]) else 1.0
         if close[i] > upper[i - 1]:
             direction[i] = 1.0
         elif close[i] < lower[i - 1]:

@@ -214,6 +214,8 @@ class MapBook:
             for m in self.maps:
                 if m["symbol"] == symbol and m.get("outcome") is None:
                     m["outcome"] = grade(m, bars)
+                    if m["outcome"] is not None:
+                        self._dirty = True
         return df
 
     def make(self, symbol: str) -> dict | None:
@@ -247,7 +249,11 @@ class MapBook:
                 else:
                     self.record(symbol)
                     with self.lock:
-                        self._save()
+                        # Only write when a map's outcome changed: this file is 2.5 MB and sits in OneDrive,
+                        # so saving it every 5 seconds per market cost CPU, disk and upload all day.
+                        if getattr(self, "_dirty", False):
+                            self._save()
+                            self._dirty = False
             except Exception:  # noqa: BLE001 - one market failing must not stop the others
                 log.warning("map for %s failed", symbol, exc_info=True)
 

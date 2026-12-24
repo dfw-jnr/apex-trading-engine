@@ -28,7 +28,7 @@ from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
 from apex.files import put_in_place, read_json
-from apex.hours import market_open
+from apex.hours import closed_reason, market_open
 from apex.news import GUARD as NEWS
 from apex.practice import settle
 from apex.profiles import risk_for
@@ -314,9 +314,11 @@ class AutoBot:
                 elif self.state.get("protect", True):
                     self._protect(t, bars)
         if trade and not market_open(symbol, now):
-            # Weekend: no new trades until the market opens again, then the bot carries on by itself.
+            # Weekend or holiday: no new trades until the market opens again, then the bot carries on by itself.
             with self.lock:
-                self.status[symbol].update({"closed": True, "checked": now.isoformat()})
+                self.status[symbol].update(
+                    {"closed": closed_reason(symbol, now) or "Closed", "checked": now.isoformat()}
+                )
             return
         with self.lock:
             self.status[symbol].pop("closed", None)

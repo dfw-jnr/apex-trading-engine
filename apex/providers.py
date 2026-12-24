@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from apex.data import validate_ohlcv
+from apex.hours import note_tick
 
 log = logging.getLogger("apex.providers")
 
@@ -331,6 +332,7 @@ def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min")
         raise ProviderError(f"mt5: no data for {name} ({mt5.last_error()})")
     r = pd.DataFrame(rates)
     tick = mt5.symbol_info_tick(name) if hasattr(mt5, "symbol_info_tick") else None
+    note_tick(ticker, getattr(tick, "time", None))  # lets APEX spot holiday closes (apex.hours)
     r = _drop_broken_stretch(name, r, tick)
     if r.empty:
         raise ProviderError(f"mt5: no usable candles for {name}")
@@ -495,6 +497,7 @@ class MarketData:
 
                 with MT5_LOCK:
                     tick = mt5.symbol_info_tick(meta["ticker"])
+                note_tick(symbol, getattr(tick, "time", None))
                 if tick and tick.bid > 0 and tick.ask > tick.bid:
                     return {"bid": float(tick.bid), "ask": float(tick.ask), "source": "mt5"}
             except Exception:  # noqa: BLE001 - fall back to the typical spread below

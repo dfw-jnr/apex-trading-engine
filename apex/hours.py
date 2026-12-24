@@ -5,6 +5,11 @@ Brokers shut those markets for the weekend from Friday about 21:00-22:00 GMT (21
 22:00 in winter) to Sunday about 21:00-22:00 GMT. APEX treats them as shut from Friday 21:00 to
 Sunday 22:00 GMT, the wider of the two, so the bot never tries to trade into a closed market and
 starts again on its own once it opens.
+
+Holidays (Christmas, New Year, US holidays) shut some markets early or for whole days on dates that change
+each year. APEX spots those from MetaTrader itself: when a market's last price is more than STALL_MINUTES
+older than the newest price from any market on the same broker (crypto keeps ticking all the time), that
+market is treated as shut. It counts as open again as soon as its prices move.
 """
 
 from __future__ import annotations
@@ -14,6 +19,10 @@ import pandas as pd
 CRYPTO = {"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "LTC"}
 FRIDAY_CLOSE_HOUR = 21  # GMT
 SUNDAY_OPEN_HOUR = 22  # GMT
+STALL_MINUTES = 30  # no new price for this long, while other markets tick, means the broker shut it
+
+# symbol -> the broker's time of its last price (seconds), filled in by the MetaTrader price feed
+_last_tick: dict[str, float] = {}
 
 
 def is_crypto(symbol: str) -> bool:
@@ -40,7 +49,41 @@ def next_open(now: pd.Timestamp | None = None) -> pd.Timestamp | None:
     return now.normalize() + pd.Timedelta(days=days, hours=SUNDAY_OPEN_HOUR)
 
 
+def note_tick(symbol: str, broker_time: float | None) -> None:
+    """Remember when the broker last had a price for this market (its own clock, any time zone)."""
+    try:
+        t = float(broker_time or 0)
+    except (TypeError, ValueError):  # never let a strange clock value stop the prices
+        return
+    if t > 0:
+        _last_tick[symbol.removeprefix("DEMO:").upper()] = t
+
+
+def holiday_closed(symbol: str) -> bool:
+    """True when the broker has stopped pricing this market while others still tick: a holiday or early close."""
+    if is_crypto(symbol) or symbol.startswith("DEMO:"):
+        return False
+    t = _last_tick.get(symbol.upper())
+    if not t:
+        return False
+    newest = max(_last_tick.values())
+    return newest - t > STALL_MINUTES * 60
+
+
+def closed_reason(symbol: str, now: pd.Timestamp | None = None) -> str | None:
+    """Why a market can't be traded right now, in plain words, or None when it's open."""
+    if is_crypto(symbol) or symbol.startswith("DEMO:"):
+        return None
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if weekend(now):
+        return "Closed for the weekend, opens Sunday 22:00 GMT"
+    if holiday_closed(symbol):
+        # The broker's holiday hours aren't readable from MetaTrader, so say what APEX knows for sure.
+        return "Closed by the broker (holiday). APEX starts again by itself when its prices move"
+    return None
+
+
 def market_open(symbol: str, now: pd.Timestamp | None = None) -> bool:
     if is_crypto(symbol) or symbol.startswith("DEMO:"):  # synthetic demo markets never close
         return True
-    return not weekend(pd.Timestamp.now(tz="UTC") if now is None else now)
+    return not weekend(pd.Timestamp.now(tz="UTC") if now is None else now) and not holiday_closed(symbol)

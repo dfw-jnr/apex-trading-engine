@@ -53,6 +53,13 @@ def test_analyse_gives_every_part_with_sample_sizes():
     assert s["n"] >= 0 and isinstance(s["low_confidence"], bool) and "trend" in s["setup"]
     assert r["range"]["4h"]["usual"] <= r["range"]["4h"]["high"]
     m = r["model"]
+    try:
+        import sklearn  # noqa: F401
+    except (
+        ImportError
+    ):  # the learning model is optional (pip install ".[ml]"): it must say it's off, not break
+        assert m["available"] is False
+        return
     assert m["available"]
     for side in ("buy", "sell", "big_move"):
         assert 0 <= m[side]["pct"] <= 100 and m[side]["record"]

@@ -6,6 +6,8 @@ import argparse
 import json
 import os
 import sys
+import time
+from pathlib import Path
 
 from apex.backtest import Backtester
 from apex.config import Settings
@@ -139,6 +141,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         _setup_logging()
         from apex.api import create_app
+        from apex.ml import FORECASTER
+
+        # Trained models are kept on this PC (not in OneDrive) so a restart doesn't train them all again.
+        cache = os.getenv("APEX_MODEL_CACHE") or str(
+            Path(os.getenv("LOCALAPPDATA") or Path.home() / ".cache") / "apex" / "models"
+        )
+        FORECASTER.cache_dir = Path(cache)
+        for old in FORECASTER.cache_dir.glob("*.pkl"):  # models for weeks long gone
+            if time.time() - old.stat().st_mtime > 90 * 86400:
+                old.unlink(missing_ok=True)
 
         create_app(settings, start_bot=True).run(
             host=args.host, port=args.port, debug=args.debug, use_reloader=False, threaded=True

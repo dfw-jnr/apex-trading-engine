@@ -7,6 +7,10 @@ The levels are the previous day's high and low. When price breaks one of them:
 - Break and retest: a bullish 15-minute candle closes above yesterday's high. Wait for price to come back to
   the level and hold it (a candle that touches it and closes above it), then buy, with the stop under that
   candle and a target of a few times the risk.
+- Close beyond: the same bullish close above yesterday's high, bought straight away without a retest. The
+  stop goes under the level or that candle's low, whichever is lower.
+- Both ways on the close: at either level, buy a bullish candle that crosses it and closes above, sell a
+  bearish one that crosses it and closes below. An opposite signal closes the open trade (`both_ways`).
 
 Below yesterday's low everything is the other way round. A signal is known at the close of its candle
 and is traded at the next open.
@@ -21,7 +25,8 @@ import pandas as pd
 
 from apex import indicators as ind
 
-FAILED, RETEST = "failed break", "break and retest"
+FAILED, RETEST, CLOSE = "failed break", "break and retest", "close beyond"
+BOTH = "both ways on the close"
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,7 @@ class Rules:
     touch_atr: float = 0.10  # how close to the level counts as a retest
     away_atr: float = 0.5  # how far price must first get beyond the level for a return to be a retest
     retest_target_r: float = 2.0
+    close_target_r: float = 2.0
     failed_target: float = 1.0  # share of the way to the other side of yesterday's range
     min_reward_r: float = 1.0  # skip a failed break whose target is nearer than this
     per_side: int = 1  # trades of each kind, per level, per day
@@ -72,7 +78,7 @@ def _one_side(hi, low, op, cl, atr, a, b, level, other, d, r: Rules) -> list[tup
     rows = []
     broken = accepted = False
     top = far = -np.inf
-    fails = retests = since = 0
+    fails = retests = closes = since = 0
     for i in range(a, b):
         if not atr[i] > 0:
             continue
@@ -93,6 +99,10 @@ def _one_side(hi, low, op, cl, atr, a, b, level, other, d, r: Rules) -> list[tup
         elif not accepted:
             accepted = cl[i] > level and cl[i] > op[i]
             far = hi[i]
+            if accepted and closes < r.per_side:
+                stop = min(low[i], level) - r.buffer_atr * atr[i]
+                rows.append((i, d, CLOSE, d * stop, np.nan, r.close_target_r, i - since))
+                closes += 1
         else:
             if (
                 low[i] <= level + r.touch_atr * atr[i]
@@ -106,6 +116,54 @@ def _one_side(hi, low, op, cl, atr, a, b, level, other, d, r: Rules) -> list[tup
                 far = -np.inf
             far = max(far, hi[i])
     return rows
+
+
+def levels(bars: pd.DataFrame, day: str = "ny") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The previous full day's high and low at each candle, and a number for each candle's own day."""
+    days = day_of(bars.index, day).asi8
+    starts = np.flatnonzero(np.r_[True, days[1:] != days[:-1]])
+    size = np.diff(np.r_[starts, len(bars)])
+    hi = np.maximum.reduceat(bars["high"].to_numpy(dtype=float), starts)
+    lo = np.minimum.reduceat(bars["low"].to_numpy(dtype=float), starts)
+    full = size >= 0.5 * np.median(size)
+    full[0] = True
+    known = (
+        pd.DataFrame({"hi": np.where(full, hi, np.nan), "lo": np.where(full, lo, np.nan)}).ffill().shift(1)
+    )
+    return (
+        np.repeat(known["hi"].to_numpy(), size),
+        np.repeat(known["lo"].to_numpy(), size),
+        np.repeat(np.arange(len(starts)), size),
+    )
+
+
+def both_ways(
+    bars: pd.DataFrame, buffer_atr: float = 0.25, once: bool = True, day: str = "ny"
+) -> pd.DataFrame:
+    """Boss's candle-close rule: `i`, `dir`, `stop` and `other`, the far side of yesterday's range for a trade
+    back into it (NaN for a trade out of it). `once`: one trade per level and direction each day."""
+    h, lo, o, c = (bars[k].to_numpy(dtype=float) for k in ("high", "low", "open", "close"))
+    atr = ind.atr(bars).to_numpy()
+    top, bottom, own = levels(bars, day)
+    before = np.r_[np.nan, c[:-1]]
+    parts = []
+    for name, level, far in (("high", top, bottom), ("low", bottom, top)):
+        for d in (1, -1):
+            if d > 0:
+                hit = (c > o) & (c > level) & ((lo <= level) | (before <= level))
+                stop = np.minimum(lo, level) - buffer_atr * atr
+            else:
+                hit = (c < o) & (c < level) & ((h >= level) | (before >= level))
+                stop = np.maximum(h, level) + buffer_atr * atr
+            i = np.flatnonzero(hit & (atr > 0))
+            if once:
+                i = i[np.unique(own[i], return_index=True)[1]]
+            back = (name == "high") == (d < 0)
+            parts.append(
+                pd.DataFrame({"i": i, "dir": d, "stop": stop[i], "other": far[i] if back else np.nan})
+            )
+    out = pd.concat(parts).sort_values(["i", "dir"], kind="stable")
+    return out.drop_duplicates("i", ignore_index=True)
 
 
 def results(bars: pd.DataFrame, trades: pd.DataFrame, spread: float, hold: int = 192) -> pd.DataFrame:

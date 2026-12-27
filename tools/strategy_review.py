@@ -96,6 +96,22 @@ def walk(o, sig, risk, cost, end, res) -> tuple[np.ndarray, np.ndarray]:
     return np.array(at, dtype=int), np.array(r)
 
 
+def flips(o, i, d, dist, end, res, cost) -> tuple[np.ndarray, np.ndarray]:
+    """One trade at a time from signals at candles `i`; the next opposite signal closes it at the next open."""
+    at, r, q, m = [], [], 0, len(i)
+    while q < m:
+        z, x, k = end[q], res[q], q + 1
+        while k < m and i[k] < z:
+            if d[k] == -d[q]:
+                x = (o[i[k] + 1] - o[i[q] + 1]) * d[q] / dist[q]
+                break
+            k += 1
+        at.append(i[q])
+        r.append(x - cost / dist[q])
+        q = k
+    return np.array(at, dtype=int), np.array(r)
+
+
 def day_t(r: np.ndarray, days: np.ndarray) -> float:
     if len(r) < 20:
         return 0.0
@@ -118,7 +134,7 @@ def signal_sets(b, df, ev, tfs, model=None) -> dict[str, np.ndarray]:
 
 
 def market(job) -> tuple[str, list[dict], str]:
-    symbol, df, spread, with_model = job
+    symbol, df, spread, with_model, levels_only = job
     b = resample(df, "15min")
     engine = SignalEngine()
     ev = engine.evaluate(df).reindex(b.index)
@@ -148,7 +164,8 @@ def market(job) -> tuple[str, list[dict], str]:
         })  # fmt: skip
 
     p, risk0 = profile(symbol), risk_for(RiskSettings(), symbol)
-    for name, sig in signal_sets(b, df, ev, engine.timeframes, model).items():
+    sets = {} if levels_only else signal_sets(b, df, ev, engine.timeframes, model)
+    for name, sig in sets.items():
         usable = (sig != 0) & (atr > 0)
         i = np.flatnonzero(usable)
         masks = {}
@@ -180,10 +197,14 @@ def market(job) -> tuple[str, list[dict], str]:
                 text += ", 1h+4h agree" * a + ", 07-20 GMT" * hh + (f", {sc:.0%}+" if sc else "")
                 add(name, text, now and (name == "rules" or not m), *walk(o, x, rk, spread, end, res))
 
-    for bu, tg, tr in itertools.product((0.25, 0.5, 1.0), (0.5, 1.0, 2.0, 3.0), (True, False)):
-        kind = daily_levels.FAILED if tg <= 1 else daily_levels.RETEST
-        rules = daily_levels.Rules(buffer_atr=bu, failed_target=min(tg, 1.0), retest_target_r=max(tg, 1.0))
-        t = daily_levels.setups(b, rules)
+    found: dict = {}
+    plans = [(daily_levels.FAILED, x) for x in (0.5, 1.0)] + [(daily_levels.RETEST, x) for x in (2.0, 3.0)]
+    plans += [(daily_levels.CLOSE, x) for x in (1.0, 2.0, 3.0, 4.0)]
+    for bu, (kind, tg), tr in itertools.product((0.25, 0.5, 1.0, 2.0), plans, (True, False)):
+        share = tg if kind == daily_levels.FAILED else 1.0
+        if (bu, share) not in found:
+            found[bu, share] = daily_levels.setups(b, daily_levels.Rules(buffer_atr=bu, failed_target=share))
+        t = found[bu, share]
         t = t[(t["kind"] == kind) & (t["i"] + 1 < n)]
         i, d, stop = t["i"].to_numpy(), t["dir"].to_numpy(), t["stop"].to_numpy(dtype=float)
         e = o[i + 1]
@@ -201,10 +222,38 @@ def market(job) -> tuple[str, list[dict], str]:
                     at.append(i[q])
                     r.append(res[q] - spread / dist[q])
                     free = end[q]
-            text = f"stop {bu} ATR beyond, target " + (f"{tg:.0%} of the way" if tg <= 1 else f"{tg:g}R")
+            text = f"stop {bu} ATR beyond, target " + (
+                f"{tg:.0%} of the way" if kind == daily_levels.FAILED else f"{tg:g}R"
+            )
             text += ", trail" * tr + (f", {how} the 4h trend" if how != "any" else "") + ", 07-20 GMT" * hh
-            add(f"yesterday's high/low: {kind}", text, how == "any" and not hh and tr and bu == 0.25 and tg in (1, 2),
+            add(f"yesterday's high/low: {kind}", text, how == "any" and not hh and tr and bu == 0.25 and tg == (1 if kind == daily_levels.FAILED else 2),
                 np.array(at, dtype=int), np.array(r))  # fmt: skip
+    for bu, once, tg, tr in itertools.product(
+        (0.25, 0.5, 1.0, 2.0), (True, False), (1.0, 2.0, 3.0, 4.0, "range"), (True, False)
+    ):
+        if ("both", bu, once) not in found:
+            found["both", bu, once] = daily_levels.both_ways(b, bu, once)
+        t = found["both", bu, once]
+        t = t[t["i"] + 1 < n]
+        i, d, stop = t["i"].to_numpy(), t["dir"].to_numpy(), t["stop"].to_numpy(dtype=float)
+        e = o[i + 1]
+        dist = (e - stop) * d
+        target = e + d * (2.0 if tg == "range" else tg) * dist
+        if tg == "range":  # back into yesterday's range: aim for its other side
+            target = np.where(t["other"].notna(), t["other"], target)
+        end, res = outcomes(b, i, d, stop, target.astype(float), atr, tr)
+        good = (dist > 2 * spread) & np.isfinite(res)
+        for how, hh in itertools.product(("any", "with", "against"), (0, 1)):
+            ok = good & (~np.bool_(hh) | ((hour[i] >= 7) & (hour[i] < 20)))
+            if how != "any":
+                ok &= s4[i] == (d if how == "with" else -d)
+            q = np.flatnonzero(ok)
+            at, r = flips(o, i[q], d[q], dist[q], end[q], res[q], spread)
+            text = f"stop {bu} ATR beyond, target " + ("other side" if tg == "range" else f"{tg:g}R")
+            text += ", trail" * tr + (f", {how} the 4h trend" if how != "any" else "") + ", 07-20 GMT" * hh
+            text += "" if once else ", every close"
+            add(f"yesterday's high/low: {daily_levels.BOTH}", text,
+                how == "any" and not hh and tr and once and bu == 0.25 and tg in (2.0, "range"), at, r)  # fmt: skip
     info = f"{symbol}: {n:,} candles {b.index[0].date()} to {b.index[-1].date()}, newest part from {b.index[cut].date()}, spread {spread:g}"
     return symbol, rows, info
 
@@ -242,6 +291,7 @@ def main() -> None:
     p.add_argument(
         "--model", action="store_true", help="include the learning model (slow: it is trained week by week)"
     )
+    p.add_argument("--levels", action="store_true", help="only yesterday's high/low")
     p.add_argument("--save", help="write every result to this CSV file")
     a = p.parse_args()
     jobs = []
@@ -254,7 +304,13 @@ def main() -> None:
 
             df = fetch_mt5(symbol, bars=a.bars).iloc[:-1]  # without the candle still forming
         jobs.append(
-            (symbol, df, float(spread or typical_spread(symbol, float(df["close"].median()))), a.model)
+            (
+                symbol,
+                df,
+                float(spread or typical_spread(symbol, float(df["close"].median()))),
+                a.model,
+                a.levels,
+            )
         )
     rows = []
     with ProcessPoolExecutor(min(a.workers, len(jobs))) as pool:

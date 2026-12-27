@@ -42,12 +42,19 @@ def test_failed_break_targets_the_other_side_of_yesterday():
 def test_break_and_retest_waits_for_the_level_to_hold():
     b = bars([UP, (108.0, 115.0, 108.0, 114.0), (114.0, 118.0, 113.0, 117.0), (117.0, 117.0, 110.0, 113.0)])
     t = dl.setups(b, RULES)
-    assert list(t.i) == [99] and t.kind[0] == dl.RETEST and t.dir[0] == 1
-    assert t.stop[0] < 110
+    t = t[t.kind == dl.RETEST].iloc[0]
+    assert (t.i, t.dir) == (99, 1) and t.stop < 110
 
 
-def test_a_break_without_a_retest_is_no_trade():
+def test_a_bullish_close_beyond_is_bought_straight_away_and_once():
     b = bars([UP, (108.0, 115.0, 108.0, 114.0), (114.0, 118.0, 113.0, 117.0)])
+    t = dl.setups(b, RULES)
+    assert list(t.i) == [97] and t.kind[0] == dl.CLOSE and t.dir[0] == 1
+    assert t.stop[0] < 108
+
+
+def test_a_red_close_beyond_is_not_bought():
+    b = bars([UP, (114.0, 115.0, 110.5, 111.0), (111.0, 111.2, 110.2, 110.5)])
     assert dl.setups(b, RULES).empty
 
 
@@ -80,3 +87,25 @@ def test_results_pay_the_spread_and_take_the_stop_first():
     b = bars([UP, (108.0, 112.0, 107.0, 108.0), (108.0, 113.0, 89.0, 100.0)])
     r = dl.results(b, dl.setups(b, RULES), spread=0.5)
     assert r.r[0] < -1
+
+
+def test_both_ways_buys_the_close_above_and_sells_the_close_back_under():
+    b = bars([UP, (108.0, 115.0, 108.0, 114.0), (114.0, 114.5, 107.0, 108.0)])
+    t = dl.both_ways(b, day="utc")
+    assert list(t.i) == [97, 98] and list(t.dir) == [1, -1]
+    assert t.stop[0] < 108 and np.isnan(t.other[0])
+    assert t.stop[1] > 114.5 and t.other[1] == 90
+    z = dl.both_ways(flip(b), day="utc")
+    assert list(z.i) == [97, 98] and list(z.dir) == [-1, 1] and z.other[1] == 110
+
+
+def test_both_ways_never_changes_when_later_candles_arrive():
+    rng = np.random.default_rng(4)
+    c = 100 + np.cumsum(rng.normal(0, 0.4, 1500))
+    o = np.r_[100, c[:-1]]
+    index = pd.date_range("2026-01-05", periods=1500, freq="15min", tz="UTC")
+    b = pd.DataFrame({"open": o, "high": np.maximum(o, c) + 0.2, "low": np.minimum(o, c) - 0.2, "close": c, "volume": 1.0}, index=index)  # fmt: skip
+    full = dl.both_ways(b)
+    assert len(full) > 10
+    for n in (700, 1111):
+        pd.testing.assert_frame_equal(dl.both_ways(b.iloc[:n]), full[full.i < n].reset_index(drop=True))

@@ -660,6 +660,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             if owner_bot:  # the owner's bot also trades their connected broker account, when switched on
                 threading.Thread(target=live.on_bot, args=(event, t), kwargs=kw, daemon=True).start()
 
+        b.trial = owner_bot
         b.mirror = mirror
         b.mirror_open_trades()
         return b

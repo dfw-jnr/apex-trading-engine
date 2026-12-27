@@ -57,7 +57,7 @@ def test_follow_ups_take_profits_then_breakeven(tmp_path, monkeypatch):
     tg.follow(now + pd.Timedelta(minutes=1))
     assert "breakeven" in sent[-1][0] and tg.state["live"] == []
     r = tg.state["results"][0]
-    assert r["pips"] == 100 and r["tp"] == 2
+    assert r["pips"] == 30 and r["tp"] == 2  # a fifth at TP1 (50) and a fifth at TP2 (100), the rest at entry
 
 
 def test_follow_ups_stop_loss_and_new_signal(tmp_path, monkeypatch):

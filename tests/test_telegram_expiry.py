@@ -47,8 +47,11 @@ def test_the_message_tells_the_price_and_the_best_target_apart(tmp_path):
     tg, look = follower(tmp_path)
     (text,) = look("2026-12-31 12:00")
     assert "at 0.86267: +8.4 pips" in text
-    assert "Best target reached: TP4, +19 pips" in text
-    assert tg.state["results"][0]["pips"] == 19
+    assert "Best target reached: TP4." in text
+    # A fifth closed at each of TP1..TP4 (0.2 x (0.5+1+1.5+2) = 1R = 9.5 pips) and the last fifth at the
+    # price (0.2 x 8.4 pips): what a follower really got, not the 19 pips of TP4 alone.
+    assert tg.state["results"][0]["pips"] == 11.2
+    assert tg.state["results"][0]["r"] == 1.18
 
 
 def test_crypto_ends_after_three_days_whatever_the_weekday():

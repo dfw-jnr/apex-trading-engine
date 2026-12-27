@@ -14,8 +14,12 @@ Honesty rules, so its track record can be trusted:
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import pickle
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -68,6 +72,42 @@ class Forecaster:
     min_train: int = 1500  # bars needed before the first model is trusted
     _models: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Where trained models are kept between restarts (set by `apex serve`). Without it every restart
+    # trains every market's weekly models again, which kept the PC busy for ~10 minutes.
+    cache_dir: Path | None = None
+
+    def _file(self, key) -> Path | None:
+        if self.cache_dir is None:
+            return None
+        symbol, rule, b = key
+        tag = hashlib.sha1(
+            f"{symbol}|{rule}|{pd.Timestamp(b).isoformat()}|{self.horizon}|{self.move_atr}".encode()
+        ).hexdigest()[:16]
+        return self.cache_dir / f"{symbol.replace(':', '_')}-{tag}.pkl"
+
+    def _load(self, key):
+        path = self._file(key)
+        if path is None or not path.exists():
+            return None
+        try:
+            with path.open("rb") as fh:
+                return pickle.load(fh)  # noqa: S301 - our own file, written by _keep below
+        except Exception:  # noqa: BLE001 - a broken or out-of-date file is just trained again
+            path.unlink(missing_ok=True)
+            return None
+
+    def _keep(self, key, model) -> None:
+        path = self._file(key)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            with tmp.open("wb") as fh:
+                pickle.dump(model, fh, protocol=pickle.HIGHEST_PROTOCOL)
+            tmp.replace(path)
+        except Exception:  # noqa: BLE001 - not being able to keep a model must never stop a signal
+            logging.getLogger("apex.ml").warning("couldn't keep a trained model", exc_info=True)
 
     def _boundaries(self, index: pd.DatetimeIndex) -> list[pd.Timestamp]:
         """Retraining moments: every Monday 00:00 UTC, plus today's 00:00 UTC."""
@@ -109,7 +149,10 @@ class Forecaster:
             with self._lock:
                 model = self._models.get(key)
             if model is None:
-                model = self._fit(X.loc[train.index], train)
+                model = self._load(key)
+                if model is None:
+                    model = self._fit(X.loc[train.index], train)
+                    self._keep(key, model)
                 with self._lock:
                     self._models[key] = model
             proba = model.predict_proba(X.loc[rows])

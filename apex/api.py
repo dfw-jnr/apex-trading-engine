@@ -544,6 +544,23 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         # email: that is the owner, so the laptop and the owner's phone share one account.
         return request.headers.get("ngrok-auth-user-email") or owner_email
 
+    LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+    @app.before_request
+    def _tunnel_needs_sign_in():
+        # Opened on this PC there's no sign-in header and that's the owner. Anything that arrives through a
+        # tunnel (another host name, or a forwarded request) must carry ngrok's Google sign-in, or it is
+        # refused: a tunnel started without the sign-in must never hand out the owner's controls.
+        host = (
+            (request.host or "").rsplit(":", 1)[0].lower()
+            if not (request.host or "").startswith("[")
+            else "[::1]"
+        )
+        forwarded = request.headers.get("X-Forwarded-For") or request.headers.get("X-Forwarded-Host")
+        if (host not in LOCAL_HOSTS or forwarded) and not request.headers.get("ngrok-auth-user-email"):
+            return {"error": "Sign in first: open APEX through its phone link with your Google account."}, 403
+        return None
+
     def _is_owner() -> bool:
         who = (_who() or "").strip().lower()
         return not who or (owner_email is not None and who == owner_email)

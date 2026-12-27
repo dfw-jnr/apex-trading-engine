@@ -33,7 +33,10 @@ import pandas as pd
 from apex.signals import BUY, HOLD, SELL
 
 PROFILES = {
-    "XAUUSD": {"agree": True, "stop_atr_multiple": 2.0, "reward_risk_ratio": 3.0, "min_score": 0.5},
+    # 4R targets (chosen 2026-12-27): over 4 years of MetaTrader prices, gold's and NAS100's rules made more
+    # with a 4R target than with 3R in both the older and the newer part (tools/strategy_review.py).
+    "XAUUSD": {"agree": True, "stop_atr_multiple": 2.0, "reward_risk_ratio": 4.0, "min_score": 0.5},
+    "NAS100": {"reward_risk_ratio": 4.0},
     "BTCUSD": {"hours": (7, 20)},
 }
 

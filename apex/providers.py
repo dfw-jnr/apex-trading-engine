@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from apex.data import validate_ohlcv
-from apex.hours import note_tick
+from apex.hours import is_crypto, note_tick
 
 log = logging.getLogger("apex.providers")
 
@@ -381,7 +381,7 @@ def typical_spread(symbol: str, price: float) -> float:
     s = symbol.replace("DEMO:", "").upper()
     if s in TYPICAL_SPREAD:
         return TYPICAL_SPREAD[s]
-    if len(s) == 6 and s.isalpha():  # forex: about 1 pip (0.01 for yen pairs)
+    if len(s) == 6 and s.isalpha() and not is_crypto(s):  # forex: about 1 pip (0.01 for yen pairs)
         return 0.012 if s.endswith("JPY") else 0.00012
     return price * 0.0005  # other crypto and anything else: 0.05%
 

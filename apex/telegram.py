@@ -44,6 +44,7 @@ from apex.signals import BUY, SELL
 from apex.strategy import CHOOSER, NAMES
 
 log = logging.getLogger("apex.telegram")
+LIFE = pd.Timedelta(days=3)  # of trading, after which a signal is no longer followed
 TP_STEPS = (0.5, 1.0, 1.5, 2.0, 2.5)  # take-profits in multiples of the stop distance
 ICON = {
     "XAUUSD": "🥇",
@@ -306,11 +307,14 @@ class TelegramSignals:
         else:
             now_pips = self._pips(s, (price - s["entry"]) * s["dir"]) if price else 0.0
             result = banked if banked is not None else now_pips
-            label = {"new signal": "A new signal replaced it", "expired": "Closed after 3 days"}.get(why, why)
+            label = {
+                "new signal": "A new signal replaced it",
+                "expired": "Stopped following after 3 trading days",
+            }.get(why, why)
             at = f" at {price:.{d}f}" if price else ""
-            text = f"🔁 {label}{at}: {'+' if result >= 0 else ''}{result:g} {self._unit(s)}" + (
-                f" (TP{s['hit']} reached)" if banked is not None else ""
-            )
+            text = f"🔁 {label}{at}: {'+' if now_pips >= 0 else ''}{now_pips:g} {self._unit(s)}"
+            if banked is not None:  # its result is the best target it reached, not where the price is now
+                text += f"\n🎯 Best target reached: TP{s['hit']}, +{banked:g} {self._unit(s)}"
         self._say(s, text)
         results = self.state.setdefault("results", [])
         results.append({"symbol": s["symbol"], "side": s["side"], "sent": s["at"], "closed": now.isoformat(),
@@ -361,10 +365,12 @@ class TelegramSignals:
                     s["seen"] = (t + step).isoformat()
                 if done:
                     continue
+                if not market_open(s["symbol"], now):
+                    continue  # shut: the last quote is old and its spread wide, so it decides nothing
                 price = self._price_for(s)
                 if price and self._walk(s, price, price, now):
                     continue
-                if now - at > pd.Timedelta(days=3):
+                if traded_time(df.index, at, now) >= LIFE:
                     self._finish(s, price, "expired", now)
             except Exception:  # noqa: BLE001 - one market failing must not stop the others
                 log.warning("telegram follow-up for %s failed", s.get("symbol"), exc_info=True)
@@ -446,6 +452,13 @@ class TelegramSignals:
                     log.exception("telegram round failed")
 
         threading.Thread(target=run, name="apex-telegram", daemon=True).start()
+
+
+def traded_time(index: pd.DatetimeIndex, start: pd.Timestamp, end: pd.Timestamp) -> pd.Timedelta:
+    """How long the market really traded between two moments: a weekend, a holiday or an early close has no
+    candles, so it doesn't count."""
+    step = pd.Series(index[-50:]).diff().min()
+    return step * int(((index >= start) & (index < end)).sum())
 
 
 def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: pd.Timestamp) -> str:

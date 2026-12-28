@@ -668,7 +668,10 @@ class LiveAccount:
         loss = abs(mt5.order_calc_profit(kind, sym, 1.0, price, stop) or 0)
         if loss <= 0:
             raise RuntimeError("the broker could not price the stop")
-        balance = a["seen"]["balance"]
+        balance = float((a.get("seen") or {}).get("balance") or 0)
+        if balance <= 0:
+            self._log(f"{a['login']} {t['symbol']}: skipped, there is no money in this account (balance 0).")
+            return
         pct, why = self.risk_for(a, t, mt5)
         lots = balance * pct / 100 / loss
         step = si.volume_step or 0.01

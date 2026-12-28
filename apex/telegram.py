@@ -44,6 +44,7 @@ from apex.signals import BUY, SELL
 from apex.strategy import CHOOSER, NAMES
 
 log = logging.getLogger("apex.telegram")
+LIFE = pd.Timedelta(days=3)  # of trading, after which a signal is no longer followed
 TP_STEPS = (0.5, 1.0, 1.5, 2.0, 2.5)  # take-profits in multiples of the stop distance
 ICON = {
     "XAUUSD": "🥇",
@@ -286,35 +287,48 @@ class TelegramSignals:
         self.send(f"{head}\n{text}\n\n🤖 APEX Trading Bot", reply_to=s.get("msg"))
 
     def _finish(self, s: dict, price: float | None, why: str, now: pd.Timestamp) -> None:
-        """Close a followed signal. Its result: the highest take-profit it reached, or, when it reached none,
-        the gain or loss at the price it closed (the full stop when the stop was hit)."""
+        """Close a followed signal. Its result is what someone following it really got: a fifth of the
+        position closed at each take-profit reached, the rest out where the signal ended (the full stop
+        before TP1, the entry after it, or the price when a new signal replaced it or it expired).
+        Counting the highest take-profit reached as the whole result made a losing week look like a
+        winning one."""
         if s not in self.state.get("live", []):
             return
         self.state["live"].remove(s)
-        banked = self._pips(s, TP_STEPS[s["hit"] - 1] * s["dist"]) if s["hit"] else None
+        share = 1 / len(TP_STEPS)
+        hit = s["hit"]
+        banked_r = sum(share * k for k in TP_STEPS[:hit])  # in multiples of the stop distance
+        left = 1 - share * hit
+        dist = s["dist"] or 1e-12
         d = digits(s["entry"])
         if why == "stop loss":
-            result, text = (
-                -self._pips(s, s["dist"]),
-                f"❌ Stop loss hit: -{self._pips(s, s['dist']):g} {self._unit(s)}",
-            )
-        elif why == "breakeven":
-            result = banked
-            text = f"⚪ Back to entry after TP{s['hit']}: closed at breakeven, +{banked:g} {self._unit(s)} banked"
-        elif why == "all targets":
-            result, text = banked, f"🏁 TP{len(TP_STEPS)} hit: all targets done, +{banked:g} {self._unit(s)}"
+            rest_r, text = -1.0, f"❌ Stop loss hit: -{self._pips(s, s['dist']):g} {self._unit(s)}"
+        elif why in ("breakeven", "all targets"):
+            rest_r = 0.0
         else:
+            rest_r = (price - s["entry"]) * s["dir"] / dist if price else 0.0
+        r = banked_r + left * rest_r
+        result = round(self._pips(s, abs(r) * dist), 1) * (1 if r >= 0 else -1)
+        sign = "+" if result >= 0 else ""
+        if why == "breakeven":
+            text = (f"⚪ Back to entry after TP{hit}: closed at breakeven, {sign}{result:g} {self._unit(s)} banked "
+                    f"(a fifth closed at each target)")  # fmt: skip
+        elif why == "all targets":
+            text = f"🏁 TP{len(TP_STEPS)} hit: all targets done, +{result:g} {self._unit(s)}"
+        elif why != "stop loss":
             now_pips = self._pips(s, (price - s["entry"]) * s["dir"]) if price else 0.0
-            result = banked if banked is not None else now_pips
-            label = {"new signal": "A new signal replaced it", "expired": "Closed after 3 days"}.get(why, why)
+            label = {
+                "new signal": "A new signal replaced it",
+                "expired": "Stopped following after 3 trading days",
+            }.get(why, why)
             at = f" at {price:.{d}f}" if price else ""
-            text = f"🔁 {label}{at}: {'+' if result >= 0 else ''}{result:g} {self._unit(s)}" + (
-                f" (TP{s['hit']} reached)" if banked is not None else ""
-            )
+            text = f"🔁 {label}{at}: {'+' if now_pips >= 0 else ''}{now_pips:g} {self._unit(s)}"
+            if hit:
+                text += f"\n🎯 Best target reached: TP{hit}. Result with a fifth closed at each target: {sign}{result:g} {self._unit(s)}"
         self._say(s, text)
         results = self.state.setdefault("results", [])
         results.append({"symbol": s["symbol"], "side": s["side"], "sent": s["at"], "closed": now.isoformat(),
-                        "pips": result, "unit": self._unit(s), "outcome": why, "tp": s["hit"]})  # fmt: skip
+                        "pips": result, "r": round(r, 2), "unit": self._unit(s), "outcome": why, "tp": hit})  # fmt: skip
         del results[:-500]
 
     def _walk(self, s: dict, high: float, low: float, now: pd.Timestamp) -> bool:
@@ -361,10 +375,12 @@ class TelegramSignals:
                     s["seen"] = (t + step).isoformat()
                 if done:
                     continue
+                if not market_open(s["symbol"], now):
+                    continue  # shut: the last quote is old and its spread wide, so it decides nothing
                 price = self._price_for(s)
                 if price and self._walk(s, price, price, now):
                     continue
-                if now - at > pd.Timedelta(days=3):
+                if traded_time(df.index, at, now) >= LIFE:
                     self._finish(s, price, "expired", now)
             except Exception:  # noqa: BLE001 - one market failing must not stop the others
                 log.warning("telegram follow-up for %s failed", s.get("symbol"), exc_info=True)
@@ -446,6 +462,13 @@ class TelegramSignals:
                     log.exception("telegram round failed")
 
         threading.Thread(target=run, name="apex-telegram", daemon=True).start()
+
+
+def traded_time(index: pd.DatetimeIndex, start: pd.Timestamp, end: pd.Timestamp) -> pd.Timedelta:
+    """How long the market really traded between two moments: a weekend, a holiday or an early close has no
+    candles, so it doesn't count."""
+    step = pd.Series(index[-50:]).diff().min()
+    return step * int(((index >= start) & (index < end)).sum())
 
 
 def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: pd.Timestamp) -> str:

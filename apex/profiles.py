@@ -22,11 +22,6 @@ The edge is still thin (profit factor 1.10), so this makes gold better, not safe
   0.6 PF 1.32 on the unseen part against about 1.02 for all signals, so this trades some edge for frequency.
 - Tried and not used: the same filters on NAS100 (better on one half, worse on the other) and
   EURUSD (losing whatever the filter).
-
-2026-12-27, Exness 15-minute candles from late 2022, spread and trailing stop included (tools/strategy_review.py),
-oldest 70% / newest 30%, sum of R with a 3R target and then a 4R target:
-- XAUUSD +55.9 / +39.7 and +54.7 / +57.9; signals of 60%+ alone +19.2 / +74.2 and +24.4 / +87.8.
-- NAS100 +30.4 / +48.0 and +49.9 / +42.9; signals of 60%+ alone +57.2 / -8.9 and +66.1 / -7.8.
 """
 
 from __future__ import annotations
@@ -38,6 +33,8 @@ import pandas as pd
 from apex.signals import BUY, HOLD, SELL
 
 PROFILES = {
+    # 4R targets (chosen 2026-12-27): over 4 years of MetaTrader prices, gold's and NAS100's rules made more
+    # with a 4R target than with 3R in both the older and the newer part (tools/strategy_review.py).
     "XAUUSD": {"agree": True, "stop_atr_multiple": 2.0, "reward_risk_ratio": 4.0, "min_score": 0.5},
     "NAS100": {"reward_risk_ratio": 4.0},
     "BTCUSD": {"hours": (7, 20)},

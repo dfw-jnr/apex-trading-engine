@@ -214,7 +214,7 @@ const chart = LW.createChart(chartEl, {
 });
 // Smaller price and time labels on laptop screens (same sizes as the compact rule in style.css).
 const compactScreen = matchMedia("(min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px)");
-const sizeChartText = () => chart.applyOptions({ layout: { fontSize: compactScreen.matches ? 10 : 12 } });
+const sizeChartText = () => chart.applyOptions({ layout: { fontSize: compactScreen.matches ? 11 : 12 } });
 compactScreen.addEventListener("change", sizeChartText);
 sizeChartText();
 const candleSeries = chart.addSeries(LW.CandlestickSeries, {
@@ -349,6 +349,7 @@ function applyLook(changes = {}) {
     if (look[k]) root.style.setProperty(`--${k}`, look[k]);
     else root.style.removeProperty(`--${k}`);
   }
+  root.toggleAttribute("data-accent", !!look.accent); // theme.css: a picked highlight color also shows on the black bars
   // Black or white text on the buy, sell and highlight colors, whichever reads better on the picked color.
   for (const k of ["up", "down", "accent"]) {
     const [r, g, b] = (cssVar(`--${k}`).match(/[0-9a-f]{2}/gi) || []).map((x) => (parseInt(x, 16) / 255) ** 2.2);
@@ -357,8 +358,8 @@ function applyLook(changes = {}) {
   const light = look.theme === "light", minimal = look.theme === "minimal";
   const up = cssVar("--up"), down = cssVar("--down");
   chart.applyOptions({
-    layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--muted"), panes: { separatorColor: cssVar("--line") } },
-    grid: { vertLines: { visible: !minimal, color: light ? "#f3f4f7" : "#161e2a" }, horzLines: { visible: !minimal, color: light ? "#f3f4f7" : "#161e2a" } },
+    layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--muted"), fontFamily: getComputedStyle(document.body).fontFamily, panes: { separatorColor: cssVar("--line") } },
+    grid: { vertLines: { visible: !minimal, color: light ? "#f3f3f1" : "#1a1d21" }, horzLines: { visible: !minimal, color: light ? "#f3f3f1" : "#1a1d21" } },
     rightPriceScale: { borderColor: cssVar("--line") },
     timeScale: { borderColor: cssVar("--line") },
   });
@@ -431,6 +432,8 @@ $("theme").addEventListener("click", (e) => {
 });
 document.addEventListener("click", (e) => { if (!lookMenu.contains(e.target) && e.target !== $("theme")) lookMenu.classList.add("hidden"); });
 applyLook();
+// The charts draw their own text: once the page's typeface has arrived, draw it again.
+document.fonts?.load('12px "Archivo Variable"').then(() => applyLook()).catch(() => { /* the system font stays */ });
 
 // Drawing tools (trend line, rectangle, long/short position, ruler, text...), kept per market.
 let barsMemo = { key: "", bars: [] };
@@ -971,7 +974,6 @@ function renderSignalPanel() {
   pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;
   if (!state.replay) lastSignal[state.symbol] = { className: pill.className, html: pill.innerHTML };
   renderHero(sig);
-  $("gauge-fill").style.left = `calc(${((sig.score ?? 0) + 1) * 50}% - 2px)`;
 
   renderAiBox();
   renderSmartMoney();
@@ -1003,8 +1005,19 @@ function renderQuote(price, d) {
   $("q-change").className = move > 0 ? "pos" : move < 0 ? "neg" : "";
 }
 
+// The scale under the signal: bars that climb away from Hold, lit from the middle to today's score.
+const TICKS = 41;
+function renderGauge(score) {
+  $("gauge-ticks").innerHTML = Array.from({ length: TICKS }, (_, i) => {
+    const x = (i / (TICKS - 1)) * 2 - 1, lit = score && x * score >= 0 && Math.abs(x) <= Math.abs(score) + 0.001;
+    return `<i class="${lit ? (score > 0 ? "up" : "down") : ""}" style="height:${Math.round(16 + 84 * Math.abs(x) ** 1.4)}%"></i>`;
+  }).join("");
+  $("gauge-fill").style.left = `${(score + 1) * 50}%`;
+}
+
 function renderHero(sig) {
   const score = sig?.score ?? 0, word = sig?.signal ?? "…";
+  renderGauge(score);
   $("hero").className = `hero h-${word === "…" ? "wait" : word.toLowerCase()}`;
   $("hero-word").textContent = word;
   $("hero-score").textContent = sig ? `${score >= 0 ? "+" : "−"}${Math.abs(score).toFixed(2)}` : "";
@@ -2352,7 +2365,7 @@ function renderHomeWatch() {
       return `<button class="mkt ${way}" data-mkt="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}: open its chart">
         <span class="mkt-top"><b>${escapeHtml(m.symbol)}</b>${m.open ? "" : "<small>Closed</small>"}</span><small class="mkt-name">${escapeHtml(m.name)}</small>
         <span class="mkt-move">${c == null ? (m.error ? "No price" : "…") : `${way === "up" ? "▲ +" : way === "down" ? "▼ −" : ""}${Math.abs(c).toFixed(2)}%`}</span>
-        <small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
+        ${mktArea(m.spark)}<small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
     }).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
   if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
 }
@@ -2378,6 +2391,13 @@ async function loadHome() {
 }
 setInterval(() => { if (inView("home")) loadHome(); }, 10_000);
 
+// The day's prices as a shaded shape along the bottom of a Home box.
+function mktArea(points) {
+  if (!points || points.length < 2) return "";
+  const lo = Math.min(...points), span = Math.max(...points) - lo || 1;
+  const line = points.map((v, i) => `${((i / (points.length - 1)) * 100).toFixed(1)} ${(36 - ((v - lo) / span) * 32).toFixed(1)}`).join("L");
+  return `<svg class="mkt-area" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 40L${line}L100 40Z"/></svg>`;
+}
 function spark(points, up) {
   if (points.length < 2) return "<span></span>";
   const lo = Math.min(...points), span = Math.max(...points) - lo || 1;

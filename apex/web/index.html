@@ -4,8 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>APEX · Signal terminal</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%234c7dff'/></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261229c" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%23f2b705'/></svg>" />
+  <link rel="preload" href="/static/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/static/style.css?v=20261229d" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261229d" />
 </head>
 <body>
   <script>
@@ -63,14 +65,14 @@
       <div class="panel-body" data-panel="signals">
         <div id="hero" class="hero h-wait">
           <div class="hero-top"><span><small>APEX signal</small><b id="hero-word">…</b></span><span class="hero-side"><b id="hero-score"></b><small id="hero-note"></small></span></div>
-          <div class="gauge"><div id="gauge-fill"></div><div class="gauge-mid"></div></div>
+          <div class="gauge"><div id="gauge-ticks" class="gauge-ticks" aria-hidden="true"></div><div id="gauge-fill"></div></div>
           <div class="gauge-scale"><span>Sell</span><span>Hold</span><span>Buy</span></div>
         </div>
+        <div id="tf-scores" class="tf-scores"></div>
         <div id="dollar-box" class="ai-box"></div>
         <div id="ai-box" class="ai-box"></div>
         <div id="odds-box" class="ai-box odds-box"></div>
         <div id="smart-box"></div>
-        <div id="tf-scores" class="tf-scores"></div>
         <h3>Indicator votes <small id="vote-count"></small></h3>
         <div id="vote-bar" class="vote-bar"></div>
         <div id="votes" class="votes"></div>
@@ -217,6 +219,6 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261229c" type="module"></script>
+  <script src="/static/app.js?v=20261229d" type="module"></script>
 </body>
 </html>

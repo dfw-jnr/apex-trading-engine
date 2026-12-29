@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from apex import brake, ntfy, trial
+from apex import asia_trial, brake, ntfy, trial
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
@@ -42,6 +42,8 @@ log = logging.getLogger("apex.autobot")
 from apex.money import contract_size  # noqa: E402,F401 (re-exported)
 from apex.money import size as money_size  # noqa: E402
 
+# practice trials: their part of the state file, and their rules
+TRIALS = {"trial": trial, "asia_trial": asia_trial}
 DEFAULT_STATE = {
     "enabled": False,
     "symbols": ["XAUUSD", "NAS100"],
@@ -69,7 +71,8 @@ class AutoBot:
         self.notify_topic = notify_topic
         self.interval = interval
         self.fx = fx  # apex.money.Fx: dollars per price unit on non-dollar markets
-        self.trial = False  # the owner's bot also runs the practice trial (apex.trial)
+        self.trial = False  # the owner's bot also runs the practice trials (TRIALS)
+        self.telegram = False  # the Telegram signals follow this bot's markets (the owner's bot)
         self.quote = quote  # symbol -> {"bid", "ask"}: entries pay the spread like a real account
         self.lock = threading.RLock()
         self.state = self._load()
@@ -157,8 +160,8 @@ class AutoBot:
     def reset(self) -> dict:
         with self.lock:
             keep = {k: self.state[k] for k in ("enabled", "symbols", "risk_pct")}
-            if "trial" in self.state:
-                keep["trial"] = self.state["trial"]  # its record is the point of the trial
+            # the record is the point of a trial
+            keep |= {k: self.state[k] for k in TRIALS if k in self.state}
             self.state = {**json.loads(json.dumps(DEFAULT_STATE)), **keep}
             self.guard = LossProtection(replace(self.risk))
             self._log("Bot account reset to 10,000.")
@@ -210,11 +213,15 @@ class AutoBot:
                 "log": self.state["log"][:50],
                 "markets": self.status,
                 "notifications": bool(self.topic()),
+                "telegram": self.telegram,
                 "protection": self.guard.status(),
                 "paused": brake.paused(self.state["closed"], pd.Timestamp.now(tz="UTC")),
-                "trial": trial.summary(self._trial(), {k: v.get("price") for k, v in self.status.items()})
+                "trials": [
+                    m.summary(self._trial(k), {k: v.get("price") for k, v in self.status.items()})
+                    for k, m in TRIALS.items()
+                ]
                 if self.trial
-                else None,
+                else [],
             }
 
     def _close(self, t: dict, price: float, reason: str, when: str | None = None) -> None:
@@ -266,21 +273,22 @@ class AutoBot:
             True,
         )
 
-    # ---------------------------------------------------------------- the practice trial (apex.trial)
+    # ---------------------------------------------------------------- the practice trials
 
-    def _trial(self) -> dict:
-        return self.state.setdefault("trial", trial.fresh())
+    def _trial(self, key: str) -> dict:
+        return self.state.setdefault(key, trial.fresh())
 
-    def _step_trial(self, symbol: str, work) -> None:
-        """Runs one part of the trial. Whatever goes wrong there must not stop the bot's own trading."""
+    def _step_trials(self, symbol: str, work) -> None:
+        """Runs one part of each trial. Whatever goes wrong there must not stop the bot's own trading."""
         if not self.trial:
             return
-        try:
-            with self.lock:
-                for msg in work(self._trial()):
-                    self._log(msg)
-        except Exception:  # noqa: BLE001
-            log.warning("practice trial failed on %s", symbol, exc_info=True)
+        for key, module in TRIALS.items():
+            try:
+                with self.lock:
+                    for msg in work(module, self._trial(key)):
+                        self._log(msg)
+            except Exception:  # noqa: BLE001
+                log.warning("practice trial %s failed on %s", key, symbol, exc_info=True)
 
     def _safe_quote(self, symbol: str) -> dict | None:
         try:
@@ -301,7 +309,9 @@ class AutoBot:
     def step(self, now: pd.Timestamp | None = None) -> None:
         now = now or pd.Timestamp.now(tz="UTC")
         with self.lock:
-            running = self.state["open"] + (self._trial()["open"] if self.trial else [])
+            running = list(self.state["open"])
+            for key in TRIALS if self.trial else ():
+                running += self._trial(key)["open"]
             symbols = list(dict.fromkeys(self.state["symbols"] + [t["symbol"] for t in running]))
             enabled = self.state["enabled"]
         for symbol in symbols:
@@ -336,7 +346,7 @@ class AutoBot:
                     self._close(t, exit_price, reason, pd.Timestamp(when, unit="s", tz="UTC").isoformat())
                 elif self.state.get("protect", True):
                     self._protect(t, bars)
-        self._step_trial(symbol, lambda book: trial.check_exits(book, symbol, bars))
+        self._step_trials(symbol, lambda m, book: m.check_exits(book, symbol, bars, now))
         if trade and not market_open(symbol, now):
             # Weekend or holiday: no new trades until the market opens again, then the bot carries on by itself.
             with self.lock:
@@ -356,7 +366,7 @@ class AutoBot:
             return
         done = bars[bars.index + bar_len <= now]
         trend = float(closed[f"score_{self.engine.timeframes[-1]}"].iloc[-1])
-        self._step_trial(symbol, lambda book: trial.check_entry(
+        self._step_trials(symbol, lambda m, book: m.check_entry(
             book, symbol, done, trend, price, lambda: self._safe_quote(symbol), now))  # fmt: skip
         row, prev = closed.iloc[-1], closed.iloc[-2]
         sig, when = row["signal"], closed.index[-1].isoformat()
@@ -479,7 +489,11 @@ class BotBook:
         with self.lock:
             bots = list(self.bots.values())
         for b in bots:
-            if b.state["enabled"] or b.state["open"] or (b.trial and b.state.get("trial", {}).get("open")):
+            if (
+                b.state["enabled"]
+                or b.state["open"]
+                or (b.trial and any(b.state.get(k, {}).get("open") for k in TRIALS))
+            ):
                 try:
                     b.step(now)
                 except Exception:  # noqa: BLE001 - one person's bot failing must not stop the others

@@ -1972,17 +1972,18 @@ function renderBot() {
     const note = m.error ? `<span class="neg">${m.error}</span>` : s.enabled && typeof m.closed === "string" ? escapeHtml(m.closed) : s.enabled && weekend && !crypto.has(sym) ? "Closed for the weekend, opens Sunday 22:00 GMT" : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
     return `<div class="row"><b>${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
   }).join("") || `<p class="muted">Pick at least one market.</p>`;
-  renderTrial(s.trial);
+  $("bot-telegram").classList.toggle("hidden", !s.telegram);
+  $("bot-trial").innerHTML = (s.trials || []).map(trialHtml).join("");
   $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
   $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
   if (!state.replay) $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
   $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
 }
-// The practice trial (apex/trial.py): its own trades, never copied to an account.
-function renderTrial(t) {
+// A practice trial (apex/trial.py, apex/asia_trial.py): its own trades, never copied to an account.
+function trialHtml(t) {
   const r = (x) => `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${x.toFixed(1)}R</span>`;
   const row = (x, text) => `<div class="row"><b class="${x.dir > 0 ? "pos" : "neg"}">${x.side}</b><span><b>${escapeHtml(x.symbol)}</b> ${text}</span>${r(x.r)}<span></span></div>`;
-  $("bot-trial").innerHTML = !t ? "" : `<h3>Practice trial: ${escapeHtml(t.name)}</h3>
+  return `<h3>Practice trial: ${escapeHtml(t.name)}</h3>
     <p class="muted">${t.markets.map(escapeHtml).join(", ")} only, never copied to your accounts. ${t.trades ? `${t.trades} closed, ${t.wins} won, total ${r(t.total_r)}.` : "No closed trades yet."} 1R is the amount risked on one trade.</p>
     <div class="table">${t.open.map((x) => row(x, `open @ ${fmt(x.entry, decimals(x.entry))}`)).join("")}${t.closed.map((x) => row(x, escapeHtml(x.reason))).join("")}</div>`;
 }

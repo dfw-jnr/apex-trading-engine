@@ -25,7 +25,6 @@ import numpy as np
 import pandas as pd
 
 from apex import indicators as ind
-from apex.tjr import ny
 
 START = 20 * 60
 KEEP_DAYS = 5
@@ -41,6 +40,10 @@ class Setup:
     gap1: float  # the nearest 4-hour or 1-hour gap
     day: float  # yesterday's low for a sell, high for a buy
     eq_ok: bool
+
+
+def ny(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    return index.tz_convert("America/New_York")
 
 
 def big_candles(bars: pd.DataFrame, minutes: int) -> pd.DataFrame:

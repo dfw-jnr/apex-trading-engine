@@ -54,7 +54,7 @@ def _close(book: dict, t: dict, price: float, reason: str, when: pd.Timestamp) -
     return f"Practice trial, {t['symbol']}: closed {t['side']} ({reason}), {r:+.1f}R."
 
 
-def check_exits(book: dict, symbol: str, bars: pd.DataFrame) -> list[str]:
+def check_exits(book: dict, symbol: str, bars: pd.DataFrame, now: pd.Timestamp | None = None) -> list[str]:
     said = []
     for t in [t for t in book["open"] if t["symbol"] == symbol]:
         hit = settle({**t, "time": int(pd.Timestamp(t["time"]).timestamp())}, bars)
@@ -68,20 +68,12 @@ def check_entry(
     book: dict, symbol: str, bars: pd.DataFrame, trend: float, price: float, quote, now: pd.Timestamp
 ) -> list[str]:
     """`bars`: closed candles only. `quote`: () -> {"bid", "ask"} or None, asked for only when there is a trade."""
-    if symbol not in MARKETS or not len(bars):
+    if symbol not in MARKETS or not new_candle(book, symbol, bars, now):
         return []
-    when = bars.index[-1].isoformat()
-    if book["last"].get(symbol) == when:
-        return []
-    book["last"][symbol] = when
-    if now - bars.index[-1] > 2 * (bars.index[-1] - bars.index[-2]):
-        return []  # an old candle: APEX was off when it closed
     s = signal(bars, trend)
     if s is None:
         return []
-    q = quote()
-    bid = q["bid"] if q else price
-    spread = max(0.0, q["ask"] - q["bid"]) if q else 0.0
+    bid, spread = prices(quote, price)
     said, d = [], s["dir"]
     for t in [t for t in book["open"] if t["symbol"] == symbol]:
         if t["dir"] == d:
@@ -91,18 +83,36 @@ def check_entry(
     risk = (entry - s["stop"]) * d
     if risk <= 2 * spread or risk <= 0:
         return said
-    t = {
-        "id": uuid.uuid4().hex[:6], "symbol": symbol, "side": "BUY" if d > 0 else "SELL", "dir": d, "entry": entry,
-        "stop": s["stop"], "target": entry + d * TARGET_R * risk, "spread": spread, "time": now.isoformat(),
-        "strategy": NAME,
-    }  # fmt: skip
-    book["open"].append(t)
-    said.append(f"Practice trial, {symbol}: {t['side']} @ {entry:,.5g}, stop {t['stop']:,.5g}, "
-                f"target {t['target']:,.5g} ({NAME}). Not copied to any account.")  # fmt: skip
+    said.append(enter(book, symbol, d, entry, s["stop"], entry + d * TARGET_R * risk, spread, now, NAME))
     return said
 
 
-def summary(book: dict, prices: dict) -> dict:
+def new_candle(book: dict, symbol: str, bars: pd.DataFrame, now: pd.Timestamp) -> bool:
+    """True once for each closed candle, unless it is an old one (APEX was off when it closed)."""
+    if len(bars) < 2 or book["last"].get(symbol) == bars.index[-1].isoformat():
+        return False
+    book["last"][symbol] = bars.index[-1].isoformat()
+    return now - bars.index[-1] <= 2 * (bars.index[-1] - bars.index[-2])
+
+
+def prices(quote, price: float) -> tuple[float, float]:
+    """(bid, spread) now; the candle's price without a spread when there is no quote."""
+    q = quote()
+    return (q["bid"], max(0.0, q["ask"] - q["bid"])) if q else (price, 0.0)
+
+
+def enter(book: dict, symbol: str, d: int, entry: float, stop: float, target: float, spread: float,
+          now: pd.Timestamp, name: str) -> str:  # fmt: skip
+    t = {
+        "id": uuid.uuid4().hex[:6], "symbol": symbol, "side": "BUY" if d > 0 else "SELL", "dir": d, "entry": entry,
+        "stop": stop, "target": target, "spread": spread, "time": now.isoformat(), "strategy": name,
+    }  # fmt: skip
+    book["open"].append(t)
+    return (f"Practice trial, {symbol}: {t['side']} @ {entry:,.5g}, stop {stop:,.5g}, "
+            f"target {target:,.5g} ({name}). Not copied to any account.")  # fmt: skip
+
+
+def summary(book: dict, prices: dict, name: str = NAME, markets: tuple[str, ...] = MARKETS) -> dict:
     """For the page."""
     rows = []
     for t in book["open"]:
@@ -110,5 +120,5 @@ def summary(book: dict, prices: dict) -> dict:
         out = p + (t["spread"] if t["dir"] < 0 else 0)
         rows.append({**t, "r": round((out - t["entry"]) * t["dir"] / abs(t["entry"] - t["stop"]), 2)})
     r = [t["r"] for t in book["closed"]]
-    return {"name": NAME, "markets": list(MARKETS), "open": rows, "trades": len(r), "wins": sum(x > 0 for x in r),
+    return {"name": name, "markets": list(markets), "open": rows, "trades": len(r), "wins": sum(x > 0 for x in r),
             "total_r": round(sum(r), 1), "closed": book["closed"][-5:][::-1]}  # fmt: skip

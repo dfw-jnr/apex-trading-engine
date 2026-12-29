@@ -1,11 +1,11 @@
 """Trade signals to Telegram.
 
-Every minute, for each market in APEX_TELEGRAM_SYMBOLS (gold and Bitcoin by default), the latest
-closed candle is checked. When the signal is BUY or SELL with a confidence of at least
+Every minute, for each market ticked in the owner's bot (Bot tab), the latest closed candle is checked. When the signal is BUY or SELL with a confidence of at least
 APEX_TELEGRAM_MIN_CONFIDENCE percent (50 by default), one message goes to the Telegram chat: entry, five take-profits, stop loss, confidence, reasons and the time (Ghana time = GMT).
 
 It runs whether or not the practice bot is switched on, and each signal is sent once when it
-starts. Every 4 hours from 00:00 GMT, the signals still running are sent again as an update.
+starts. A market that is ticked joins the signal it is showing within a minute; one that is unticked gets no
+new signals, but the one already sent is still followed to its end. Every 4 hours from 00:00 GMT, the signals still running are sent again as an update.
 
 - Stale signals are skipped: when the spread is more than half the stop distance, or the price has
   already gone through the stop or run a whole stop distance (apex.checks.stale_reason).
@@ -95,12 +95,14 @@ def format_signal(symbol: str, side: str, entry: float, stop: float, score: floa
 
 
 class TelegramSignals:
-    def __init__(self, fetch, engine, risk, path: Path, quote=None, interval: float = 60.0):
+    def __init__(self, fetch, engine, risk, path: Path, quote=None, interval: float = 60.0,
+                 markets=None):  # fmt: skip
         self.fetch = fetch  # symbol -> (df, meta)
         self.engine = engine
         self.risk = risk
         self.path = path
         self.quote = quote
+        self.markets = markets  # () -> the markets to post; without it, APEX_TELEGRAM_SYMBOLS
         self.interval = interval
         self.state = self._load()
         self._stop = threading.Event()
@@ -123,11 +125,22 @@ class TelegramSignals:
 
     @property
     def symbols(self) -> list[str]:
-        return [
-            s.strip().upper()
-            for s in os.getenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,BTCUSD").split(",")
-            if s.strip() and not watch_only(s)
-        ]
+        if self is not None and self.markets:
+            names = self.markets()
+        else:
+            names = os.getenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,BTCUSD").split(",")
+        return [s.strip().upper() for s in names if s.strip() and not watch_only(s)]
+
+    def _sync(self, symbols: list[str]) -> None:
+        """Notes which markets were added or removed since the last look. An added one joins the signal it is
+        showing (`join`), instead of staying quiet until the next one starts."""
+        before = self.state.get("markets")
+        if before is not None:  # None: the first look ever, when nothing was added by hand
+            added = [s for s in symbols if s not in before]
+            self.state["join"] = [s for s in [*self.state.get("join", []), *added] if s in symbols]
+            for s in set(before) - set(symbols):
+                self.state.get("pending", {}).pop(s, None)
+        self.state["markets"] = symbols
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -412,13 +425,16 @@ class TelegramSignals:
         slot = now.floor("4h").isoformat()
         round_up = self.state.get("slot") not in (None, slot)
         self.state["slot"] = slot
-        for symbol in self.symbols:
+        symbols = self.symbols
+        self._sync(symbols)
+        for symbol in symbols:
             if not market_open(symbol, now):
                 # Weekend: nothing to send for a shut market. Its signals start again once it opens.
                 self.state.setdefault("pending", {}).pop(symbol, None)
                 continue
             try:
-                first = symbol not in self.state["sent"]
+                joining = symbol in self.state.get("join", [])
+                first = symbol not in self.state["sent"] and not joining
                 pending = self.state.setdefault("pending", {}).get(symbol)
                 if pending and now - pd.Timestamp(pending["at"]) < pd.Timedelta(minutes=15):
                     # Not delivered last time: keep trying while the signal is still fresh.
@@ -444,6 +460,9 @@ class TelegramSignals:
                     update = self.check(symbol, now, update=True)
                     if update and not self.send(update):
                         self.state["pending"][symbol] = {"text": update, "at": now.isoformat()}
+                if joining:
+                    self.state["join"].remove(symbol)
+                    self.state["sent"].setdefault(symbol, "")
                 self._save()
             except Exception:  # noqa: BLE001 - one market failing must not stop the other
                 log.warning("telegram signal for %s failed", symbol, exc_info=True)

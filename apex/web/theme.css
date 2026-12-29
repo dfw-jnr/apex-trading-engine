@@ -422,3 +422,18 @@ button.primary { padding: 12px; font-size: 14.5px; font-weight: 700; border-radi
 .mine-bars div { align-items: stretch; justify-content: stretch; }
 .mine-bars i { width: 100%; }
 .mine-chal > button { margin-top: 12px; }
+
+/* On a computer the market picker is a small list under its button, clear of Sell and Buy */
+@media (min-width: 701px) {
+  .picker { width: 370px; height: min(430px, calc(100dvh - 165px)); margin-top: 52px; border-radius: 10px; }
+  .pk-top { gap: 6px; padding: 10px 10px 6px; }
+  .pk-top input { height: 34px; padding: 0 11px; font-size: 13.5px; }
+  .pk-x { width: 34px; height: 34px; font-size: 18px; }
+  .pk-tabs { flex-wrap: nowrap; padding: 0 10px 8px; gap: 0; }
+  .pk-tabs button { padding: 5px 5.5px; font-size: 11.5px; }
+  .pk-list { padding: 4px 6px 8px; scrollbar-width: thin; }
+  .pk-list > button { grid-template-columns: 28px minmax(0, 1fr) 46px 74px; gap: 9px; min-height: 40px; padding: 3px 6px; }
+  .pk-list .mi { width: 22px; height: 22px; }
+  .pk-list .mi-pair { width: 28px; height: 22px; } .pk-list .mi-pair .mi { width: 18px; height: 18px; } .pk-list .mi-pair .mi + .mi { left: 10px; top: 4px; }
+  .pk-name b, .pk-price b { font-size: 12.5px; } .pk-name small, .pk-price small { font-size: 11px; }
+}

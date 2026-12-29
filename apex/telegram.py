@@ -9,8 +9,9 @@ new signals, but the one already sent is still followed to its end. Every 4 hour
 
 - Stale signals are skipped: when the spread is more than half the stop distance, or the price has
   already gone through the stop or run a whole stop distance (apex.checks.stale_reason).
-- Follow-ups: each signal is followed, and replies go under it: "TP1 hit" (with "move the stop loss to
-  entry"), further take-profits, stop loss hit, back to entry, replaced by a new signal.
+- Follow-ups: each signal is followed, and replies go under it: take-profits reached, "move the stop loss to
+  entry" at TP2 (MOVE_STOP_AT), stop loss hit, back to entry, replaced by a signal the other way.
+- While a signal runs, a new one the same way is not posted: the first keeps running to its targets.
 - Every Friday from 21:00 GMT the week's results (win rate, pips) are posted.
 
 Setup (in .env):
@@ -46,6 +47,12 @@ from apex.strategy import CHOOSER, NAMES
 log = logging.getLogger("apex.telegram")
 LIFE = pd.Timedelta(days=3)  # of trading, after which a signal is no longer followed
 TP_STEPS = (0.5, 1.0, 1.5, 2.0, 2.5)  # take-profits in multiples of the stop distance
+# The take-profit at which the stop goes to the entry. It was TP1 until 2026-12-29: a normal pullback then ended
+# many signals before price went on to the later targets. Tested on 4 years of Exness prices (BTC: 3), spread paid,
+# together with letting a signal run when a new one comes the same way: gold -25R -> +33R, NAS100 -30R -> +27R,
+# BTC +2R -> +7R, and gold signals reaching TP5 7% -> 23%. Fewer signals win (gold 60% -> 52%). The other five
+# markets lose either way.
+MOVE_STOP_AT = 2
 ICON = {
     "XAUUSD": "🥇",
     "BTCUSD": "₿",
@@ -89,8 +96,27 @@ def format_signal(symbol: str, side: str, entry: float, stop: float, score: floa
     conf = f"{min(abs(score or 0), 1) * 100:.1f}%"
     head = f"{'🟢' if side == BUY else '🔴'} {icon(symbol)} {symbol} - {side}".replace("  ", " ")
     return (
-        f"{head}\n@{entry:.{d}f}\n\n{tps}\n💸 SL {stop:.{d}f}\n🎯 Confidence: {conf}\n"
+        f"{head}\n@{entry:.{d}f}\n\n{tps}\n💸 SL {stop:.{d}f}\n🔒 Move SL to entry at TP{MOVE_STOP_AT}\n🎯 Confidence: {conf}\n"
         f"📊 Reasons: {reasons}\n⏰ Time (Ghana GMT): {when.strftime('%H:%M:%S')}\n\n🤖 APEX Trading Bot"
+    )
+
+
+def format_update(s: dict, now: pd.Timestamp) -> str:
+    """The 4-hourly look at a signal that is still running: its own entry and targets, not new ones."""
+    d = digits(s["entry"])
+    tps = "\n".join(
+        f"{'✅' if i <= s['hit'] else '💰'} TP{i} {s['entry'] + s['dir'] * k * s['dist']:.{d}f}"
+        for i, k in enumerate(TP_STEPS, 1)
+    )
+    moved = s["hit"] >= s.get("move_at", 1)
+    stop = f"{s['entry']:.{d}f} (entry)" if moved else f"{s['stop']:.{d}f}"
+    since = pd.Timestamp(s["at"])
+    head = f"{'🟢' if s['dir'] > 0 else '🔴'} {icon(s['symbol'])} {s['symbol']} - {s['side']}".replace(
+        "  ", " "
+    )
+    return (
+        f"🔁 4-hour update: still running\n{head}\n@{s['entry']:.{d}f} (sent {since.strftime('%b %d, %H:%M')} GMT)\n\n"
+        f"{tps}\n💸 SL {stop}\n⏰ Time (Ghana GMT): {now.strftime('%H:%M:%S')}\n\n🤖 APEX Trading Bot"
     )
 
 
@@ -198,9 +224,8 @@ class TelegramSignals:
             return None
         return q if q and q.get("ask") and q.get("bid") else None
 
-    def check(self, symbol: str, now: pd.Timestamp, update: bool = False) -> str | None:
-        """The message for a new BUY/SELL on the last closed candle, or None. With `update`, the
-        signal that is running now, even if it was sent before (the 4-hourly round-up).
+    def check(self, symbol: str, now: pd.Timestamp) -> str | None:
+        """The message for a new BUY/SELL on the last closed candle, or None.
 
         A new signal's details (side, entry, stop) are left in self.last_info, for the follow-ups."""
         self.last_info = None
@@ -217,7 +242,7 @@ class TelegramSignals:
         # starts weak is sent once it gets strong enough, not again after that.
         changed = closed["signal"].ne(closed["signal"].shift())
         when = changed[changed].index[-1].isoformat()
-        if not update and self.state["sent"].get(symbol) == when:
+        if self.state["sent"].get(symbol) == when:
             return None
         if abs(float(row["score"]) if not pd.isna(row["score"]) else 0) * 100 < self.min_confidence:
             return None
@@ -237,9 +262,8 @@ class TelegramSignals:
             ref = price
         stale = stale_reason(dirn, ref, stop_dist, q["bid"], q["ask"]) if q else None
         if stale:
-            if not update:
-                self.state["sent"][symbol] = when  # this run is skipped, not sent later
-                self._remember_skip(symbol, sig, stale, now)
+            self.state["sent"][symbol] = when  # this run is skipped, not sent later
+            self._remember_skip(symbol, sig, stale, now)
             return None
         regime = row.get("regime")
         reasons = f"{sig} signal · {NAMES[choice.variant]}" + (
@@ -248,12 +272,9 @@ class TelegramSignals:
         news = NEWS.blocked(symbol, now)
         if news:
             reasons += f" · ⚠️ {news['currency']} {news['title']} due soon"
-        if update:
-            reasons += f" · 🔁 4-hour update, running since {pd.Timestamp(when).strftime('%H:%M')} GMT"
-        else:
-            self.state["sent"][symbol] = when
-            self.last_info = {"symbol": symbol, "side": sig, "dir": dirn, "entry": entry, "stop": stop,
-                              "dist": stop_dist, "at": now.isoformat()}  # fmt: skip
+        self.state["sent"][symbol] = when
+        self.last_info = {"symbol": symbol, "side": sig, "dir": dirn, "entry": entry, "stop": stop,
+                          "dist": stop_dist, "at": now.isoformat()}  # fmt: skip
         return format_signal(
             symbol, sig, entry, stop, None if pd.isna(row["score"]) else float(row["score"]), reasons, now
         )
@@ -275,7 +296,11 @@ class TelegramSignals:
             price = self._price_for(old)
             self._finish(old, price, "new signal", pd.Timestamp(info["at"]))
         live.append({**info, "msg": message_id if isinstance(message_id, int) and message_id > 1 else None,
-                     "hit": 0})  # fmt: skip
+                     "hit": 0, "move_at": MOVE_STOP_AT})  # fmt: skip
+
+    def _running(self, symbol: str, info: dict | None) -> bool:
+        live = self.state.get("live", [])
+        return bool(info) and any(s["symbol"] == symbol and s["dir"] == info["dir"] for s in live)
 
     def _price_for(self, s: dict) -> float | None:
         q = self._quote(s["symbol"])
@@ -315,7 +340,7 @@ class TelegramSignals:
         dist = s["dist"] or 1e-12
         d = digits(s["entry"])
         if why == "stop loss":
-            rest_r, text = -1.0, f"❌ Stop loss hit: -{self._pips(s, s['dist']):g} {self._unit(s)}"
+            rest_r = -1.0
         elif why in ("breakeven", "all targets"):
             rest_r = 0.0
         else:
@@ -323,6 +348,10 @@ class TelegramSignals:
         r = banked_r + left * rest_r
         result = round(self._pips(s, abs(r) * dist), 1) * (1 if r >= 0 else -1)
         sign = "+" if result >= 0 else ""
+        if why == "stop loss":
+            text = f"❌ Stop loss hit: {result:g} {self._unit(s)}"
+            if hit:
+                text = f"❌ Stop loss hit after TP{hit}: {sign}{result:g} {self._unit(s)} with a fifth closed at each target"
         if why == "breakeven":
             text = (f"⚪ Back to entry after TP{hit}: closed at breakeven, {sign}{result:g} {self._unit(s)} banked "
                     f"(a fifth closed at each target)")  # fmt: skip
@@ -348,16 +377,17 @@ class TelegramSignals:
         """Move a followed signal through one candle (or one live price). True when it closed."""
         d = s["dir"]
         worst, best = (low, high) if d > 0 else (high, low)
-        stop = s["entry"] if s["hit"] else s["stop"]  # after TP1 the stop sits at the entry
+        move_at = s.get("move_at", 1)  # signals from before 2026-12-29 were told to move it at TP1
+        moved = s["hit"] >= move_at
+        stop = s["entry"] if moved else s["stop"]
         if (worst - stop) * d <= 0:  # the stop is checked first: the careful assumption
-            self._finish(s, stop, "breakeven" if s["hit"] else "stop loss", now)
+            self._finish(s, stop, "breakeven" if moved else "stop loss", now)
             return True
         reached = s["hit"]
         for i, k in enumerate(TP_STEPS, 1):
             if (best - (s["entry"] + d * k * s["dist"])) * d >= 0:
                 reached = i
         if reached > s["hit"]:
-            first = s["hit"] == 0
             s["hit"] = reached
             if reached == len(TP_STEPS):
                 self._finish(s, None, "all targets", now)
@@ -365,8 +395,10 @@ class TelegramSignals:
             text = (
                 f"✅ TP{reached} hit: +{self._pips(s, TP_STEPS[reached - 1] * s['dist']):g} {self._unit(s)}"
             )
-            if first:
+            if reached >= move_at and not moved:
                 text += f"\n🔒 Move the stop loss to entry ({s['entry']:.{digits(s['entry'])}f})"
+            elif reached < move_at:
+                text += f"\n✋ Keep the stop loss at {s['stop']:.{digits(s['entry'])}f} until TP{move_at}"
             self._say(s, text)
         return False
 
@@ -427,6 +459,7 @@ class TelegramSignals:
         self.state["slot"] = slot
         symbols = self.symbols
         self._sync(symbols)
+        self.follow(now)  # first, so a signal that has just ended doesn't hold back a new one
         for symbol in symbols:
             if not market_open(symbol, now):
                 # Weekend: nothing to send for a shut market. Its signals start again once it opens.
@@ -447,6 +480,10 @@ class TelegramSignals:
                 msg = self.check(symbol, now)
                 info = getattr(self, "last_info", None)
                 if (
+                    msg and not first and self._running(symbol, info)
+                ):  # one the same way is still running: it goes on to its targets, and no second one is posted
+                    log.info("telegram: %s signal not posted, one the same way is running", symbol)
+                elif (
                     msg and not first
                 ):  # on the very first look, remember the current signal, don't send an old one
                     sent = self.send(msg)
@@ -456,17 +493,17 @@ class TelegramSignals:
                         self.state["pending"][symbol] = {"text": msg, "at": now.isoformat(), "info": info}
                 elif first:
                     self.state["sent"].setdefault(symbol, "")
-                if round_up and not first and not msg:
-                    update = self.check(symbol, now, update=True)
-                    if update and not self.send(update):
-                        self.state["pending"][symbol] = {"text": update, "at": now.isoformat()}
                 if joining:
                     self.state["join"].remove(symbol)
                     self.state["sent"].setdefault(symbol, "")
                 self._save()
             except Exception:  # noqa: BLE001 - one market failing must not stop the other
                 log.warning("telegram signal for %s failed", symbol, exc_info=True)
-        self.follow(now)
+        if round_up:
+            for s in self.state.get("live", []):
+                new = pd.Timestamp(s["at"]) >= now  # posted a moment ago
+                if s["symbol"] in symbols and not new and market_open(s["symbol"], now):
+                    self.send(format_update(s, now), reply_to=s.get("msg"))
         report = self.weekly(now)
         if report:
             self.send(report)
@@ -518,6 +555,6 @@ def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: p
         lines.append(f"📉 Worst: {worst['symbol']} {worst['side']} {worst['pips']:g} {u(worst)}")
     if running:
         lines.append(f"⏳ Still running: {running}")
-    lines += ["", "Results count the highest take-profit each signal reached, or its loss at the stop.",
+    lines += ["", "Results count a fifth of the trade closed at each take-profit, and the rest where the signal ended.",
               "", "🤖 APEX Trading Bot"]  # fmt: skip
     return "\n".join(lines)

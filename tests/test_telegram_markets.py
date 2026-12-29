@@ -81,3 +81,17 @@ def test_nothing_ticked_means_nothing_posted(group):
     tg.sigs["signal"] = ["HOLD"] * 7 + ["SELL"]
     tg.step(NOW + MINUTE)
     assert posted == [] and tg.symbols == []
+
+
+def test_a_new_signal_the_same_way_leaves_the_running_one_alone(group):
+    tg, ticked, posted = group
+    ticked.append("EURUSD")
+    tg.step(NOW + MINUTE)
+    (first,) = tg.state["live"]
+    tg.sigs["signal"] = ["BUY"] * 5 + ["HOLD"] + ["HOLD", "BUY"]  # a new BUY while the first still runs
+    tg.step(NOW + 2 * MINUTE)
+    assert [s for s in tg.state["live"] if s["symbol"] == "EURUSD"] == [first]
+    assert sum("EURUSD" in p for p in posted) == 1
+    tg.sigs["signal"] = ["HOLD"] * 6 + ["SELL", "SELL"]  # the other way: replaced
+    tg.step(NOW + 3 * MINUTE)
+    assert [s["side"] for s in tg.state["live"] if s["symbol"] == "EURUSD"] == ["SELL"]

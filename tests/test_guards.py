@@ -46,18 +46,43 @@ def test_follow_ups_take_profits_then_breakeven(tmp_path, monkeypatch):
     quotes = [{"bid": 104.0, "ask": 104.1}]
     tg, sent = _tg(tmp_path, monkeypatch, quotes)
     now = pd.Timestamp("2026-12-17 12:00", tz="UTC")
-    tg.df.loc[tg.df.index[2], "high"] = 110.5  # TP1 (105) and TP2 (110) on the 10:30 candle
-    tg.df.loc[tg.df.index[3] :, "low"] = 101.0  # and it stays above the entry
+    tg.df.loc[tg.df.index[2], "high"] = 105.5  # TP1 (105) on the 10:30 candle
+    tg.df.loc[tg.df.index[3] :, "low"] = 95.0  # a pullback past the entry: the signal lives on
     tg.follow(now)
-    assert len(sent) == 1 and "TP2 hit: +100 pips" in sent[0][0] and "stop loss to entry" in sent[0][0]
+    assert len(sent) == 1 and "TP1 hit: +50 pips" in sent[0][0]
+    assert "Keep the stop loss at 90.00 until TP2" in sent[0][0]
     assert sent[0][1] == 42  # a reply under the signal
     tg.follow(now)
     assert len(sent) == 1  # nothing new, nothing repeated
-    quotes.append({"bid": 99.9, "ask": 100.0})  # back to the entry
+    quotes.append({"bid": 110.0, "ask": 110.1})
     tg.follow(now + pd.Timedelta(minutes=1))
+    assert "TP2 hit" in sent[-1][0] and "Move the stop loss to entry (100.00)" in sent[-1][0]
+    quotes.append({"bid": 99.9, "ask": 100.0})  # back to the entry
+    tg.follow(now + pd.Timedelta(minutes=2))
     assert "breakeven" in sent[-1][0] and tg.state["live"] == []
     r = tg.state["results"][0]
     assert r["pips"] == 30 and r["tp"] == 2  # a fifth at TP1 (50) and a fifth at TP2 (100), the rest at entry
+
+
+def test_a_stop_after_tp1_counts_what_was_banked(tmp_path, monkeypatch):
+    quotes = [{"bid": 105.0, "ask": 105.1}, {"bid": 89.0, "ask": 89.1}]
+    tg, sent = _tg(tmp_path, monkeypatch, quotes[:1])
+    now = pd.Timestamp("2026-12-17 12:00", tz="UTC")
+    tg.follow(now)
+    tg.quote = lambda s: quotes[1]
+    tg.follow(now + pd.Timedelta(minutes=1))
+    assert "Stop loss hit after TP1: -70 pips" in sent[-1][0]  # 10 banked, four fifths lost 100
+    assert tg.state["results"][0]["pips"] == -70
+
+
+def test_a_signal_from_before_the_change_keeps_its_stop_at_the_entry(tmp_path, monkeypatch):
+    quotes = [{"bid": 99.0, "ask": 99.1}]
+    tg, sent = _tg(tmp_path, monkeypatch, quotes)
+    s = tg.state["live"][0]
+    del s["move_at"]
+    s["hit"] = 1  # its followers were told to move the stop at TP1
+    tg.follow(pd.Timestamp("2026-12-17 12:00", tz="UTC"))
+    assert "breakeven" in sent[-1][0]
 
 
 def test_follow_ups_stop_loss_and_new_signal(tmp_path, monkeypatch):

@@ -325,17 +325,28 @@ def test_telegram_four_hour_round_up(tmp_path, monkeypatch):
 
     monkeypatch.setenv("APEX_TELEGRAM_TOKEN", "x")
     tg = TelegramSignals(None, None, None, tmp_path / "t.json")
-    tg.state = {"sent": {"XAUUSD": "a"}, "chat": None}
+    live = {"symbol": "XAUUSD", "side": "SELL", "dir": -1, "entry": 3580.28, "stop": 3594.69, "dist": 14.41,
+            "at": "2026-12-15T14:30:20+00:00", "msg": 7, "hit": 1, "move_at": 2}  # fmt: skip
+    tg.state = {"sent": {"XAUUSD": "a"}, "chat": None, "live": [live]}
     calls = []
-    monkeypatch.setattr(tg, "check", lambda sym, now, update=False: f"{sym} {update}" if update else None)
-    monkeypatch.setattr(tg, "send", lambda text: calls.append(text) or True)
+    monkeypatch.setattr(tg, "check", lambda sym, now: None)
+    monkeypatch.setattr(tg, "follow", lambda now: None)
+    monkeypatch.setattr(tg, "send", lambda text, reply_to=None: calls.append((text, reply_to)) or True)
     monkeypatch.setattr(TelegramSignals, "symbols", property(lambda self: ["XAUUSD"]))
     tg.step(pd.Timestamp("2026-12-15 18:10", tz="UTC"))  # first look: just remembers the slot
     tg.step(pd.Timestamp("2026-12-15 19:59", tz="UTC"))
     assert calls == []
     tg.step(pd.Timestamp("2026-12-15 20:00", tz="UTC"))  # 20:00 GMT: the running signal again
     tg.step(pd.Timestamp("2026-12-15 20:01", tz="UTC"))
-    assert calls == ["XAUUSD True"]
+    ((text, under),) = calls
+    assert under == 7 and "@3580.28 (sent Dec 15, 14:30 GMT)" in text  # its own entry, not a new one
+    assert "✅ TP1 3573.08" in text and "💰 TP2 3565.87" in text and "SL 3594.69" in text
+    live["hit"] = 2
+    tg.step(pd.Timestamp("2026-12-16 00:00", tz="UTC"))
+    assert "SL 3580.28 (entry)" in calls[-1][0]
+    tg.state["live"] = []
+    tg.step(pd.Timestamp("2026-12-16 04:00", tz="UTC"))
+    assert len(calls) == 2  # nothing running, nothing posted
 
 
 def test_broker_account_copies_bot_trades(tmp_path):

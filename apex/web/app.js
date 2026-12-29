@@ -2033,9 +2033,10 @@ function openPanel(name) {
   }
   document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("on", b.dataset.open === name));
   $("home").classList.toggle("hidden", name !== "home");
-  if (name === "home") { $("panel").classList.add("closed"); loadHome(); loadHomeWatch(); return; }
+  if (name === "home") { $("panel").classList.add("closed"); $("home").scrollTop = 0; loadHome(); loadHomeWatch(); return; }
   document.querySelectorAll(".panel-body").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
   $("panel").classList.remove("closed");
+  $("panel").scrollTop = 0; // every page opens at its top, not where the last one was left
   if (name === "watch") loadWatch();
   if (name === "desk") runDesk();
   if (name === "account") renderAccount();

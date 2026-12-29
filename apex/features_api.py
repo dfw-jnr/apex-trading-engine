@@ -324,6 +324,18 @@ def register(
         if b.get("unlink"):
             prop.unlink()
             return prop.status()
+        try:
+            if b.get("action") == "next_phase":
+                prop.next_phase(b.get("start_balance"))
+                return prop.status()
+            if b.get("action") == "new_try":
+                prop.new_try(b.get("start_balance"))
+                return prop.status()
+            if b.get("action") == "settings":
+                prop.settings(b.get("safety_pct"), b.get("auto_close"))
+                return prop.status()
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}, 400
         if "copy" in b:
             try:
                 prop.set_copy(bool(b["copy"]))

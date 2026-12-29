@@ -219,6 +219,19 @@ async function showChallenge() {
 }
 
 // A real prop-firm account in its own MetaTrader: live progress against the firm's rules. Read and warn only.
+// Balance through the phase, with the target and the max-loss floor.
+function propCurve(s) {
+  const pts = s.curve || [];
+  if (pts.length < 2) return `<div class="prop-curve muted">The balance line fills in as the challenge runs.</div>`;
+  const W = 640, H = 150, top = s.start_balance + (s.target || 0), lo = Math.min(s.max.floor, ...pts.map((p) => p[2])), hi = Math.max(top, ...pts.map((p) => p[1]));
+  const y = (v) => H - 10 - ((v - lo) / (hi - lo || 1)) * (H - 30), x = (k) => (k / (pts.length - 1)) * W;
+  const line = (k) => pts.map((p, n) => `${n ? "L" : "M"}${x(n).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
+  return `<svg class="prop-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Balance through the phase">
+    ${s.target ? `<line x1="0" x2="${W}" y1="${y(top)}" y2="${y(top)}" class="t"/><text x="4" y="${y(top) - 4}">Target ${A.fmt(top, 0)}</text>` : ""}
+    <line x1="0" x2="${W}" y1="${y(s.max.floor)}" y2="${y(s.max.floor)}" class="f"/><text x="4" y="${y(s.max.floor) - 4}">Max loss ${A.fmt(s.max.floor, 0)}</text>
+    <path d="${line(2)}" class="eq"/><path d="${line(1)}" class="bal"/></svg>`;
+}
+
 async function showProp() {
   const box = document.createElement("section");
   box.className = "mine-prop";
@@ -244,17 +257,65 @@ async function showProp() {
     box.innerHTML = `<h3>Challenge account · ${esc(s.rule.name)}</h3><p class="neg">${esc(s.error)}</p>
       <button class="ghost" id="p-open">Open its MetaTrader</button> <button class="ghost" id="p-unlink">Unlink</button>`;
   } else {
-    box.innerHTML = `<h3>Challenge account · ${esc(s.rule.name)}</h3>
-      <p class="muted">${esc(s.company || "")} · ${esc(String(s.login))} · ${esc(s.server || "")} · ${s.demo ? "demo" : "<b class='neg'>not a demo</b>"} · ${s.open} open trade${s.open === 1 ? "" : "s"}</p>
-      ${s.broken ? `<p class="neg"><b>${esc(s.broken)}</b>: the challenge would be failed. The bot no longer copies onto it.</p>` : ""}
-      <label class="prop-copy"><input type="checkbox" id="p-copy" ${s.copy ? "checked" : ""} ${s.demo ? "" : "disabled"}/>
-        <span><b>Bot copies its trades here</b><small class="muted">${s.demo ? `At most 1% risk a trade. It stops for the day once 80% of the daily or maximum loss would be used at the stops.` : "Only a demo account can be copied onto."}</small></span></label>
-      <div class="metrics four">${metric("Balance", A.fmt(s.balance, 2))}${metric("Equity", A.fmt(s.equity, 2))}
-        ${metric("Profit", money(s.profit), cls(s.profit))}${metric("Target", `${s.target_pct_done}% of ${A.fmt(s.target, 0)}`)}
-        ${metric("Trading days", `${s.days} / ${s.min_days}`)}${metric("Lowest allowed equity", A.fmt(s.max.floor, 2))}</div>
-      ${bar(s.daily, "Daily loss (resets at midnight Prague time)")}${bar(s.max, s.rule.trailing ? "Maximum loss (trailing)" : "Maximum loss")}
+    const phases = s.phases || [];
+    const road = [...phases.map((t, k) => `<li class="${s.phase > k + 1 ? "done" : s.phase === k + 1 ? "on" : ""}"><b>Phase ${k + 1}</b><small>+${t}%</small></li>`),
+      `<li class="${s.funded ? "on" : ""}"><b>Funded</b><small>no target</small></li>`].join("");
+    const card = (title, val, sub, pct, state = "") => `<div class="prop-card ${state}"><small>${title}</small><b>${val}</b><span>${sub}</span>
+      <div class="mine-progress ${state === "bad" ? "hot" : state === "warn" ? "warm" : state === "good" ? "good" : ""}"><span style="width:${Math.max(0, Math.min(100, pct))}%"></span></div></div>`;
+    const lvl = (x) => (x.pct >= 80 ? "bad" : x.pct >= 50 ? "warn" : "");
+    const hrs = Math.floor(s.resets_in / 3600), mins = Math.floor((s.resets_in % 3600) / 60);
+    const safe = s.safety_pct;
+    const banner = s.result === "passed"
+      ? `<div class="prop-banner good"><b>Phase ${s.phase} passed ✓</b><span>${esc(s.why || "")}. ${s.phase < phases.length ? `Next: phase ${s.phase + 1}, +${phases[s.phase]}%.` : "Next: the funded stage."}</span>
+          <button class="primary" id="p-next">${s.phase < phases.length ? `Start phase ${s.phase + 1}` : "Go funded"}</button></div>`
+      : s.result === "failed"
+      ? `<div class="prop-banner bad"><b>Try ${s.try} failed</b><span>${esc(s.why || "")}. At the firm this try would be over. The bot no longer copies onto it.</span>
+          <button class="primary" id="p-retry">Start try ${s.try + 1}</button></div>` : "";
+    box.innerHTML = `<div class="prop-head"><div><h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} · ${A.fmt(s.start_balance, 0)}</h3>
+        <p class="muted">${s.funded ? "Funded stage" : `Phase ${s.phase} of ${phases.length}`} · try ${s.try} · ${esc(s.company || "")} ${esc(String(s.login))} · ${s.demo ? "demo" : "<b class='neg'>not a demo</b>"} · ${s.open} open</p></div>
+        <ol class="prop-road">${road}</ol></div>
+      ${banner}
+      <div class="prop-cards">
+        ${card("Profit target", s.target ? `${money(s.profit)} of ${A.fmt(s.target, 0)}` : "No target", s.target ? `balance ${A.fmt(s.start_balance + s.target, 0)} with every trade closed` : "keep inside the limits", s.target ? s.target_pct_done : 0, s.target_pct_done >= 100 ? "good" : "")}
+        ${card("Trading days", `${s.days} of ${s.min_days}`, "days with a trade open", s.min_days ? (100 * s.days) / s.min_days : 100, s.days >= s.min_days ? "good" : "")}
+        ${card("Daily loss", `${A.fmt(s.daily.room, 2)} left`, `of ${A.fmt(s.daily.limit, 0)} · resets in ${hrs}h ${mins}m (midnight Prague)`, s.daily.pct, lvl(s.daily))}
+        ${card(s.rule.trailing ? "Max loss (trailing)" : "Max loss", `${A.fmt(s.max.room, 2)} left`, `equity must stay above ${A.fmt(s.max.floor, 2)}`, s.max.pct, lvl(s.max))}
+      </div>
+      ${propCurve(s)}
+      <div class="prop-two">
+        <section><h4>Your safety stop</h4>
+          <p class="muted">Most challenges are lost on one bad day, not by a bad strategy. The bot stops copying for the day once <b>${safe}%</b> of a loss limit would be used, counting the open trades' stops.</p>
+          <label class="mine-field">Stop at<span><select id="p-safe">${[50, 60, 70, 80, 90].map((v) => `<option ${v === safe ? "selected" : ""}>${v}</option>`).join("")}</select> % of a limit</span></label>
+          <label class="prop-copy"><input type="checkbox" id="p-copy" ${s.copy ? "checked" : ""} ${s.demo && !s.result ? "" : "disabled"}/>
+            <span><b>Bot copies its trades here</b><small class="muted">${s.demo ? "At most 1% risk a trade, never more than your safety stop leaves." : "Only a demo account can be copied onto."}</small></span></label>
+          <label class="prop-copy warnbox"><input type="checkbox" id="p-auto" ${s.auto_close ? "checked" : ""} ${s.demo ? "" : "disabled"}/>
+            <span><b>Close all trades before a breach</b><small class="muted">Off unless you switch it on. At 95% of a loss limit, APEX closes every open trade on this demo account, yours too.</small></span></label>
+        </section>
+        <section><h4>Day by day</h4>
+          ${s.results.length ? `<table class="prop-days"><tr><th>Day</th><th>Result</th></tr>${s.results.slice().reverse().map(([d, v]) => `<tr><td>${esc(d)}</td><td class="${cls(v)}">${money(v)}</td></tr>`).join("")}</table>` : `<p class="muted">The first day appears after the next check.</p>`}
+          <h4>Tries</h4>
+          ${s.tries.length ? `<table class="prop-days"><tr><th>Try</th><th>Phase</th><th>Result</th></tr>${s.tries.slice().reverse().map((t) => `<tr><td>${t.try}</td><td>${t.phase}</td><td class="${t.result === "passed" ? "pos" : "neg"}">${t.result === "passed" ? "Passed" : "Failed"} · ${money(t.profit)}</td></tr>`).join("")}</table>` : `<p class="muted">No finished phases yet.</p>`}
+        </section>
+      </div>
+      <details class="prop-rules"><summary>The rules, in plain words</summary>
+        <p><b>Profit target.</b> Reach +${s.rule.target_pct || 0}% on the balance with every trade closed. Open profit doesn't count. No time limit.</p>
+        <p><b>Daily loss ${s.rule.daily_loss_pct}%.</b> Each day starts at midnight Prague time. That day's floor is the balance at the start of the day minus ${A.fmt(s.daily.limit, 0)}. Open losses count: touching it even for a moment fails the try.</p>
+        <p><b>Max loss ${s.rule.max_loss_pct}%${s.rule.trailing ? ", trailing" : ", static"}.</b> ${s.rule.trailing ? `The floor sits ${A.fmt(s.max.limit, 0)} under the highest balance and moves up with it.` : `Equity may never reach ${A.fmt(s.max.floor, 0)}. The line never moves.`}</p>
+        <p><b>Minimum days ${s.min_days}.</b> Days with a trade open, in each phase.</p>
+        <p class="muted">Numbers from the firm's published rules. Check the firm's own page before you pay: the fine print (news, weekends, server time) can differ.</p>
+      </details>
       <button class="ghost" id="p-unlink">Unlink</button>`;
   }
+  box.querySelector("#p-next")?.addEventListener("click", async () => { try { await A.api("/api/prop", { action: "next_phase" }); showChallenge(); } catch (e) { A.toast(e.message); } });
+  box.querySelector("#p-retry")?.addEventListener("click", async () => {
+    if (!confirm("Start a new try? Reset the demo account's balance in MetaTrader first (or open a new demo), so the try starts fresh.")) return;
+    try { await A.api("/api/prop", { action: "new_try" }); showChallenge(); } catch (e) { A.toast(e.message); }
+  });
+  box.querySelector("#p-safe")?.addEventListener("change", async (e) => { try { await A.api("/api/prop", { action: "settings", safety_pct: +e.target.value }); A.toast(`Safety stop at ${e.target.value}%`); } catch (err) { A.toast(err.message); } });
+  box.querySelector("#p-auto")?.addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("Close every open trade on the challenge account when 95% of a loss limit is used? Your own trades there too.")) { e.target.checked = false; return; }
+    try { await A.api("/api/prop", { action: "settings", auto_close: e.target.checked }); } catch (err) { e.target.checked = !e.target.checked; A.toast(err.message); }
+  });
   box.querySelector("#p-copy")?.addEventListener("change", async (e) => {
     try { await A.api("/api/prop", { copy: e.target.checked }); A.toast(e.target.checked ? "The bot now copies its trades onto the challenge" : "Copying stopped"); } catch (err) { e.target.checked = !e.target.checked; A.toast(err.message); }
   });
@@ -376,3 +437,26 @@ function showTrade(symbol, open, close) {
   };
   setTimeout(frame, 1200);
 }
+
+// A slim strip on the chart while a challenge account is linked: phase, target and the two loss limits.
+async function propStrip() {
+  if (document.hidden) return;
+  let s;
+  try { s = await A.api("/api/prop"); } catch { return; }
+  let el = document.getElementById("prop-strip");
+  if (!s.linked || !s.connected) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "prop-strip";
+    el.title = "Open the challenge";
+    el.addEventListener("click", () => { A.openPanel("me"); document.querySelector('.mine-tabs [data-tab="challenge"]')?.click(); });
+    document.querySelector(".chart-wrap")?.appendChild(el);
+  }
+  const meter = (pct, bad) => `<u><s class="${bad ? (pct >= 80 ? "hot" : pct >= 50 ? "warm" : "") : ""}" style="width:${Math.max(0, Math.min(100, pct))}%"></s></u>`;
+  el.innerHTML = `<b>${s.result === "passed" ? "Phase passed ✓" : s.result === "failed" ? "Try failed" : s.funded ? "Funded" : `Phase ${s.phase}`}</b>
+    <i>Target ${meter(s.target_pct_done, false)}${Math.round(s.target_pct_done)}%</i>
+    <i>Day ${meter(s.daily.pct, true)}${A.fmt(s.daily.room, 0)} left</i>
+    <i>Max ${meter(s.max.pct, true)}${A.fmt(s.max.room, 0)} left</i>`;
+}
+propStrip();
+setInterval(propStrip, 30_000);

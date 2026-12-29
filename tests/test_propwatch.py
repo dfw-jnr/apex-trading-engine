@@ -152,3 +152,48 @@ def test_unlink_removes_the_account(tmp_path):
     live, w, a = linked(tmp_path, Broker())
     w.unlink()
     assert live.prop_account() is None and w.status()["linked"] is False
+
+
+def test_phases_pass_then_funded_and_a_failed_try(tmp_path):
+    fake = Broker()
+    sent = []
+    w = PropWatch(tmp_path, notify=sent.append, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    day = 86_400
+    fake.pos = ("x",)  # a trade open on day 1 and day 2 (minimum days counts them)
+    w.status(now=1798560000)
+    w.status(now=1798560000 + day)
+    fake.pos, fake.balance, fake.equity = (), 110_500.0, 110_500.0
+    s = w.status(now=1798560000 + 3 * day)
+    assert s["phase"] == 1 and s["result"] is None  # 2 of 4 trading days: not passed yet
+    for d in (4, 5):
+        fake.pos = ("x",)
+        w.status(now=1798560000 + d * day)
+    fake.pos = ()
+    s = w.status(now=1798560000 + 6 * day)
+    assert s["result"] == "passed" and any("passed" in m for m in sent)
+    w.next_phase()
+    s = w.status(now=1798560000 + 7 * day)
+    assert s["phase"] == 2 and s["target"] == 110_500 * 0.05 and s["start_balance"] == 110_500
+    fake.equity = 99_000  # past the 10% max loss of the phase-2 start
+    s = w.status(now=1798560000 + 7 * day + 60)
+    assert s["result"] == "failed" and s["tries"][-1]["result"] == "failed"
+    fake.balance = fake.equity = 100_000.0
+    w.new_try()
+    s = w.status(now=1798560000 + 8 * day)
+    assert s["try"] == 2 and s["phase"] == 1 and s["result"] is None
+
+
+def test_close_before_breach_is_off_unless_switched_on(tmp_path):
+    fake = Broker()
+    pos = NS(ticket=9, symbol="XAUUSD", type=0, volume=1.0, sl=0, price_current=3000.0)
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    w.status(now=1798560000)
+    fake.pos, fake.equity = (pos,), 95_200.0  # 96% of the daily limit used
+    w.status(now=1798560100)
+    assert fake.sent == []  # off by default: nothing closed
+    w.settings(auto_close=True)
+    fake.equity = 95_100.0  # 98%
+    w.status(now=1798560200)
+    assert fake.sent and fake.sent[-1]["position"] == 9

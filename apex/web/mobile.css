@@ -148,3 +148,9 @@
   .mine-journal summary { grid-template-columns: 38px 108px minmax(0, 1fr) auto 14px; }
 }
 @media (max-width: 700px) { .mine-journal summary small .long { display: none; } .mine-journal summary small span { display: block; } }
+
+/* Watchlist tools on a phone: 16px search (no zoom), 40px tabs */
+@media (max-width: 700px) {
+  #watch-q { height: 42px; font-size: 16px; }
+  .watch-tabs button { min-height: 40px; padding: 0 14px; font-size: 13px; }
+}

@@ -2405,18 +2405,44 @@ function spark(points, up) {
   const lo = Math.min(...points), span = Math.max(...points) - lo || 1;
   return `<svg class="spark ${up ? "pos" : "neg"}" viewBox="0 0 64 22" aria-hidden="true"><path d="${points.map((v, i) => `${i ? "L" : "M"}${((i / (points.length - 1)) * 62 + 1).toFixed(1)} ${(20 - ((v - lo) / span) * 18).toFixed(1)}`).join("")}"/></svg>`;
 }
+// The watchlist: tabs and a search on top; strongest BUY/SELL first (or the fixed order); a dot on the bot's markets.
+const watchView = { tab: localStorage.getItem("apex-watch-tab") || "All", q: "", sort: localStorage.getItem("apex-watch-sort") !== "fixed", last: null };
+const WATCH_TABS = [["All", null], ["Forex", ["Forex"]], ["Metals & oil", ["Commodities"]], ["Indices", ["Indices"]], ["Crypto", ["Crypto"]], ["Stocks", ["Stocks"]]];
+const watchBox = $("watch-list");
+watchBox.insertAdjacentHTML("beforebegin", `<div class="watch-tools"><input id="watch-q" type="search" placeholder="Search markets" autocomplete="off" aria-label="Search markets" />
+  <div class="watch-tabs" role="tablist">${WATCH_TABS.map(([t]) => `<button type="button" data-wtab="${t}">${t}</button>`).join("")}</div>
+  <label class="watch-sort"><input type="checkbox" id="watch-sort" /> Strongest signals first</label></div>`);
+$("watch-q").addEventListener("input", (e) => { watchView.q = e.target.value.trim().toLowerCase(); renderWatch(); });
+$("watch-sort").checked = watchView.sort;
+$("watch-sort").addEventListener("change", (e) => { watchView.sort = e.target.checked; localStorage.setItem("apex-watch-sort", watchView.sort ? "strong" : "fixed"); renderWatch(); });
+document.querySelector(".watch-tabs").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-wtab]")?.dataset.wtab; if (!t) return;
+  watchView.tab = t; localStorage.setItem("apex-watch-tab", t); renderWatch();
+});
 async function loadWatch() {
-  let d;
-  try { d = await api("/api/watchlist", null, 1); } catch { return; } // the next look is seconds away
+  try { watchView.last = (await api("/api/watchlist", null, 1)).markets; } catch { return; } // the next look is seconds away
+  renderWatch();
+}
+function renderWatch() {
+  const all = watchView.last; if (!all) return;
+  document.querySelectorAll("[data-wtab]").forEach((b) => b.classList.toggle("on", b.dataset.wtab === watchView.tab));
+  const cats = WATCH_TABS.find(([t]) => t === watchView.tab)?.[1];
+  const botSet = new Set(serverBot.state?.symbols || []);
+  const strength = (m) => (m.open && (m.signal === "BUY" || m.signal === "SELL") ? Math.abs(m.score ?? 0) : -1);
+  let list = all.filter((m) => (!cats || cats.includes(m.category)) && (!watchView.q || `${m.symbol} ${m.name}`.toLowerCase().includes(watchView.q)));
   const groups = {};
-  for (const m of d.markets) (groups[m.category] ??= []).push(m);
+  if (watchView.sort) groups[watchView.tab === "All" ? "Strongest first" : watchView.tab] = [...list].sort((a, b) => strength(b) - strength(a));
+  else for (const m of list) (groups[m.category] ??= []).push(m);
   const focus = document.activeElement?.dataset?.watch;
-  $("watch-list").innerHTML = Object.entries(groups).map(([name, list]) => `<h3>${escapeHtml(name)}</h3>${list.map((m) => {
-    const c = m.change_pct, pct = m.score == null ? "" : ` ${Math.round(Math.abs(m.score) * 100)}%`;
-    const sig = !m.open ? '<span class="sig">Closed</span>' : m.category === "Stocks" && !m.signal ? "<span></span>" : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
-    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
+  watchBox.innerHTML = list.length ? Object.entries(groups).map(([name, rows]) => `<h3>${escapeHtml(name)}</h3>${rows.map((m) => {
+    const c = m.change_pct, pct = m.score == null ? null : Math.round(Math.abs(m.score) * 100);
+    const sig = !m.open ? '<span class="sig">Closed</span>' : m.category === "Stocks" && !m.signal ? "<span></span>"
+      : m.signal === "BUY" || m.signal === "SELL" ? `<span class="sig s-${m.signal.toLowerCase()}" title="${pct}% strength">${m.signal} ${pct}%</span>`
+      : m.signal ? '<span class="sig s-hold" title="No clear direction">HOLD</span>' : '<span class="sig">…</span>';
+    const dot = botSet.has(m.symbol) ? '<i class="bot-dot" title="The bot trades this market"></i>' : "";
+    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}${dot}</b>${spark(m.spark, c >= 0)}
       <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
-  }).join("")}`).join("");
+  }).join("")}`).join("") : '<p class="muted">No market matches.</p>';
   if (focus) document.querySelector(`[data-watch="${focus}"]`)?.focus();
 }
 setInterval(() => { if (inView("watch-list")) loadWatch(); }, 5000);
@@ -2425,7 +2451,7 @@ $("watch-list").addEventListener("click", (e) => {
   if (!s) return;
   $("symbol").value = s;
   $("symbol").dispatchEvent(new Event("change"));
-  if (isPhone()) closePanel(); else loadWatch();
+  if (isPhone()) closePanel(); else renderWatch();
 });
 
 // How long until the candle on the chart closes, and the time in Malta.

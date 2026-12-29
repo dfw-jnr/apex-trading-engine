@@ -453,3 +453,17 @@ button.primary { padding: 12px; font-size: 14.5px; font-weight: 700; border-radi
 /* "Closed" sits at the bottom of a box, clear of the name, whatever the width */
 .mkt > .mkt-top { position: static; }
 .mkt-top small { position: absolute; right: 13px; bottom: 11px; z-index: 1; }
+
+/* ---- Watchlist: search and tabs on top; BUY green, SELL red (whatever the theme), HOLD faint; green/red mini charts ---- */
+.watch-tools { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 6px; }
+#watch-q { width: 100%; box-sizing: border-box; height: 36px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 13.5px; }
+.watch-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.watch-tabs button { flex: 0 0 auto; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 999px; background: none; color: var(--muted); font-size: 12px; }
+.watch-tabs button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 700; }
+.watch-sort { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.watch-row .sig.s-buy { color: #fff; background: #15803d; }
+.watch-row .sig.s-sell { color: #fff; background: #dc2626; }
+.watch-row .sig.s-hold { color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px var(--edge); font-weight: 600; }
+.watch-row .spark.pos { color: #16a34a; }
+.watch-row .spark.neg { color: #dc2626; }
+.watch-row .bot-dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: middle; }

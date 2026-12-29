@@ -1,0 +1,307 @@
+"""The web side of "your own trading": results, guardrails, journal, weekly report, challenge mode,
+the pre-trade checklist, plain-words news and remembered setups (apex/mytrades.py, apex/plainnews.py,
+apex/setupmemory.py).
+
+All of it reads. Guardrails, news heads-ups and setup alerts only send a notification to the owner's
+phone; nothing here places, changes or closes a trade.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import pandas as pd
+from flask import request
+
+from apex import ntfy
+from apex.live import MAGIC
+from apex.mytrades import (
+    CHALLENGES,
+    GUARD_DEFAULTS,
+    Store,
+    bot_trades,
+    challenge_check,
+    guard_check,
+    summary,
+    trades_from_deals,
+    weekly_report,
+)
+from apex.news import GUARD as NEWS
+from apex.news import currencies_for
+from apex.plainnews import calendar, heads_up
+from apex.setupmemory import MATCH_PCT, fingerprint, likeness
+
+log = logging.getLogger("apex.features")
+HISTORY_DAYS = 365
+
+
+def register(
+    app, *, settings, live, bot, fetch, engine, owner_only, active=None, start: bool = False
+) -> Store:
+    store = Store(Path(settings.data_dir) / "my_trading.json")
+    cache: dict = {}
+    topic = lambda: os.getenv("APEX_NTFY_TOPIC") or None  # noqa: E731
+
+    def broker_trades() -> list[dict]:
+        hit = cache.get("broker")
+        if hit and time.monotonic() - hit[0] < 20:
+            return hit[1]
+        out = []
+        for acc in live.history(time.time() - HISTORY_DAYS * 86400):
+            for t in trades_from_deals(acc["deals"], MAGIC):
+                out.append({**t, "account": acc["login"]})
+        out.sort(key=lambda t: t["close"])
+        cache["broker"] = (time.monotonic(), out)
+        return out
+
+    def trades_for(who: str) -> list[dict]:
+        if who == "bot":
+            return bot_trades(list(bot.state.get("closed", [])))
+        rows = broker_trades()
+        if who == "you":
+            return [t for t in rows if t["by"] == "you"]
+        if who == "apex":
+            return [t for t in rows if t["by"] == "APEX"]
+        return rows
+
+    def key_of(t: dict) -> str:
+        return f"{t['by']}:{t.get('account', '')}:{t['id']}"
+
+    def since(days: int) -> float:
+        return time.time() - days * 86400 if days > 0 else 0
+
+    @app.get("/api/my/results")
+    def my_results():
+        if no := owner_only():
+            return no
+        who = request.args.get("who", "you")
+        days = int(request.args.get("days", 90) or 0)
+        try:
+            rows = [t for t in trades_for(who) if t["close"] >= since(days)]
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Couldn't read the account's history: {e}"}, 503
+        notes = store.state["notes"]
+        listed = [{**t, "key": key_of(t), "note": notes.get(key_of(t))} for t in rows[-300:]][::-1]
+        return {"who": who, "days": days, "summary": summary(rows), "trades": listed,
+                "accounts": sorted({t.get("account") for t in rows if t.get("account")})}  # fmt: skip
+
+    @app.post("/api/my/note")
+    def my_note():
+        if no := owner_only():
+            return no
+        b = request.get_json(silent=True) or {}
+        if not b.get("key"):
+            return {"error": "Which trade?"}, 400
+        return store.note(b["key"], b.get("text"), b.get("mood"), b.get("tags"))
+
+    @app.get("/api/my/report")
+    def my_report():
+        if no := owner_only():
+            return no
+        who = request.args.get("who", "you")
+        days = int(request.args.get("days", 7) or 7)
+        try:
+            return weekly_report(trades_for(who), time.time(), days)
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Couldn't read the account's history: {e}"}, 503
+
+    @app.get("/api/my/guard")
+    def my_guard():
+        if no := owner_only():
+            return no
+        rules = {**GUARD_DEFAULTS, **store.state["guard"]}
+        try:
+            warnings = guard_check(trades_for("you"), rules, time.time())
+        except Exception:  # noqa: BLE001 - no account to read: no warnings
+            warnings = []
+        return {"rules": rules, "warnings": warnings}
+
+    @app.post("/api/my/guard")
+    def my_guard_set():
+        if no := owner_only():
+            return no
+        b = request.get_json(silent=True) or {}
+        rules = store.state["guard"]
+        for k, v in b.items():
+            if k == "on":
+                rules["on"] = bool(v)
+            elif k in GUARD_DEFAULTS:
+                try:
+                    rules[k] = max(0.0, float(v)) if k == "daily_loss" else max(0, int(v))
+                except (TypeError, ValueError):
+                    return {"error": f"{k} must be a number"}, 400
+        store.save()
+        return my_guard()
+
+    @app.get("/api/my/checklist")
+    def my_checklist():
+        return {"items": store.state["checklist"]}
+
+    @app.post("/api/my/checklist")
+    def my_checklist_set():
+        if no := owner_only():
+            return no
+        items = [
+            str(x).strip()[:120]
+            for x in (request.get_json(silent=True) or {}).get("items", [])
+            if str(x).strip()
+        ]
+        store.state["checklist"] = items[:12]
+        store.save()
+        return my_checklist()
+
+    @app.get("/api/my/challenge")
+    def my_challenge():
+        if no := owner_only():
+            return no
+        c = store.state.get("challenge")
+        out = {"presets": {k: v["name"] for k, v in CHALLENGES.items()}, "running": None}
+        if c:
+            try:
+                rows = trades_for(c["who"])
+                if c["who"] != "bot" and c.get("account"):
+                    rows = [t for t in rows if t.get("account") == c["account"]]
+                out["running"] = {**challenge_check(rows, CHALLENGES[c["preset"]], c["start_balance"], c["start"],
+                                                    time.time()), "who": c["who"], "preset": c["preset"]}  # fmt: skip
+            except Exception as e:  # noqa: BLE001
+                out["error"] = str(e)
+        return out
+
+    @app.post("/api/my/challenge")
+    def my_challenge_set():
+        if no := owner_only():
+            return no
+        b = request.get_json(silent=True) or {}
+        if b.get("stop"):
+            store.state["challenge"] = None
+        else:
+            if b.get("preset") not in CHALLENGES:
+                return {"error": "Pick a challenge"}, 400
+            try:
+                start_balance = float(b.get("start_balance") or 10000)
+            except (TypeError, ValueError):
+                return {"error": "The starting balance must be a number"}, 400
+            if start_balance <= 0:
+                return {"error": "The starting balance must be above 0"}, 400
+            who = b.get("who") if b.get("who") in ("bot", "you") else "bot"
+            store.state["challenge"] = {"preset": b["preset"], "who": who, "account": b.get("account"),
+                                        "start_balance": start_balance, "start": time.time()}  # fmt: skip
+        store.save()
+        return my_challenge()
+
+    @app.get("/api/news/plain")
+    def news_plain():
+        try:
+            return {"events": calendar(NEWS.events(), pd.Timestamp.now(tz="UTC"))}
+        except Exception as e:  # noqa: BLE001
+            return {"events": [], "error": str(e)}
+
+    @app.get("/api/setups")
+    def setups_get():
+        if no := owner_only():
+            return no
+        return {"setups": [{k: v for k, v in s.items() if k not in ("features", "scale")} for s in store.state["setups"]],
+                "match_pct": MATCH_PCT}  # fmt: skip
+
+    @app.post("/api/setups")
+    def setups_add():
+        if no := owner_only():
+            return no
+        b = request.get_json(silent=True) or {}
+        symbol = str(b.get("symbol") or "")
+        try:
+            at = pd.Timestamp(int(b["time"]), unit="s", tz="UTC")
+            df, _ = fetch(symbol)
+            used, feats, scale = fingerprint(df, engine, at)
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Couldn't read that candle: {e}"}, 400
+        s = {"id": uuid.uuid4().hex[:8], "symbol": symbol, "time": int(used.timestamp()),
+             "name": (str(b.get("name") or "") or f"{symbol} {used:%d %b %H:%M}")[:60], "saved": int(time.time()),
+             "features": feats, "scale": scale, "last_alert": 0, "last_match": None}  # fmt: skip
+        store.state["setups"] = (store.state["setups"] + [s])[-30:]
+        store.save()
+        return setups_get()
+
+    @app.delete("/api/setups")
+    def setups_delete():
+        if no := owner_only():
+            return no
+        sid = request.args.get("id")
+        store.state["setups"] = [s for s in store.state["setups"] if s["id"] != sid]
+        store.save()
+        return setups_get()
+
+    # ------------------------------------------------------------------ the watcher: phone notices only
+
+    def warn_once(key: str, text: str, title: str, tags: str) -> None:
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        warned = store.state["warned"]
+        if warned.get(key) == day:
+            return
+        warned[key] = day
+        if len(warned) > 300:
+            for k in list(warned)[:100]:
+                del warned[k]
+        store.save()
+        ntfy.post(topic(), text, title=title, tags=tags)
+
+    def check_setups(now: float) -> None:
+        by_symbol: dict[str, list[dict]] = {}
+        for s in store.state["setups"]:
+            by_symbol.setdefault(s["symbol"], []).append(s)
+        for symbol, items in by_symbol.items():
+            try:
+                df, _ = fetch(symbol)
+                used, feats, _ = fingerprint(df, engine)
+            except Exception:  # noqa: BLE001 - try again next round
+                continue
+            for s in items:
+                pct = likeness(feats, s["features"], s["scale"])
+                s["last_match"] = pct
+                if (
+                    pct >= MATCH_PCT
+                    and now - s.get("last_alert", 0) > 12 * 3600
+                    and int(used.timestamp()) != s["time"]
+                ):
+                    s["last_alert"] = now
+                    ntfy.post(topic(), f"{s['name']} is back: the {symbol} chart looks {pct:.0f}% like your saved "
+                              "setup. Have a look; it's not a signal.", title="APEX: your setup", tags="mag")  # fmt: skip
+        store.save()
+
+    def watch() -> None:
+        last_setups = 0.0
+        while True:
+            time.sleep(60)
+            if active is not None and not active.is_active():
+                continue
+            now = time.time()
+            try:
+                for w in guard_check(trades_for("you"), {**GUARD_DEFAULTS, **store.state["guard"]}, now):
+                    warn_once(f"guard:{w['rule']}", w["text"], "APEX guardrail", "warning")
+            except Exception:  # noqa: BLE001 - no broker to read
+                pass
+            try:
+                cur = set()
+                for s in bot.state.get("symbols", []):
+                    cur |= set(currencies_for(s))
+                for e in heads_up(NEWS.events(), pd.Timestamp.now(tz="UTC"), cur):
+                    warn_once(f"news:{e['title']}:{e['time']}", f"In {e['minutes']} min: {e['currency']} {e['title']}. "
+                              f"{e['what']} {e['move']}", "APEX: big news soon", "newspaper")  # fmt: skip
+            except Exception:  # noqa: BLE001
+                log.debug("news heads-up failed", exc_info=True)
+            if now - last_setups > 900 and store.state["setups"]:
+                last_setups = now
+                try:
+                    check_setups(now)
+                except Exception:  # noqa: BLE001
+                    log.warning("setup check failed", exc_info=True)
+
+    if start:
+        threading.Thread(target=watch, name="apex-my-trading", daemon=True).start()
+    app.config["MY_TRADING"] = store
+    return store

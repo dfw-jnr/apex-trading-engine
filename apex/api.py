@@ -724,6 +724,11 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         part.active = active
     active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload]
 
+    from apex.features_api import register as register_my_trading
+
+    register_my_trading(app, settings=settings, live=live, bot=bot, fetch=_market_meta, engine=bot_engine,
+                        owner_only=_owner_only, active=active, start=start_bot)  # fmt: skip
+
     @app.get("/api/active")
     def active_get():
         return active.status()

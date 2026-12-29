@@ -31,7 +31,7 @@ STORY = [
     (108, 112, 105.8, 110),  # above 110: the sweep
     (110, 110.5, 103, 104), (104, 104.5, 96, 97),  # a close below 98: structure broken
     (97, 101, 96.5, 100), (100, 105, 99, 104),  # back past the middle of 112 and 96
-    (104, 105.5, 100, 101),  # and down again: the entry
+    (104, 105.5, 100, 100.5),  # and down again, below the gap at 101: the entry
 ]  # fmt: skip
 
 

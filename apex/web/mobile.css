@@ -163,3 +163,15 @@
 }
 @media (max-width: 700px) { .replay-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 16px); border-radius: 14px; } }
 @media (max-width: 700px) { .replay-bar { left: 8px; right: 8px; transform: none; bottom: 8px; gap: 4px; padding: 6px 8px; } .replay-bar #rb-time { display: none; } }
+@media (max-width: 700px) { /* The top bar keeps its two rows from the first moment, while the signal and the price are still loading */
+  .topbar > *, .topbar #market-btn { order: 1; }
+  .topbar::after { content: ""; order: 2; flex: 0 0 100%; height: 0; margin-top: -6px; }
+  .topbar > #signal-pill { order: 3; min-width: 104px; justify-content: center; gap: 5px; }
+  .topbar > .tf { order: 4; }
+  .topbar > #theme { order: 5; }
+  .topbar > #mode { order: 6; flex-basis: 100%; margin: 0; padding: 0; border: 0; } /* "Demo data", "No data": a line of its own */
+  .topbar > #mode:is(.live, .loading) { order: 1; flex: 0 0 9px; font-size: 0; }
+  #mode.loading::before { content: "●"; font-size: 10px; opacity: .5; }
+  .topbar .quote { min-width: 98px; min-height: 40px; }
+}
+@media (max-width: 359px) { .topbar > #signal-pill { min-width: 92px; padding: 5px 7px; } }

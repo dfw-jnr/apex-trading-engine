@@ -33,7 +33,9 @@ const api = async (path, body, tries = 3) => {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 300_000); // the first look at a market can take minutes
       try {
-        res = await fetch(path, { signal: ctl.signal, ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+        const early = !body && i === 1 && window.apexEarly?.[path]; // already asked for by index.html
+        if (early) delete window.apexEarly[path];
+        res = early ? await early : await fetch(path, { signal: ctl.signal, ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
         data = await res.json();
       } finally {
         clearTimeout(timer);
@@ -805,8 +807,10 @@ async function loadSymbol(symbol) {
   state.candles = []; // never price the new market with the old market's candles
   state.allCandles = [];
   renderAccount(); // drop the old market's position lines right away
-  $("mode").className = "badge";
+  $("mode").className = "badge loading";
   $("mode").textContent = "Loading...";
+  state.view = null;
+  const viewSoon = VIEW_TF[state.displayMin] ? loadView() : null; // 5m candles come alongside, not after
   let meta;
   try {
     const res = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=6000`);
@@ -814,15 +818,15 @@ async function loadSymbol(symbol) {
     meta = res.meta;
   } catch (e) {
     toast(e.message);
-    $("mode").textContent = "No data";
+    $("mode").className = "badge"; $("mode").textContent = "No data";
     return;
   }
   if (state.symbol !== symbol) return; // the user switched again while loading
   state.meta = meta;
   state.candles = state.allCandles;
   setModeBadge();
-  state.view = null;
-  if (VIEW_TF[state.displayMin]) await loadView();
+  await viewSoon;
+  if (VIEW_TF[state.displayMin] && !(state.view?.symbol === symbol && state.view.min === state.displayMin)) await loadView();
   if (state.symbol !== symbol) return;
   renderChart(true);
   renderAccount();
@@ -2330,6 +2334,8 @@ $("map-now").addEventListener("click", async () => {
 });
 
 (async function init() {
+  const symbolsSoon = api("/api/symbols"); // both at once, not one after the other
+  symbolsSoon.catch(() => {});
   state.config = await api("/api/config");
   BASE_MIN = Math.round(parseTf(state.config.timeframes[0]));
   if (BASE_MIN < 15 && !document.querySelector(`#tf button[data-tf="${BASE_MIN}"]`)) {
@@ -2341,7 +2347,7 @@ $("map-now").addEventListener("click", async () => {
       renderChart(true);
     });
   }
-  const { symbols } = await api("/api/symbols");
+  const { symbols } = await symbolsSoon;
   for (const s of symbols) if (s.watch_only) watchOnly.add(s.symbol);
   const groups = {};
   for (const s of symbols) (groups[s.category] ??= []).push(s);

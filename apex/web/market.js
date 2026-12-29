@@ -45,6 +45,8 @@ export function initPicker({ select, api, fmt, decimals, escapeHtml, spark }) {
   button.id = "market-btn"; button.type = "button";
   button.setAttribute("aria-haspopup", "dialog"); button.setAttribute("aria-expanded", "false");
   select.after(button);
+  const last = localStorage.getItem("apex-symbol") || "XAUUSD"; // the market that is about to open, until the list is here
+  button.innerHTML = `${marketIcon(last)}<span class="mb-name"><b>${escapeHtml(last.replace("DEMO:", ""))}</b><small>&nbsp;</small></span>`;
   select.classList.add("picked"); select.tabIndex = -1; select.setAttribute("aria-hidden", "true");
 
   const box = document.createElement("dialog");

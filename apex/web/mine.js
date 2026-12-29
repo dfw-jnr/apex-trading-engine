@@ -1,0 +1,283 @@
+// Your own trading (server: apex/features_api.py): results, journal, weekly report, guardrails,
+// challenge mode, remembered setups and the pre-trade checklist, in a "Me" panel; big news in plain
+// words in a "News" panel. Everything here reads and warns: it never places or closes a broker trade.
+
+const A = window.apex;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => A.escapeHtml(s ?? "");
+const money = (v) => (v == null ? "-" : `${v >= 0 ? "+" : "−"}${A.fmt(Math.abs(v), 2)}`);
+const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+const when = (t) => new Date(t * 1000).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const ICON = {
+  me: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3.2"/><path d="M3.5 17c1-3.300 3.500-5 6.500-5s5.500 1.700 6.500 5"/></svg>',
+  news: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6 8h8M6 11h8M6 14h5"/></svg>',
+};
+
+// ---------------------------------------------------------------- the panels and their rail buttons
+const rail = document.querySelector(".rail");
+const before = rail.querySelector("hr");
+for (const [name, label] of [["me", "Me"], ["news", "News"]]) {
+  const b = document.createElement("button");
+  b.dataset.open = name;
+  b.setAttribute("aria-label", label);
+  b.innerHTML = `<i>${ICON[name]}</i><span class="rl">${label}</span>`;
+  b.addEventListener("click", () => { A.openPanel(name); if (b.classList.contains("on")) load(name); });
+  rail.insertBefore(b, before);
+}
+
+const TABS = [["results", "Results"], ["journal", "Journal"], ["report", "Week"], ["guard", "Guardrails"],
+  ["challenge", "Challenge"], ["setups", "Setups"], ["checklist", "Checklist"]];
+const panel = $("panel");
+panel.insertAdjacentHTML("beforeend", `
+  <div class="panel-body hidden mine" data-panel="me">
+    <h2>Me</h2>
+    <p class="muted">Your own trading, read from MetaTrader. APEX only looks and warns here: it never touches your trades.</p>
+    <div class="mine-tabs" role="tablist">${TABS.map(([k, l], i) => `<button role="tab" data-tab="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}</div>
+    <div class="mine-filter">
+      <div class="seg" id="mine-who"><button data-who="you" class="on">My trades</button><button data-who="apex">APEX copies</button><button data-who="bot">Practice bot</button></div>
+      <div class="seg" id="mine-days"><button data-days="7">7d</button><button data-days="30">30d</button><button data-days="90" class="on">90d</button><button data-days="0">All</button></div>
+    </div>
+    <div id="mine-body"><div class="skeleton"></div></div>
+  </div>
+  <div class="panel-body hidden mine" data-panel="news">
+    <h2>Big news, in plain words</h2>
+    <p class="muted">This week's reports that move markets. What each one is, and what a surprise usually does. You get a phone alert 30 minutes before a big one for the bot's markets.</p>
+    <div id="news-body"><div class="skeleton"></div></div>
+  </div>`);
+
+const ui = { tab: "results", who: "you", days: 90 };
+const seg = (id, key, attr) => $(id).addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  ui[key] = attr === "days" ? +b.dataset.days : b.dataset[attr];
+  load("me");
+});
+seg("mine-who", "who", "who");
+seg("mine-days", "days", "days");
+panel.querySelector(".mine-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  panel.querySelectorAll(".mine-tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  ui.tab = b.dataset.tab;
+  load("me");
+});
+
+function load(name) {
+  if (name === "news") return loadNews();
+  const filtered = ["results", "journal", "report"].includes(ui.tab);
+  panel.querySelector(".mine-filter").classList.toggle("hidden", !filtered);
+  const fn = { results: showResults, journal: showJournal, report: showReport, guard: showGuard,
+    challenge: showChallenge, setups: showSetups, checklist: showChecklist }[ui.tab];
+  $("mine-body").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+  fn().catch((e) => ($("mine-body").innerHTML = `<p class="muted wide">${esc(e.message)}</p>`));
+}
+
+const metric = (label, value, c = "") => `<div><small>${label}</small><b class="${c}">${value}</b></div>`;
+
+function curve(points) {
+  if (points.length < 2) return "";
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(0, ...ys), y1 = Math.max(0, ...ys);
+  const X = (x) => ((x - x0) / (x1 - x0 || 1)) * 300, Y = (y) => 80 - ((y - y0) / (y1 - y0 || 1)) * 76 - 2;
+  const d = points.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+  const end = ys.at(-1);
+  return `<svg class="mine-curve" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Running result, now ${money(end)}">
+    <line x1="0" x2="300" y1="${Y(0)}" y2="${Y(0)}" class="zero"/><path d="${d}" class="${end >= 0 ? "up" : "down"}"/></svg>`;
+}
+
+function bars(rows, label) {
+  if (!rows.length) return "";
+  const top = Math.max(...rows.map((r) => Math.abs(r.result))) || 1;
+  return `<div class="mine-bars">${rows.map((r) => `<div title="${esc(label(r))}: ${r.trades} trades, ${r.win_rate_pct}% won, ${money(r.result)}">
+    <span class="${r.result >= 0 ? "up" : "down"}" style="height:${Math.max(4, (Math.abs(r.result) / top) * 100)}%"></span><small>${esc(label(r))}</small></div>`).join("")}</div>`;
+}
+
+async function showResults() {
+  const r = await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
+  const s = r.summary;
+  if (!s.trades) { $("mine-body").innerHTML = `<p class="muted wide">No closed trades here in this period.</p>`; return; }
+  $("mine-body").innerHTML = `
+    <div class="metrics four">
+      ${metric("Result", money(s.result), cls(s.result))}${metric("Win rate", `${s.win_rate_pct}%`)}
+      ${metric("Trades", s.trades)}${metric("Profit factor", s.profit_factor ?? "-", s.profit_factor >= 1 ? "pos" : "neg")}
+      ${metric("Average win", money(s.avg_win), "pos")}${metric("Average loss", money(s.avg_loss), "neg")}
+      ${metric("Worst drop", money(-s.worst_drop), "neg")}${metric("Worst losing run", s.worst_losing_streak)}
+    </div>
+    ${curve(s.curve)}
+    ${s.leaks.length ? `<h3>Where it leaks</h3><ul class="mine-leaks">${s.leaks.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    <h3>By market</h3>
+    <div class="table mine-table">${s.by_symbol.map((x) => `<div class="row"><b>${esc(x.key)}</b><span>${x.trades} trades</span><span>${x.win_rate_pct}%</span><span class="${cls(x.result)}">${money(x.result)}</span></div>`).join("")}</div>
+    <h3>By hour opened (GMT)</h3>${bars(s.by_hour, (x) => String(x.key).padStart(2, "0"))}
+    <h3>By day</h3>${bars(s.by_day, (x) => x.key)}`;
+}
+
+const MOODS = ["calm", "confident", "rushed", "angry", "scared", "bored"];
+async function showJournal() {
+  const r = await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
+  if (!r.trades.length) { $("mine-body").innerHTML = `<p class="muted wide">No closed trades here in this period.</p>`; return; }
+  $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or replay it candle by candle.</p>
+    <div class="mine-journal">${r.trades.map((t) => `
+      <details data-key="${esc(t.key)}">
+        <summary><span class="side ${t.side === "BUY" ? "pos" : "neg"}">${t.side}</span><b>${esc(t.symbol)}</b>
+          <small class="muted">${when(t.open)} · ${t.minutes < 90 ? `${Math.round(t.minutes)} min` : `${(t.minutes / 60).toFixed(1)} h`}</small>
+          <span class="${cls(t.pnl)}">${money(t.pnl)}</span>${t.note ? '<i class="has-note" title="Has a note">✎</i>' : ""}</summary>
+        <div class="mine-note">
+          <div class="chips">${MOODS.map((m) => `<label><input type="radio" name="m-${esc(t.key)}" value="${m}" ${t.note?.mood === m ? "checked" : ""}/> ${m}</label>`).join("")}</div>
+          <textarea rows="3" placeholder="Why did you take it? What would you do differently?">${esc(t.note?.text)}</textarea>
+          <div class="mine-actions"><button class="primary save">Save note</button><button class="ghost replay" data-symbol="${esc(t.symbol)}" data-open="${t.open}">Replay this trade</button></div>
+        </div>
+      </details>`).join("")}</div>`;
+  $("mine-body").querySelectorAll("details").forEach((d) => {
+    d.querySelector(".save").addEventListener("click", async () => {
+      const mood = d.querySelector("input:checked")?.value || "";
+      await A.api("/api/my/note", { key: d.dataset.key, text: d.querySelector("textarea").value, mood });
+      A.toast("Note saved");
+      if (!d.querySelector(".has-note")) d.querySelector("summary").insertAdjacentHTML("beforeend", '<i class="has-note">✎</i>');
+    });
+    d.querySelector(".replay").addEventListener("click", (e) => A.replayTrade(e.target.dataset.symbol, +e.target.dataset.open));
+  });
+}
+
+async function showReport() {
+  const days = ui.days || 7;
+  const r = await A.api(`/api/my/report?who=${ui.who}&days=${days}`);
+  $("mine-body").innerHTML = `<h3>The last ${days} days</h3>
+    <ul class="mine-leaks report">${r.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    ${r.trades ? `<div class="metrics four">${metric("Result", money(r.result), cls(r.result))}${metric("Win rate", `${r.win_rate_pct}%`)}${metric("Best market", esc(r.best_market ?? "-"))}${metric("Worst losing run", r.worst_losing_streak)}</div>${curve(r.curve)}` : ""}`;
+}
+
+async function showGuard() {
+  const g = await A.api("/api/my/guard");
+  const r = g.rules;
+  const field = (k, label, unit, step = 1) => `<label class="mine-field">${label}<span><input type="number" min="0" step="${step}" data-k="${k}" value="${r[k]}"/> ${unit}</span></label>`;
+  $("mine-body").innerHTML = `
+    ${g.warnings.length ? g.warnings.map((w) => `<div class="mine-warn" role="alert">⚠ ${esc(w.text)}</div>`).join("") : '<div class="mine-ok">✓ No rule broken today.</div>'}
+    <p class="muted">Your own limits for the trades you place yourself. APEX warns you on the page and on your phone; it never blocks or closes a trade.</p>
+    <label class="mine-switch"><input type="checkbox" id="g-on" ${r.on ? "checked" : ""}/> Guardrails on</label>
+    ${field("daily_loss", "Stop for the day after losing", "$", 1)}
+    ${field("max_trades", "Most trades a day", "trades")}
+    ${field("cool_minutes", "Wait after a loss", "minutes")}
+    ${field("max_losses_in_row", "Stop after losses in a row", "losses")}
+    <button class="primary" id="g-save">Save my limits</button>`;
+  $("g-save").addEventListener("click", async () => {
+    const body = { on: $("g-on").checked };
+    $("mine-body").querySelectorAll("input[data-k]").forEach((i) => (body[i.dataset.k] = i.value));
+    try { await A.api("/api/my/guard", body); A.toast("Limits saved"); showGuard(); } catch (e) { A.toast(e.message); }
+  });
+}
+
+async function showChallenge() {
+  const c = await A.api("/api/my/challenge");
+  const run = c.running;
+  const opts = Object.entries(c.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
+  $("mine-body").innerHTML = `
+    <p class="muted">Practise a prop-firm challenge by its published rules before you pay for the real one. Measured on closed trades, GMT days. Practice only: the firm's own fine print can differ.</p>
+    ${run ? `
+      <div class="mine-chal ${run.status}">
+        <div class="mine-chal-head"><b>${esc(run.name)}</b><span class="badge">${run.status === "passed" ? "Passed ✓" : run.status === "failed" ? "Failed" : "Running"}</span></div>
+        ${run.why ? `<p class="neg">${esc(run.why)}</p>` : ""}
+        <div class="mine-progress" role="progressbar" aria-valuenow="${run.progress_pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${run.progress_pct}%"></span></div>
+        <small class="muted">${run.gain_pct}% of a ${run.target_pct}% target</small>
+        <div class="metrics four">${metric("Balance", A.fmt(run.balance, 2))}${metric("Trading days", `${run.days} / ${run.min_days}`)}
+          ${metric("Room to max loss", A.fmt(run.room_to_max_loss, 2), run.room_to_max_loss > 0 ? "pos" : "neg")}${metric("Worst day", money(run.worst_day), cls(run.worst_day))}
+          ${metric("Daily limit", A.fmt(run.daily_limit, 2))}${metric("Trades", run.trades)}</div>
+        <button class="ghost" id="c-stop">Stop this challenge</button>
+      </div>` : `
+      <label class="mine-field">Challenge<span><select id="c-preset">${opts}</select></span></label>
+      <label class="mine-field">Account<span><select id="c-who"><option value="bot">Practice bot</option><option value="you">My Exness trades</option></select></span></label>
+      <label class="mine-field">Starting balance<span><input id="c-bal" type="number" min="1" value="10000"/> $</span></label>
+      <button class="primary" id="c-start">Start the challenge now</button>`}`;
+  $("c-stop")?.addEventListener("click", async () => { await A.api("/api/my/challenge", { stop: true }); showChallenge(); });
+  $("c-start")?.addEventListener("click", async () => {
+    try { await A.api("/api/my/challenge", { preset: $("c-preset").value, who: $("c-who").value, start_balance: $("c-bal").value }); showChallenge(); } catch (e) { A.toast(e.message); }
+  });
+}
+
+async function showSetups() {
+  const r = await A.api("/api/setups");
+  $("mine-body").innerHTML = `
+    <p class="muted"><b>Right-click a candle</b> on the chart (long-press on a phone) and choose <i>Remember this setup</i>. APEX checks every 15 minutes and alerts your phone when that market looks ${r.match_pct}%+ like it again. A reason to look, not a signal.</p>
+    ${r.setups.length ? `<div class="table mine-table setups">${r.setups.map((s) => `<div class="row"><b>${esc(s.name)}</b><span>${esc(s.symbol)}</span><span title="How alike the newest candle is">${s.last_match == null ? "…" : `${Math.round(s.last_match)}%`}</span><button class="ghost" data-del="${s.id}" aria-label="Forget ${esc(s.name)}">×</button></div>`).join("")}</div>` : '<p class="muted wide">No setups saved yet.</p>'}`;
+  $("mine-body").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    await fetch(`/api/setups?id=${encodeURIComponent(b.dataset.del)}`, { method: "DELETE" });
+    showSetups();
+  }));
+}
+
+async function showChecklist() {
+  const r = await A.api("/api/my/checklist");
+  const ask = localStorage.getItem("apex-checklist-ask") !== "off";
+  $("mine-body").innerHTML = `
+    <p class="muted">Your rules, ticked before every BUY or SELL you place in APEX. One rule per line.</p>
+    <label class="mine-switch"><input type="checkbox" id="cl-ask" ${ask ? "checked" : ""}/> Ask me before each trade</label>
+    <textarea id="cl-items" rows="8">${esc(r.items.join("\n"))}</textarea>
+    <button class="primary" id="cl-save">Save my checklist</button>`;
+  $("cl-ask").addEventListener("change", (e) => localStorage.setItem("apex-checklist-ask", e.target.checked ? "on" : "off"));
+  $("cl-save").addEventListener("click", async () => {
+    await A.api("/api/my/checklist", { items: $("cl-items").value.split("\n") });
+    A.toast("Checklist saved");
+  });
+}
+
+// ---------------------------------------------------------------- the checklist before a trade
+let checklist = null;
+window.apexBeforeTrade = async (side) => {
+  if (localStorage.getItem("apex-checklist-ask") === "off") return true;
+  try { checklist = checklist ?? (await A.api("/api/my/checklist")).items; } catch { return true; }
+  if (!checklist.length) return true;
+  return new Promise((done) => {
+    const d = document.createElement("dialog");
+    d.className = "mine-dialog";
+    d.innerHTML = `<form method="dialog"><h3>Before you ${side === "BUY" ? "buy" : "sell"} ${esc(A.state.symbol)}</h3>
+      ${checklist.map((x, i) => `<label class="mine-check"><input type="checkbox" data-i="${i}"/> ${esc(x)}</label>`).join("")}
+      <div class="mine-actions"><button value="no" class="ghost">Not now</button><button value="yes" class="primary ${side === "BUY" ? "buy" : "sell"}" disabled>${side}</button></div></form>`;
+    document.body.append(d);
+    const go = d.querySelector('[value="yes"]');
+    d.addEventListener("change", () => (go.disabled = [...d.querySelectorAll("input")].some((i) => !i.checked)));
+    d.addEventListener("close", () => { done(d.returnValue === "yes"); d.remove(); });
+    d.showModal();
+  });
+};
+
+// ---------------------------------------------------------------- right-click a candle: remember this setup
+const chartEl = $("chart");
+const menu = document.createElement("div");
+menu.className = "mine-menu hidden";
+menu.innerHTML = '<button type="button">⌖ Remember this setup</button>';
+document.body.append(menu);
+let pickedTime = null;
+chartEl.addEventListener("contextmenu", (e) => {
+  const rect = chartEl.getBoundingClientRect();
+  const t = A.chart.timeScale().coordinateToTime(e.clientX - rect.left);
+  if (t == null || A.state.replay) return;
+  e.preventDefault();
+  pickedTime = typeof t === "number" ? t : null;
+  menu.style.left = `${Math.min(e.clientX, innerWidth - 220)}px`;
+  menu.style.top = `${e.clientY}px`;
+  menu.classList.remove("hidden");
+});
+document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.classList.add("hidden"); });
+menu.querySelector("button").addEventListener("click", async () => {
+  menu.classList.add("hidden");
+  if (pickedTime == null) return;
+  const name = prompt("A name for this setup (optional):", "") ?? null;
+  if (name === null) return;
+  try {
+    await A.api("/api/setups", { symbol: A.state.symbol, time: pickedTime, name });
+    A.toast("Setup remembered: APEX will tell you when it comes back");
+  } catch (e) { A.toast(e.message); }
+});
+
+// ---------------------------------------------------------------- news in plain words
+async function loadNews() {
+  const r = await A.api("/api/news/plain").catch((e) => ({ events: [], error: e.message }));
+  if (!r.events.length) { $("news-body").innerHTML = `<p class="muted wide">${esc(r.error || "No big reports in the next 7 days.")}</p>`; return; }
+  const days = {};
+  for (const e of r.events) (days[new Date(e.time).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })] ??= []).push(e);
+  const left = (m) => (m < 0 ? "done" : m < 60 ? `in ${m} min` : m < 1440 ? `in ${Math.round(m / 60)} h` : "");
+  $("news-body").innerHTML = Object.entries(days).map(([day, list]) => `<h3>${esc(day)}</h3>${list.map((e) => `
+    <div class="mine-news ${e.done ? "done" : ""} ${e.impact === "High" ? "high" : ""}">
+      <div class="mine-news-head"><span class="cur">${esc(e.currency)}</span><b>${esc(e.title)}</b>
+        <small class="muted">${new Date(e.time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · ${left(e.minutes)}</small></div>
+      <p>${esc(e.what)} <span class="muted">${esc(e.move)}</span></p>
+    </div>`).join("")}`).join("");
+}

@@ -437,3 +437,19 @@ button.primary { padding: 12px; font-size: 14.5px; font-weight: 700; border-radi
   .pk-list .mi-pair { width: 28px; height: 22px; } .pk-list .mi-pair .mi { width: 18px; height: 18px; } .pk-list .mi-pair .mi + .mi { left: 10px; top: 4px; }
   .pk-name b, .pk-price b { font-size: 12.5px; } .pk-name small, .pk-price small { font-size: 11px; }
 }
+
+/* The trade bar belongs to the chart: on a full page (Home, Me, News) the page takes its room.
+   Its messages still show, so only its other parts are hidden. */
+@media (min-width: 701px) {
+  body:has(.layout > .home:not(.hidden)) > .layout { grid-area: 3 / 1 / 5 / 2; }
+  body:has(.layout > .home:not(.hidden)) > .tradebar { grid-area: 4 / 1 / 5 / 2; align-self: end; height: 0; min-height: 0; padding: 0; border: 0; background: none; z-index: 20; }
+  body:has(.layout > .home:not(.hidden)) > .tradebar > :not(.toast) { display: none !important; }
+}
+@media (min-width: 901px) {
+  body:has(.layout > .panel:not(.closed) > .mine:not(.hidden)) > .layout { grid-area: 3 / 1 / 5 / 2; }
+  body:has(.layout > .panel:not(.closed) > .mine:not(.hidden)) > .tradebar { grid-area: 4 / 1 / 5 / 2; align-self: end; height: 0; min-height: 0; padding: 0; border: 0; background: none; z-index: 20; }
+  body:has(.layout > .panel:not(.closed) > .mine:not(.hidden)) > .tradebar > :not(.toast) { display: none !important; }
+}
+/* "Closed" sits at the bottom of a box, clear of the name, whatever the width */
+.mkt > .mkt-top { position: static; }
+.mkt-top small { position: absolute; right: 13px; bottom: 11px; z-index: 1; }

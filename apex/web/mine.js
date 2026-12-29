@@ -36,7 +36,7 @@ panel.insertAdjacentHTML("beforeend", `
     <p class="muted">Your own trading, read from MetaTrader. APEX only looks and warns here: it never touches your trades.</p>
     <div class="mine-tabs" role="tablist">${TABS.map(([k, l], i) => `<button role="tab" data-tab="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}</div>
     <div class="mine-filter">
-      <div class="seg" id="mine-who"><button data-who="you" class="on">My trades</button><button data-who="apex">APEX copies</button><button data-who="bot">Practice bot</button></div>
+      <div class="seg" id="mine-who"><button data-who="you" class="on">My trades</button><button data-who="apex">APEX copies</button><button data-who="bot">Practice bot</button><button data-who="backtest">Backtests</button></div>
       <div class="seg" id="mine-days"><button data-days="7">7d</button><button data-days="30">30d</button><button data-days="90" class="on">90d</button><button data-days="0">All</button></div>
     </div>
     <div id="mine-body"><div class="skeleton"></div></div>
@@ -69,6 +69,7 @@ function load(name) {
   panel.querySelector(".mine-filter").classList.toggle("hidden", !filtered);
   const fn = { results: showResults, journal: showJournal, report: showReport, guard: showGuard,
     challenge: showChallenge, setups: showSetups, checklist: showChecklist }[ui.tab];
+  if (ui.who === "backtest" && (ui.tab === "results" || ui.tab === "report")) { $("mine-body").innerHTML = empty(BOOK, "Backtest trades are in the Journal", "Open the Journal tab to see and write notes on them; the Backtest panel shows their results."); return; }
   $("mine-body").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   fn().catch((e) => ($("mine-body").innerHTML = `<p class="muted wide">${esc(e.message)}</p>`));
 }
@@ -130,10 +131,12 @@ async function showResults() {
 }
 
 const MOODS = ["calm", "confident", "rushed", "angry", "scared", "bored"];
+// Backtest trades live on this device (saved by the Backtest panel), with their notes.
+const btTrades = () => JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
 async function showJournal() {
-  const r = await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
+  const r = ui.who === "backtest" ? { trades: btTrades() } : await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
   if (!r.trades.length) { $("mine-body").innerHTML = none(); return; }
-  $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or replay it candle by candle.</p>
+  $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or see it on the chart.</p>
     <div class="mine-journal">${r.trades.map((t) => `
       <details data-key="${esc(t.key)}">
         <summary><span class="side ${t.side === "BUY" ? "pos" : "neg"}">${t.side}</span><b class="with-mi">${marketIcon(t.symbol)}${esc(t.symbol)}</b>
@@ -142,17 +145,20 @@ async function showJournal() {
         <div class="mine-note">
           <div class="chips">${MOODS.map((m) => `<label><input type="radio" name="m-${esc(t.key)}" value="${m}" ${t.note?.mood === m ? "checked" : ""}/> ${m}</label>`).join("")}</div>
           <textarea rows="3" placeholder="Why did you take it? What would you do differently?">${esc(t.note?.text)}</textarea>
-          <div class="mine-actions"><button class="primary save">Save note</button><button class="ghost replay" data-symbol="${esc(t.symbol)}" data-open="${t.open}">Replay this trade</button></div>
+          <div class="mine-actions"><button class="primary save">Save note</button><button class="ghost replay" data-symbol="${esc(t.symbol)}" data-open="${t.open}" data-close="${t.close}">Show on chart</button></div>
         </div>
       </details>`).join("")}</div>`;
   $("mine-body").querySelectorAll("details").forEach((d) => {
     d.querySelector(".save").addEventListener("click", async () => {
       const mood = d.querySelector("input:checked")?.value || "";
-      await A.api("/api/my/note", { key: d.dataset.key, text: d.querySelector("textarea").value, mood });
+      if (ui.who === "backtest") {
+        const all = btTrades(), t = all.find((x) => x.key === d.dataset.key);
+        if (t) { t.note = { text: d.querySelector("textarea").value, mood }; localStorage.setItem("apex-backtest-trades", JSON.stringify(all)); }
+      } else await A.api("/api/my/note", { key: d.dataset.key, text: d.querySelector("textarea").value, mood });
       A.toast("Note saved");
       if (!d.querySelector(".has-note")) d.querySelector("summary").insertAdjacentHTML("beforeend", '<i class="has-note">✎</i>');
     });
-    d.querySelector(".replay").addEventListener("click", (e) => A.replayTrade(e.target.dataset.symbol, +e.target.dataset.open));
+    d.querySelector(".replay").addEventListener("click", (e) => showTrade(e.target.dataset.symbol, +e.target.dataset.open, +e.target.dataset.close));
   });
 }
 
@@ -240,6 +246,7 @@ async function showChecklist() {
 // ---------------------------------------------------------------- the checklist before a trade
 let checklist = null;
 window.apexBeforeTrade = async (side) => {
+  if (A.state.replay) return true; // a backtest: no checklist in the way
   if (localStorage.getItem("apex-checklist-ask") === "off") return true;
   try { checklist = checklist ?? (await A.api("/api/my/checklist")).items; } catch { return true; }
   if (!checklist.length) return true;
@@ -304,4 +311,18 @@ async function loadNews() {
         <small class="muted">${new Date(e.time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${left(e.minutes) && ` · ${left(e.minutes)}`}</small></div>
       <p>${esc(e.what)} <span class="muted">${esc(e.move)}</span></p>
     </div>`).join("")}`).join("");
+}
+
+// Show a closed trade on the chart: switch to its market and frame the time it was open.
+function showTrade(symbol, open, close) {
+  const sel = document.getElementById("symbol");
+  if (sel.value !== symbol && [...sel.options].some((o) => o.value === symbol)) { sel.value = symbol; sel.dispatchEvent(new Event("change")); }
+  A.closePanel();
+  const span = Math.max((close || open) - open, 3600);
+  let tries = 0;
+  const frame = () => {
+    try { A.chart.timeScale().setVisibleRange({ from: open - span * 2, to: (close || open) + span * 2 }); }
+    catch { if (++tries < 10) setTimeout(frame, 500); }
+  };
+  setTimeout(frame, 1200);
 }

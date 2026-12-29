@@ -226,8 +226,9 @@ const candleSeries = chart.addSeries(LW.CandlestickSeries, {
 });
 const volumeSeries = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
 chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
-const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: true, title: "APEX score" }, 1);
-chart.panes()[1]?.setHeight(smallScreen ? 70 : 110);
+// The APEX score stays off the chart (it is in the top bar): kept as a hidden series so the code that feeds it still works.
+const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, visible: false, priceScaleId: "apex-score" });
+chart.priceScale("apex-score").applyOptions({ visible: false });
 const markers = LW.createSeriesMarkers(candleSeries, []);
 
 // 5-minute, daily and weekly candles come from the server as they are (they can't be built from
@@ -627,6 +628,7 @@ chartBar.innerHTML = `
   <button data-cb="ind" title="Indicators"><i>ƒx</i></button>
   <button data-cb="undo" title="Undo drawing (Ctrl+Z)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 3.5 7.5 7 11M4 7.5h7.5a4.5 4.5 0 0 1 0 9H8"/></svg></button>
   <button data-cb="fit" title="Back to the latest candles"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h10M9.5 6 13.5 10l-4 4M17 4v12"/></svg></button>
+  <button data-cb="replay" title="Bar replay: pick a candle and trade forward from it"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12M8 6l7 4-7 4z"/></svg></button>
   <button data-cb="full" title="Full screen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
   <button data-cb="shot" title="Save a picture of the chart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5h3L7.5 4h5L14 6.5h3v10H3z"/><circle cx="10" cy="11" r="3"/></svg></button>`;
 chartEl.parentElement.appendChild(chartBar);
@@ -639,6 +641,7 @@ chartBar.addEventListener("click", (e) => {
   if (b.dataset.tfmin) document.querySelector(`#tf button[data-tf="${b.dataset.tfmin}"]`)?.click();
   else if (b.dataset.cb === "ind") $("ind-btn").click();
   else if (b.dataset.cb === "undo") drawing.undo();
+  else if (b.dataset.cb === "replay") startSelectBar();
   else if (b.dataset.cb === "fit") { chart.priceScale("right").applyOptions({ autoScale: true }); chart.timeScale().scrollToRealTime(); }
   else if (b.dataset.cb === "full") {
     const el = $("panes");
@@ -664,11 +667,6 @@ const panes = initPanes({
   // panel, until it is opened again: the candles need the room.
   arranged: (n) => {
     const few = n < 3;
-    if (scoreSeries.options().visible !== few) {
-      scoreSeries.applyOptions({ visible: few });
-      scoreSeries.moveToPane(few ? chart.panes().length : 0);
-      if (few) setTimeout(() => { if (scoreSeries.options().visible) scoreSeries.getPane().setHeight(smallScreen ? 70 : 110); }, 200); // once the chart has its new size
-    }
     if (!few && chartsShown < 3 && !isPhone()) closePanel();
     chartsShown = n;
   },
@@ -778,7 +776,13 @@ const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "
 
 const lastSignal = {}; // what the top bar said for each market this visit
 async function loadSymbol(symbol) {
-  exitReplay(false);
+  // In a bar replay, a new market opens at the same moment, with the same practice balance and trades.
+  if (state.replay) for (const t of account.open.filter((x) => x.symbol === state.symbol)) {
+    account.close(t.id, account.exitPrice(t, state.candles.at(-1).close), "closed: market changed in the replay");
+  }
+  const carry = state.replay ? { at: state.candles.at(-1).time, acct: { balance: account.balance, open: account.open, closed: account.closed }, live: liveAccount } : null;
+  if (carry) { pauseReplay(); state.replay = null; liveAccount = null; $("replay-bar").classList.add("hidden"); }
+  else exitReplay(false);
   clearPlan();
   stopLive();
   state.symbol = symbol;
@@ -828,6 +832,11 @@ async function loadSymbol(symbol) {
   renderAccount();
   setupReplayDates();
   startLive(symbol, meta);
+  if (carry) {
+    const i = state.allCandles.findIndex((c) => c.time > carry.at);
+    liveAccount = carry.live;
+    startReplayAt(i < 0 ? state.allCandles.length - 1 : i, carry.acct);
+  }
   refreshQuote(symbol).then(updatePrices);
   drawing.load();
   loadMaps();
@@ -1271,6 +1280,7 @@ const account = {
     toast(`${side} ${lots(state.symbol, sized.volume)} @ ${fmt(price, decimals(price))}, risking ${fmt(sized.risk_cash, 2)}${spread ? `, spread ${fmt(spread, decimals(price))}` : ""}`);
     this.save();
     renderAccount();
+    if (state.replay) renderBtStats();
     return true;
   },
   close(id, price, reason = "closed by you", time = Math.floor(Date.now() / 1000)) {
@@ -1289,6 +1299,7 @@ const account = {
     this.save();
     renderAccount();
     renderSignals();
+    if (state.replay) renderBtStats();
   },
   onBar(bar, symbol = state.symbol) {
     // Same rules as the Python PaperBroker: if stop and target are both inside the bar the stop wins,
@@ -1380,7 +1391,7 @@ const account = {
     this.rev ??= 0;
     if (repairAccount(this)) this.save();
     this.pull();
-    setInterval(() => this.pull(), 10_000);
+    setInterval(() => { if (!document.hidden) this.pull(); }, 10_000); // nothing polls while the app is in the background
   },
 };
 
@@ -1543,8 +1554,20 @@ function drawBoxes() {
     const safe = (t.stop - t.entry) * (t.target - t.entry) > 0;
     box(x, yOf(t.entry), yOf(t.stop), safe ? "risk safe" : "risk", `SL ${f(t.stop)}${safe ? " · in profit" : ""}`);
     box(x, yOf(t.entry), yOf(t.target), "reward", `TP ${f(t.target)}${safe ? "" : ` · ${r.toFixed(1)}R`}`);
+    if (state.replay) { // in a backtest the stop and target can be dragged
+      for (const [k, price] of [["stop", t.stop], ["target", t.target]]) {
+        const y = yOf(price);
+        if (y != null) html.push(`<div class="bt-handle ${k}" data-k="${k}" data-id="${t.id}" style="top:${y}px" title="Drag to move the ${k === "stop" ? "stop loss" : "take profit"}"></div>`);
+      }
+    }
     const total = mine.reduce((a, p) => a + p.volume / contractSize(p.symbol), 0);
-    entry(t, mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`);
+    let live = "";
+    if (state.replay && state.candles.length) {
+      const pl = account.pnlAt(t, account.exitPrice(t, state.candles.at(-1).close));
+      const risk = Math.abs(t.entry - (t.stop0 ?? t.stop)) * (t.vol0 ?? t.volume) * (t.usd || 1);
+      live = ` · ${pl >= 0 ? "+" : "−"}${fmt(Math.abs(pl), 2)}${risk ? ` (${(pl / risk).toFixed(2)}R)` : ""}`;
+    }
+    entry(t, (mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`) + live);
   }
   // price alerts on this market: a thin dashed line with a bell
   for (const x of account.alerts.filter((x) => x.symbol === state.symbol && !x.triggered)) {
@@ -1553,6 +1576,24 @@ function drawBoxes() {
   }
   boxLayer.innerHTML = html.join("");
 }
+// Dragging a backtest trade's stop or target: the price follows the pointer, on the right side of the entry only.
+let btDrag = null;
+boxLayer.addEventListener("pointerdown", (e) => {
+  const h = e.target.closest(".bt-handle"); if (!h || !state.replay) return;
+  e.preventDefault(); e.stopPropagation();
+  btDrag = { id: h.dataset.id, k: h.dataset.k };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!btDrag) return;
+  const t = account.open.find((x) => x.id === btDrag.id); if (!t) { btDrag = null; return; }
+  const p = candleSeries.coordinateToPrice(e.clientY - chartEl.getBoundingClientRect().top);
+  if (p == null) return;
+  const last = state.candles.at(-1).close;
+  if (btDrag.k === "stop") { if (t.stop0 == null) t.stop0 = t.stop; if ((last - p) * t.dir > 0) t.stop = p; }
+  else if ((p - last) * t.dir > 0) t.target = p;
+  drawBoxes();
+});
+document.addEventListener("pointerup", () => { btDrag = null; });
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawBoxes));
 new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
 // The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.
@@ -1772,22 +1813,27 @@ function startReplay() {
   startReplayAt(state.allCandles.findIndex((c) => isoDay(c.time) >= day));
 }
 
-function startReplayAt(startIdx) {
+function startReplayAt(startIdx, carryAcct = null) {
   clearPlan();
-  if (startIdx < 50) return toast("Pick a later date so there is enough history.");
+  if (startIdx < 50) return toast("Pick a later candle so there is enough history before it.");
   stopLive();
-  liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
-  Object.assign(account, { balance: account.start, open: [], closed: [] });
-  state.replay = { cursor: startIdx, timer: null };
+  if (carryAcct) Object.assign(account, carryAcct);
+  else {
+    liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
+    Object.assign(account, { balance: account.start, open: [], closed: [] });
+  }
+  state.replay = { cursor: startIdx, start: startIdx, timer: null };
   state.candles = state.allCandles.slice(0, startIdx);
   $("mode").className = "badge replay";
-  $("mode").textContent = "Replay";
+  $("mode").textContent = "Backtest";
   $("replay-bar").classList.remove("hidden");
   $("replay-summary").innerHTML = "";
+  if (isPhone()) closePanel(); // the chart needs the screen
   renderChart(true);
   renderSignalPanel();
   renderAccount();
   replayTime();
+  renderBtStats();
 }
 
 function replayStep() {
@@ -1804,6 +1850,59 @@ function replayStep() {
   updatePrices();
   replayTime();
   botOnBarClosed();
+  renderBtStats();
+}
+
+// Back one candle (only while no trade is open, so a result can't be undone).
+function replayBack() {
+  const r = state.replay;
+  if (!r) return;
+  pauseReplay();
+  if (account.open.some((t) => t.symbol === state.symbol)) return toast("Close your open trade before going back.");
+  if (state.candles.length <= 51) return;
+  state.candles.pop(); r.cursor--;
+  renderChart(); renderSignalPanel(); updatePrices(); replayTime();
+}
+
+// Managing the open backtest trade: close half, move the stop to the entry, or close it.
+function btTrade() { return account.open.filter((x) => x.symbol === state.symbol).at(-1); }
+function btHalf() {
+  const t = btTrade(); if (!t) return;
+  const price = account.exitPrice(t, account.price(t.symbol) ?? t.entry);
+  if (t.vol0 == null) t.vol0 = t.volume;
+  const half = { ...t, volume: t.volume / 2 };
+  t.volume /= 2;
+  const pnl = account.pnlAt(half, price);
+  account.balance += pnl;
+  account.closed.push({ ...half, id: `${t.id}h${account.closed.length}`, exit: price, exitTime: state.candles.at(-1).time, pnl, reason: "half closed" });
+  renderAccount(); renderBtStats(); toast(`Half closed: ${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)}`);
+}
+function btBreakeven() {
+  const t = btTrade(); if (!t) return;
+  const last = state.candles.at(-1).close;
+  if ((last - t.entry) * t.dir <= 0) return toast("The trade isn't in profit yet.");
+  if (t.stop0 == null) t.stop0 = t.stop;
+  t.stop = t.entry; drawBoxes(); toast("Stop moved to the entry");
+}
+function btClose() { const t = btTrade(); if (t) account.close(t.id); }
+
+// Backtest results: from this session's own practice balance.
+function btStats() {
+  const t = account.closed, n = t.length;
+  const wins = t.filter((x) => x.pnl > 0), losses = t.filter((x) => x.pnl <= 0);
+  const pnl = t.reduce((s, x) => s + x.pnl, 0);
+  const gw = wins.reduce((s, x) => s + x.pnl, 0), gl = -losses.reduce((s, x) => s + x.pnl, 0);
+  const rs = t.map((x) => { const risk = Math.abs(x.entry - (x.stop0 ?? x.stop)) * (x.vol0 ?? x.volume) * (x.usd || 1); return risk ? x.pnl / risk : 0; });
+  let peak = account.start, bal = account.start, dd = 0;
+  for (const x of t) { bal += x.pnl; peak = Math.max(peak, bal); dd = Math.max(dd, peak - bal); }
+  return { n, wins: wins.length, pnl, pf: gl ? gw / gl : (gw ? Infinity : 0), avgR: n ? rs.reduce((s, v) => s + v, 0) / n : 0, dd, rs };
+}
+function renderBtStats() {
+  if (!state.replay) return;
+  const s = btStats();
+  $("rb-stats").textContent = s.n ? `${s.n} trades · ${Math.round((100 * s.wins) / s.n)}% won · ${s.pnl >= 0 ? "+" : "−"}${fmt(Math.abs(s.pnl), 2)}` : "No trades yet";
+  $("rb-trade").classList.toggle("hidden", !account.open.some((x) => x.symbol === state.symbol));
+  finishReplay();
 }
 
 const replayTime = () => ($("rb-time").textContent = new Date(state.candles.at(-1).time * 1000).toUTCString().slice(5, 22));
@@ -1811,16 +1910,40 @@ function playReplay() { const r = state.replay; if (!r || r.timer) return; r.tim
 function pauseReplay() { const r = state.replay; if (!r?.timer) return; clearInterval(r.timer); r.timer = null; $("rb-play").textContent = "▶"; }
 
 function finishReplay() {
-  const n = account.closed.length;
-  const pnl = account.closed.reduce((s, t) => s + t.pnl, 0);
-  const wins = account.closed.filter((t) => t.pnl > 0).length;
-  $("replay-summary").innerHTML = `<div class="metrics"><div><small>Trades</small><b>${n}</b></div><div><small>P&L</small><b class="${pnl >= 0 ? "pos" : "neg"}">${fmt(pnl, 2)}</b></div><div><small>Win rate</small><b>${n ? Math.round((100 * wins) / n) : 0}%</b></div><div><small>Final equity</small><b>${fmt(account.equity(), 2)}</b></div></div>`;
+  const s = btStats(), t = account.closed;
+  const pf = s.pf === Infinity ? "∞" : fmt(s.pf, 2);
+  let bal = account.start; const pts = [bal, ...t.map((x) => (bal += x.pnl))];
+  const lo = Math.min(...pts), hi = Math.max(...pts), sp = hi - lo || 1;
+  const curveSvg = t.length ? `<svg class="bt-curve" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="Balance curve"><path class="${pts.at(-1) >= pts[0] ? "pos" : "neg"}" d="${pts.map((v, i) => `${i ? "L" : "M"}${((i / (pts.length - 1)) * 100).toFixed(1)} ${(38 - ((v - lo) / sp) * 36).toFixed(1)}`).join("")}"/></svg>` : "";
+  $("replay-summary").innerHTML = curveSvg + `<div class="metrics"><div><small>Trades</small><b>${s.n}</b></div><div><small>Win rate</small><b>${s.n ? Math.round((100 * s.wins) / s.n) : 0}%</b></div><div><small>Result</small><b class="${s.pnl >= 0 ? "pos" : "neg"}">${fmt(s.pnl, 2)}</b></div><div><small>Average R</small><b>${fmt(s.avgR, 2)}</b></div><div><small>Profit factor</small><b>${pf}</b></div><div><small>Worst drop</small><b>${fmt(s.dd, 2)}</b></div></div>`
+    + (t.length ? `<div class="bt-trades">${t.slice().reverse().map((x, i) => `<div><span class="${x.dir > 0 ? "pos" : "neg"}">${x.side}</span><span>${fmt(x.entry, decimals(x.entry))} → ${fmt(x.exit, decimals(x.exit))}</span><span class="${x.pnl >= 0 ? "pos" : "neg"}">${x.pnl >= 0 ? "+" : ""}${fmt(x.pnl, 2)} (${fmt(s.rs[t.length - 1 - i], 1)}R)</span></div>`).join("")}</div>` : "");
 }
+
+// Finished backtests are kept on this device, newest first.
+function saveBacktest() {
+  const s = btStats();
+  if (!s.n || !state.replay) return;
+  const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
+  list.unshift({ at: Date.now(), symbol: state.symbol, from: state.allCandles[state.replay.start ?? 0]?.time, to: state.candles.at(-1)?.time, n: s.n, wins: s.wins, pnl: s.pnl, avgR: s.avgR });
+  localStorage.setItem("apex-backtests", JSON.stringify(list.slice(0, 20)));
+  // each trade also goes to the Journal, tagged "backtest"
+  const jt = JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
+  for (const x of account.closed) jt.unshift({ key: `bt-${x.id}-${x.time}`, tag: "backtest", symbol: x.symbol, side: x.side, open: x.time, close: x.exitTime, minutes: ((x.exitTime ?? x.time) - x.time) / 60, pnl: x.pnl, entry: x.entry, exit: x.exit });
+  localStorage.setItem("apex-backtest-trades", JSON.stringify(jt.slice(0, 500)));
+}
+function renderBtHistory() {
+  const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
+  const day = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : "?");
+  $("bt-history").innerHTML = list.length ? `<h3>Your past backtests</h3><div class="bt-trades">${list.map((b) => `<div><span>${escapeHtml(b.symbol)}</span><span>${day(b.from)} → ${day(b.to)}</span><span class="${b.pnl >= 0 ? "pos" : "neg"}">${b.n} trades · ${Math.round((100 * b.wins) / b.n)}% · ${b.pnl >= 0 ? "+" : ""}${fmt(b.pnl, 2)}</span></div>`).join("")}</div>` : "";
+}
+renderBtHistory();
 
 function exitReplay(reload = true) {
   if (!state.replay) return;
   pauseReplay();
   finishReplay();
+  saveBacktest();
+  renderBtHistory();
   state.replay = null;
   if (liveAccount) Object.assign(account, liveAccount);
   liveAccount = null;
@@ -1919,6 +2042,9 @@ function openPanel(name) {
   $("panel").classList.remove("closed");
   $("panel").scrollTop = 0; // every page opens at its top, not where the last one was left
   if (name === "watch") loadWatch();
+  // Maps used to wait until the chart and its signal had loaded (seconds over the phone link): opened
+  // before that, they load now.
+  if (name === "maps" && mapState.loaded !== state.symbol) loadMaps();
   if (name === "desk") runDesk();
   if (name === "account") renderAccount();
 }
@@ -2043,9 +2169,66 @@ $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay(
 $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
 $("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
 $("rb-exit").addEventListener("click", () => exitReplay());
+$("rb-back").addEventListener("click", replayBack);
+$("rb-half").addEventListener("click", btHalf);
+$("rb-be").addEventListener("click", btBreakeven);
+$("rb-close").addEventListener("click", btClose);
+// Select bar (like a chart replay's scissors): a line follows the pointer with the candle's date and the
+// future greyed out; a click cuts the chart there. Works again at any time during a replay.
+let pickingStart = false;
+const scissor = document.createElement("div");
+scissor.className = "bt-scissor hidden";
+scissor.innerHTML = '<i></i><span></span>';
+chartEl.appendChild(scissor);
+function startSelectBar() {
+  if (state.replay) exitReplay();
+  pickingStart = true;
+  document.body.classList.add("bt-picking");
+  if (isPhone()) closePanel();
+  toast("Move to the candle where the replay should start, then click it");
+}
+function stopSelectBar() { pickingStart = false; document.body.classList.remove("bt-picking"); scissor.classList.add("hidden"); }
+$("bt-pick").addEventListener("click", startSelectBar);
+chart.subscribeCrosshairMove((p) => {
+  if (!pickingStart) return;
+  if (!p.point || p.time == null) { scissor.classList.add("hidden"); return; }
+  scissor.classList.remove("hidden");
+  scissor.style.left = `${p.point.x}px`;
+  scissor.querySelector("span").textContent = new Date(p.time * 1000).toUTCString().slice(5, 22);
+});
+chart.subscribeClick((p) => {
+  if (!pickingStart || p.time == null) return;
+  stopSelectBar();
+  const idx = state.allCandles.findIndex((c) => c.time > p.time);
+  startReplayAt(idx < 0 ? state.allCandles.length - 1 : idx);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pickingStart) stopSelectBar(); });
+$("rb-select").addEventListener("click", startSelectBar);
+// The control bar can be dragged by its label.
+{
+  const bar = $("replay-bar"); let d = null;
+  bar.querySelector(".rb-label").addEventListener("pointerdown", (e) => {
+    const r = bar.getBoundingClientRect(), pr = bar.offsetParent.getBoundingClientRect();
+    d = { dx: e.clientX - r.left, dy: e.clientY - r.top, pr }; e.preventDefault();
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!d) return;
+    Object.assign(bar.style, { left: `${e.clientX - d.pr.left - d.dx}px`, top: `${e.clientY - d.pr.top - d.dy}px`, bottom: "auto", transform: "none" });
+  });
+  document.addEventListener("pointerup", () => { d = null; });
+}
+document.querySelector(".bt-tabs").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-bttab]")?.dataset.bttab; if (!t) return;
+  document.querySelectorAll("[data-bttab]").forEach((b) => b.classList.toggle("on", b.dataset.bttab === t));
+  $("bt-manual").classList.toggle("hidden", t !== "manual");
+  $("bt-auto").classList.toggle("hidden", t !== "auto");
+});
 document.addEventListener("keydown", (e) => {
   if (!state.replay || e.target.tagName === "INPUT") return;
   if (e.key === "ArrowRight") { pauseReplay(); replayStep(); }
+  if (e.key === "ArrowLeft") replayBack();
+  if (e.key === "b" || e.key === "B") $("buy").click();
+  if (e.key === "s" || e.key === "S") $("sell").click();
   if (e.key === " ") { e.preventDefault(); state.replay.timer ? pauseReplay() : playReplay(); }
 });
 
@@ -2057,6 +2240,7 @@ async function loadMaps() {
   try {
     const { maps, score } = await api(`/api/maps?symbol=${encodeURIComponent(state.symbol)}`);
     mapState.items = maps;
+    mapState.loaded = state.symbol;
     const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "-");
     $("map-score").innerHTML = !score.graded ? `<p class="muted" style="grid-column:1/-1;font-size:11px;margin:0">Scores appear once maps are a day old.</p>` : [["Maps checked", score.graded], ["Zone reached", pct(score.reached, score.graded)],
       ["Held after reaching", pct(score.held, score.reached)], ["Broke through", pct(score.broke, score.reached)]]
@@ -2416,18 +2600,44 @@ function spark(points, up) {
   const lo = Math.min(...points), span = Math.max(...points) - lo || 1;
   return `<svg class="spark ${up ? "pos" : "neg"}" viewBox="0 0 64 22" aria-hidden="true"><path d="${points.map((v, i) => `${i ? "L" : "M"}${((i / (points.length - 1)) * 62 + 1).toFixed(1)} ${(20 - ((v - lo) / span) * 18).toFixed(1)}`).join("")}"/></svg>`;
 }
+// The watchlist: tabs and a search on top; strongest BUY/SELL first (or the fixed order); a dot on the bot's markets.
+const watchView = { tab: localStorage.getItem("apex-watch-tab") || "All", q: "", sort: localStorage.getItem("apex-watch-sort") !== "fixed", last: null };
+const WATCH_TABS = [["All", null], ["Forex", ["Forex"]], ["Metals & oil", ["Commodities"]], ["Indices", ["Indices"]], ["Crypto", ["Crypto"]], ["Stocks", ["Stocks"]]];
+const watchBox = $("watch-list");
+watchBox.insertAdjacentHTML("beforebegin", `<div class="watch-tools"><input id="watch-q" type="search" placeholder="Search markets" autocomplete="off" aria-label="Search markets" />
+  <div class="watch-tabs" role="tablist">${WATCH_TABS.map(([t]) => `<button type="button" data-wtab="${t}">${t}</button>`).join("")}</div>
+  <label class="watch-sort"><input type="checkbox" id="watch-sort" /> Strongest signals first</label></div>`);
+$("watch-q").addEventListener("input", (e) => { watchView.q = e.target.value.trim().toLowerCase(); renderWatch(); });
+$("watch-sort").checked = watchView.sort;
+$("watch-sort").addEventListener("change", (e) => { watchView.sort = e.target.checked; localStorage.setItem("apex-watch-sort", watchView.sort ? "strong" : "fixed"); renderWatch(); });
+document.querySelector(".watch-tabs").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-wtab]")?.dataset.wtab; if (!t) return;
+  watchView.tab = t; localStorage.setItem("apex-watch-tab", t); renderWatch();
+});
 async function loadWatch() {
-  let d;
-  try { d = await api("/api/watchlist", null, 1); } catch { return; } // the next look is seconds away
+  try { watchView.last = (await api("/api/watchlist", null, 1)).markets; } catch { return; } // the next look is seconds away
+  renderWatch();
+}
+function renderWatch() {
+  const all = watchView.last; if (!all) return;
+  document.querySelectorAll("[data-wtab]").forEach((b) => b.classList.toggle("on", b.dataset.wtab === watchView.tab));
+  const cats = WATCH_TABS.find(([t]) => t === watchView.tab)?.[1];
+  const botSet = new Set(serverBot.state?.symbols || []);
+  const strength = (m) => (m.open && (m.signal === "BUY" || m.signal === "SELL") ? Math.abs(m.score ?? 0) : -1);
+  let list = all.filter((m) => (!cats || cats.includes(m.category)) && (!watchView.q || `${m.symbol} ${m.name}`.toLowerCase().includes(watchView.q)));
   const groups = {};
-  for (const m of d.markets) (groups[m.category] ??= []).push(m);
+  if (watchView.sort) groups[watchView.tab === "All" ? "Strongest first" : watchView.tab] = [...list].sort((a, b) => strength(b) - strength(a));
+  else for (const m of list) (groups[m.category] ??= []).push(m);
   const focus = document.activeElement?.dataset?.watch;
-  $("watch-list").innerHTML = Object.entries(groups).map(([name, list]) => `<h3>${escapeHtml(name)}</h3>${list.map((m) => {
-    const c = m.change_pct, pct = m.score == null ? "" : ` ${Math.round(Math.abs(m.score) * 100)}%`;
-    const sig = !m.open ? '<span class="sig">Closed</span>' : m.category === "Stocks" && !m.signal ? "<span></span>" : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
-    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
+  watchBox.innerHTML = list.length ? Object.entries(groups).map(([name, rows]) => `<h3>${escapeHtml(name)}</h3>${rows.map((m) => {
+    const c = m.change_pct, pct = m.score == null ? null : Math.round(Math.abs(m.score) * 100);
+    const sig = !m.open ? '<span class="sig">Closed</span>' : m.category === "Stocks" && !m.signal ? "<span></span>"
+      : m.signal === "BUY" || m.signal === "SELL" ? `<span class="sig s-${m.signal.toLowerCase()}" title="${pct}% strength">${m.signal} ${pct}%</span>`
+      : m.signal ? '<span class="sig s-hold" title="No clear direction">HOLD</span>' : '<span class="sig">…</span>';
+    const dot = botSet.has(m.symbol) ? '<i class="bot-dot" title="The bot trades this market"></i>' : "";
+    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}${dot}</b>${spark(m.spark, c >= 0)}
       <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
-  }).join("")}`).join("");
+  }).join("")}`).join("") : '<p class="muted">No market matches.</p>';
   if (focus) document.querySelector(`[data-watch="${focus}"]`)?.focus();
 }
 setInterval(() => { if (inView("watch-list")) loadWatch(); }, 5000);
@@ -2436,7 +2646,7 @@ $("watch-list").addEventListener("click", (e) => {
   if (!s) return;
   $("symbol").value = s;
   $("symbol").dispatchEvent(new Event("change"));
-  if (isPhone()) closePanel(); else loadWatch();
+  if (isPhone()) closePanel(); else renderWatch();
 });
 
 // How long until the candle on the chart closes, and the time in Malta.
@@ -2491,4 +2701,4 @@ async function replayTrade(symbol, openTime) {
   closePanel();
 }
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261229h").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261229o").catch((e) => console.error("mine.js", e));

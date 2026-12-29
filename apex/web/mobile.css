@@ -148,6 +148,21 @@
   .mine-journal summary { grid-template-columns: 38px 108px minmax(0, 1fr) auto 14px; }
 }
 @media (max-width: 700px) { .mine-journal summary small .long { display: none; } .mine-journal summary small span { display: block; } }
+
+/* Watchlist tools on a phone: 16px search (no zoom), 40px tabs */
+@media (max-width: 700px) {
+  #watch-q { height: 42px; font-size: 16px; }
+  .watch-tabs button { min-height: 40px; padding: 0 14px; font-size: 13px; }
+}
+
+/* Backtest on a phone: big controls */
+@media (max-width: 700px) {
+  .replay-bar button, .replay-bar select { min-height: 40px; min-width: 40px; }
+  #rb-stats { display: none; }
+  #replay-date { font-size: 16px; }
+}
+@media (max-width: 700px) { .replay-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 16px); border-radius: 14px; } }
+@media (max-width: 700px) { .replay-bar { left: 8px; right: 8px; transform: none; bottom: 8px; gap: 4px; padding: 6px 8px; } .replay-bar #rb-time { display: none; } }
 @media (max-width: 700px) { /* The top bar keeps its two rows from the first moment, while the signal and the price are still loading */
   .topbar > *, .topbar #market-btn { order: 1; }
   .topbar::after { content: ""; order: 2; flex: 0 0 100%; height: 0; margin-top: -6px; }

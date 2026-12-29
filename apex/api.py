@@ -225,10 +225,16 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             body, mimetype="application/javascript", headers={"Cache-Control": "no-store"}
         )
 
-    # max_age=0: browsers (phones especially) must check for a newer app.js on every visit,
-    # so a fix to the app reaches them instead of an old cached copy running on.
+    # A file asked for with ?v=... (index.html stamps every one) never changes under that name: a new
+    # version gets a new ?v=, so the phone keeps it for a year and asks nothing on the next visit. Over
+    # the phone link each question costs about half a second. Anything without a ?v= is checked on
+    # every visit, so a fix still reaches it.
     @app.get("/static/<path:name>")
     def static_files(name: str):
+        if request.args.get("v"):
+            resp = send_from_directory(STATIC_DIR, name, max_age=31_536_000)
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return resp
         return send_from_directory(STATIC_DIR, name, max_age=0)
 
     # ------------------------------------------------------------------ meta
@@ -274,15 +280,13 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             df = resample(raw, tf)
         limit = int(request.args.get("limit", 2000))
         df = df.iloc[-limit:]
-        return {
-            "symbol": symbol,
-            "timeframe": tf,
-            "meta": meta,
-            "candles": [
-                {"time": int(t.timestamp()), **{k: float(v) for k, v in row.items()}}
-                for t, row in df.iterrows()
-            ],
-        }
+        return {"symbol": symbol, "timeframe": tf, "meta": meta, "candles": _rows(df)}
+
+    def _rows(df: pd.DataFrame) -> list[dict]:
+        """Candles as JSON rows, column by column (iterrows took ~0.3 s for 6,000 candles)."""
+        times = [int(t.timestamp()) for t in df.index]
+        cols = {k: df[k].astype(float).tolist() for k in df.columns}
+        return [{"time": t, **{k: v[i] for k, v in cols.items()}} for i, t in enumerate(times)]
 
     def _quote(symbol: str) -> dict:
         if symbol in DEMO_MARKETS or symbol not in {i["symbol"] for i in market.catalogue()}:
@@ -350,13 +354,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def _analysis(symbol, df, engine, plain: bool = True) -> dict:
         sigs, info = _strategy(symbol, df, engine)
         series = [
-            {
-                "time": int(t.timestamp()),
-                "score": _clean(row["score"]),
-                "signal": row["signal"],
-                "atr": _clean(row["atr"]),
-            }
-            for t, row in sigs.iterrows()
+            {"time": int(t.timestamp()), "score": _clean(sc), "signal": sg, "atr": _clean(at)}
+            for t, sc, sg, at in zip(
+                sigs.index, sigs["score"].tolist(), sigs["signal"].tolist(), sigs["atr"].tolist(), strict=True
+            )
         ]
         latest = engine.latest(df)
         last = sigs.iloc[-1]

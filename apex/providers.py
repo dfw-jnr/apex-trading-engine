@@ -322,7 +322,9 @@ def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min")
             import MetaTrader5 as mt5  # type: ignore[import-not-found]
         except ImportError as exc:
             raise ProviderError("MetaTrader5 package not installed (Windows only)") from exc
-        if not mt5.initialize():
+        from apex.mt5remote import init_main
+
+        if not init_main(mt5):
             raise ProviderError(
                 f"MT5 initialize failed, is the terminal open and logged in? {mt5.last_error()}"
             )

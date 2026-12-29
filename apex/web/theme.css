@@ -495,3 +495,13 @@ body.bt-picking #chart { cursor: crosshair; outline: 2px dashed var(--accent); o
 .replay-bar > *, .replay-bar button { white-space: nowrap; }
 .rb-auto { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: pointer; color: var(--muted, #6b7280); }
 .rb-auto input { margin: 0; }
+/* Prop account in Me → Challenge */
+.mine-prop { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); max-width: 760px; }
+.prop-steps { margin: 8px 0 12px 18px; padding: 0; font-size: 13px; line-height: 1.6; }
+.prop-rule { margin: 12px 0; }
+.prop-rule > div:first-child { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 4px; flex-wrap: wrap; }
+.mine-progress.hot span { background: #dc2626; }
+.prop-copy { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.prop-copy input { margin-top: 3px; width: 16px; height: 16px; }
+.prop-copy span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.mine-progress.warm span { background: #d97706; }

@@ -17,6 +17,7 @@ percentage of the balance, using the broker's own contract and tick values.
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import json
 import logging
@@ -102,6 +103,9 @@ class LiveAccount:
         self.terms: dict[str, Any] = {}
         self.locks: dict[str, threading.Lock] = {}
         self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
+        self.prop_guard = (
+            None  # (account, mt5) -> (ok, max risk %, why): the prop challenge's rules (apex.propwatch)
+        )
         self.state = self._load()
         self._move_passwords()
         if start:  # bring up the terminals of the accounts already copying, in the background
@@ -209,8 +213,10 @@ class LiveAccount:
     # ------------------------------------------------------------------ switching accounts
 
     def _on(self) -> Any:
+        from apex.mt5remote import init_main
+
         mt5 = self.mt5
-        if not mt5.initialize():
+        if not init_main(mt5):
             raise RuntimeError(f"MetaTrader 5 did not start: {mt5.last_error()}")
         return mt5.account_info()
 
@@ -252,8 +258,12 @@ class LiveAccount:
             m = self.terms.get(k)
             if m is not None and getattr(m, "alive", True):
                 return m
-            if not self._secret(a):
+            if not self._secret(a) and not a.get("attach"):
                 raise RuntimeError("save this account's password so APEX can open its own MetaTrader")
+            if a.get("attach"):  # a prop-challenge demo: the owner signed in to its MetaTrader himself
+                m = self._terminal(a) if self._terminal is not None else self._attach()
+                self.terms[k] = m
+                return m
             if self._terminal is not None:
                 m = self._terminal({**a, "password": self._secret(a)})
             elif os.getenv("APEX_EXTRA_TERMINALS") != "1":
@@ -273,6 +283,46 @@ class LiveAccount:
             self.terms[k] = m
             self._log(f"{k}: its own MetaTrader is running and logged in.")
             return m
+
+    @staticmethod
+    def _attach() -> Any:
+        from apex.mt5remote import RemoteMT5
+        from apex.propwatch import terminal_dir
+
+        exe = terminal_dir() / "terminal64.exe"
+        if not exe.exists():
+            raise RuntimeError("the prop account's MetaTrader isn't set up: open it from Me → Challenge")
+        return RemoteMT5(exe, 0, "", "")
+
+    def add_prop(self, info: Any, handle: Any) -> dict:
+        """The prop-challenge demo the owner signed in to, as an account the bot can copy onto (off at first)."""
+        k = str(info.login)
+        old = self.state["accounts"].get(k) or {}
+        a = {"copy": False, "tickets": {}, **old, "broker": "Prop challenge", "server": info.server, "login": k,
+             "prop": True, "attach": True, "allow_real": False, "risk_pct": old.get("risk_pct", 0.5),
+             "max_risk_pct": 1.0, "top_only": False, "daily_loss_pct": 0}  # fmt: skip
+        self.state["accounts"][k] = a
+        self.terms[k] = handle
+        self._refresh(a, handle)
+        self._log(
+            f"{k}: linked as the prop-challenge account ({a['kind']}). Copying is off until you switch it on."
+        )
+        self._save()
+        return a
+
+    def prop_account(self) -> dict | None:
+        return next((a for a in self.state["accounts"].values() if a.get("prop")), None)
+
+    def drop_prop(self) -> None:
+        a = self.prop_account()
+        if a:
+            self.state["accounts"].pop(str(a["login"]), None)
+            m = self.terms.pop(str(a["login"]), None)
+            if m is not None and hasattr(m, "close"):
+                with contextlib.suppress(Exception):
+                    m.close()
+            self._log(f"{a['login']}: prop-challenge account unlinked.")
+            self._save()
 
     def _handle(self, a: dict, info: Any) -> tuple[Any, Any]:
         """(MetaTrader to use for account a, lock to hold): the main terminal if it is on a, else a's own."""
@@ -553,6 +603,8 @@ class LiveAccount:
 
     @staticmethod
     def allowed(a: dict) -> bool:
+        if a.get("prop"):  # a prop challenge is copied only while it is a demo account, never real money
+            return bool(a.get("copy") and a.get("kind") == "demo")
         return bool(a.get("copy") and (a.get("kind") != "real" or a.get("allow_real")))
 
     @staticmethod
@@ -692,17 +744,26 @@ class LiveAccount:
             self._log(f"{a['login']} {t['symbol']}: skipped, there is no money in this account (balance 0).")
             return
         pct, why = self.risk_for(a, t, mt5)
+        hard = float(a.get("max_risk_pct", 3.0))
+        if a.get("prop") and self.prop_guard is not None:
+            ok, cap, reason = self.prop_guard(a, mt5)
+            if not ok:
+                self._log(f"{a['login']} {t['symbol']}: skipped, {reason}.")
+                return
+            hard = min(hard, cap)
+            if cap < pct:
+                pct, why = cap, why + f", capped by the challenge rules ({reason})"
         lots = balance * pct / 100 / loss
         step = si.volume_step or 0.01
         lots = min(int(lots / step) * step, si.volume_max)
         if lots < si.volume_min:
             # The smallest size is allowed when it stays inside the account's hard cap.
             floor_pct = si.volume_min * loss / balance * 100
-            if floor_pct <= a.get("max_risk_pct", 3.0):
+            if floor_pct <= hard:
                 lots, pct, why = si.volume_min, floor_pct, why + f", smallest size {si.volume_min} lot"
             else:
                 self._log(f"{a['login']} {t['symbol']}: skipped, the smallest size ({si.volume_min} lot) risks "
-                          f"{floor_pct:.1f}%, above your {a.get('max_risk_pct', 3.0)}% cap.")  # fmt: skip
+                          f"{floor_pct:.1f}%, above your {hard:g}% cap.")  # fmt: skip
                 return
         r = mt5.order_send({
             "action": mt5.TRADE_ACTION_DEAL, "symbol": sym, "volume": round(lots, 2), "type": kind,

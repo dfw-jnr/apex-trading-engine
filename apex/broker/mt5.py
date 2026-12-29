@@ -44,6 +44,11 @@ class MT5Broker(Broker):
         password = password or os.getenv("MT5_PASSWORD")
         server = server or os.getenv("MT5_SERVER")
         kwargs = {"login": login, "password": password, "server": server} if login else {}
+        from apex.mt5remote import INSTALLED
+
+        exe = INSTALLED / "terminal64.exe"
+        if getattr(self.mt5, "__name__", "") == "MetaTrader5" and exe.exists():
+            kwargs["path"] = str(exe)  # never a prop account's second MetaTrader
         if not self.mt5.initialize(**kwargs):
             raise BrokerError(f"MT5 initialize failed: {self.mt5.last_error()}")
 

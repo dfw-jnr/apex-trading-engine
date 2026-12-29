@@ -22,6 +22,18 @@ INSTALLED = Path(r"C:\Program Files\MetaTrader 5")
 COPY = ("terminal64.exe", "Config/servers.dat", "Config/terminal.lic", "Profiles", "Sounds")
 
 
+def init_main(mt5) -> bool:
+    """Connect this process to the laptop's own (installed) MetaTrader, by its path.
+
+    Without a path the package attaches to whichever terminal it finds, so a second MetaTrader running
+    on the laptop (a prop-challenge account) could take over APEX's charts and bot (2026-12-16). Test
+    doubles get the plain call."""
+    exe = INSTALLED / "terminal64.exe"
+    if getattr(mt5, "__name__", "") == "MetaTrader5" and exe.exists():
+        return mt5.initialize(path=str(exe))
+    return mt5.initialize()
+
+
 def make_terminal(folder: Path, source: Path = INSTALLED) -> Path:
     """A portable MetaTrader in `folder` (copied once); returns its terminal64.exe."""
     exe = folder / "terminal64.exe"
@@ -43,7 +55,10 @@ def make_terminal(folder: Path, source: Path = INSTALLED) -> Path:
 def _worker(conn, exe: str, login: int, password: str, server: str) -> None:
     import MetaTrader5 as mt5  # type: ignore[import-not-found]
 
-    ok = mt5.initialize(path=exe, login=login, password=password, server=server, timeout=300_000)
+    if login:
+        ok = mt5.initialize(path=exe, login=login, password=password, server=server, timeout=300_000)
+    else:  # attach to whatever account the owner signed in to in that terminal himself
+        ok = mt5.initialize(path=exe, timeout=300_000)
     conn.send(("ready", ok, None if ok else str(mt5.last_error())))
     while True:
         try:

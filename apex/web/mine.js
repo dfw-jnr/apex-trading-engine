@@ -215,6 +215,56 @@ async function showChallenge() {
   $("c-start")?.addEventListener("click", async () => {
     try { await A.api("/api/my/challenge", { preset: $("c-preset").value, who: $("c-who").value, start_balance: $("c-bal").value }); showChallenge(); } catch (e) { A.toast(e.message); }
   });
+  showProp();
+}
+
+// A real prop-firm account in its own MetaTrader: live progress against the firm's rules. Read and warn only.
+async function showProp() {
+  const box = document.createElement("section");
+  box.className = "mine-prop";
+  $("mine-body").appendChild(box);
+  let s;
+  try { s = await A.api("/api/prop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const bar = (x, label) => `<div class="prop-rule"><div><b>${label}</b><span>${A.fmt(x.used, 2)} of ${A.fmt(x.limit, 2)} used · <b class="${x.pct >= 80 ? "neg" : ""}">${A.fmt(x.room, 2)} left</b></span></div>
+    <div class="mine-progress ${x.pct >= 80 ? "hot" : x.pct >= 50 ? "warm" : ""}"><span style="width:${Math.min(100, x.pct)}%"></span></div></div>`;
+  if (!s.linked) {
+    const opts = Object.entries(s.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
+    box.innerHTML = `<h3>Challenge account on MetaTrader 5</h3>
+      <p class="muted">Run a prop challenge on a free MetaTrader 5 demo account. The bot can copy its trades onto it, and APEX tracks the firm's rules and warns you here and on your phone at 50%, 80% and 95% of the daily or maximum loss. It's practice money: copying works only on a demo account.</p>
+      <ol class="prop-steps">
+        <li>Tap <b>Open its MetaTrader</b>. A second MetaTrader opens, separate from your Exness one.</li>
+        <li>In that window: <b>File → Open an Account</b>, type <b>Exness</b>, pick it, then <b>Open a demo account</b>. Choose the balance of the challenge (for example 10,000 or 100,000) and finish. You're signed in straight away. APEX never sees the password.</li>
+        <li>Back here, pick the challenge rules and the same balance, then <b>Link</b>.</li>
+        <li>Switch on <b>Bot copies its trades here</b> when you're ready.</li></ol>
+      <button class="ghost" id="p-open">Open its MetaTrader</button>
+      <label class="mine-field">Challenge rules<span><select id="p-preset">${opts}</select></span></label>
+      <label class="mine-field">Starting balance<span><input id="p-bal" type="number" min="1" value="10000"/> $</span></label>
+      <button class="primary" id="p-link">Link</button>`;
+  } else if (!s.connected) {
+    box.innerHTML = `<h3>Challenge account · ${esc(s.rule.name)}</h3><p class="neg">${esc(s.error)}</p>
+      <button class="ghost" id="p-open">Open its MetaTrader</button> <button class="ghost" id="p-unlink">Unlink</button>`;
+  } else {
+    box.innerHTML = `<h3>Challenge account · ${esc(s.rule.name)}</h3>
+      <p class="muted">${esc(s.company || "")} · ${esc(String(s.login))} · ${esc(s.server || "")} · ${s.demo ? "demo" : "<b class='neg'>not a demo</b>"} · ${s.open} open trade${s.open === 1 ? "" : "s"}</p>
+      ${s.broken ? `<p class="neg"><b>${esc(s.broken)}</b>: the challenge would be failed. The bot no longer copies onto it.</p>` : ""}
+      <label class="prop-copy"><input type="checkbox" id="p-copy" ${s.copy ? "checked" : ""} ${s.demo ? "" : "disabled"}/>
+        <span><b>Bot copies its trades here</b><small class="muted">${s.demo ? `At most 1% risk a trade. It stops for the day once 80% of the daily or maximum loss would be used at the stops.` : "Only a demo account can be copied onto."}</small></span></label>
+      <div class="metrics four">${metric("Balance", A.fmt(s.balance, 2))}${metric("Equity", A.fmt(s.equity, 2))}
+        ${metric("Profit", money(s.profit), cls(s.profit))}${metric("Target", `${s.target_pct_done}% of ${A.fmt(s.target, 0)}`)}
+        ${metric("Trading days", `${s.days} / ${s.min_days}`)}${metric("Lowest allowed equity", A.fmt(s.max.floor, 2))}</div>
+      ${bar(s.daily, "Daily loss (resets at midnight Prague time)")}${bar(s.max, s.rule.trailing ? "Maximum loss (trailing)" : "Maximum loss")}
+      <button class="ghost" id="p-unlink">Unlink</button>`;
+  }
+  box.querySelector("#p-copy")?.addEventListener("change", async (e) => {
+    try { await A.api("/api/prop", { copy: e.target.checked }); A.toast(e.target.checked ? "The bot now copies its trades onto the challenge" : "Copying stopped"); } catch (err) { e.target.checked = !e.target.checked; A.toast(err.message); }
+  });
+  box.querySelector("#p-open")?.addEventListener("click", async () => {
+    try { await A.api("/api/prop", { open_terminal: true }); A.toast("Its MetaTrader is opening: open the demo account there, then Link"); } catch (e) { A.toast(e.message); }
+  });
+  box.querySelector("#p-link")?.addEventListener("click", async () => {
+    try { await A.api("/api/prop", { preset: $("p-preset").value, start_balance: $("p-bal").value }); showChallenge(); } catch (e) { A.toast(e.message); }
+  });
+  box.querySelector("#p-unlink")?.addEventListener("click", async () => { await A.api("/api/prop", { unlink: true }); showChallenge(); });
 }
 
 async function showSetups() {

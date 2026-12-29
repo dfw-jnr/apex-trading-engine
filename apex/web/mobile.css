@@ -1,0 +1,128 @@
+/* The phone version (mobile.js). Everything here is for screens up to 700px wide. */
+.rail .phone-tab, .chart-bar .phone-only, .more-sheet, .more-shade { display: none; }
+
+@media (max-width: 700px) {
+  :root { --tabs: calc(60px + env(safe-area-inset-bottom)); }
+  body, [data-theme="minimal"] body { padding-bottom: var(--tabs); }
+  html, body { overscroll-behavior: none; }
+  button, select, input, a { touch-action: manipulation; }
+  /* iPhones zoom the page in when a field with smaller text is tapped */
+  input:not([type=checkbox], [type=color], [type=range]), select, textarea, .trade-row textarea { font-size: 16px; }
+
+  /* top: market and price, then the signal and candle sizes */
+  .topbar { padding: calc(8px + env(safe-area-inset-top)) 12px 6px; gap: 6px 8px; }
+  .brand { font-size: 0; gap: 0; }
+  .brand svg { width: 22px; height: 22px; }
+  .topbar #symbol { height: 42px; font-size: 16px; padding-left: 12px; }
+  .quote b { font-size: 20px; }
+  .quote span { font-size: 12.5px; }
+  .pill { min-height: 38px; display: flex; align-items: center; font-size: 14px; }
+  .topbar .tf { flex: 1; justify-content: space-between; }
+  .topbar .tf button { flex: 1; min-height: 38px; padding: 0 2px; }
+  #theme { width: 38px; min-height: 38px; margin: 0; display: grid; place-items: center; }
+  .standby { font-size: 12.5px; line-height: 1.35; padding: 7px 12px; }
+
+  /* chart: the tools stay out of the way until the pencil is tapped */
+  .chart-bar .phone-only { display: flex; }
+  .chart-bar { top: 6px; padding: 2px; }
+  .chart-bar button { min-width: 42px; min-height: 40px; justify-content: center; padding: 0; }
+  .chart-bar .cb-tf, .chart-bar .cb-sep { display: none; }
+  .chart-bar button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+  .panes:not(.drawing) > .draw-bar, .panes:not(.drawing) > .draw-flyout { display: none; }
+  .draw-bar { top: 58px; left: 6px; max-height: calc(100% - 66px); border-radius: 8px; }
+  .draw-bar button { width: 38px; height: 38px; }
+  .draw-bar svg { width: 19px; height: 19px; }
+  .draw-style { top: 58px; }
+  .draw-style button { width: 30px; height: 30px; }
+  .legend { display: none; }
+  .replay-bar button, .replay-bar select { min-height: 40px; }
+
+  /* trade bar */
+  .tradebar { padding: 8px 12px 10px; }
+  .risk button { min-width: 38px; min-height: 36px; padding: 0; }
+  .sell, .buy, [data-theme="minimal"] :is(.sell, .buy) { height: 52px; }
+  .sell span, .buy span { font-size: 18px; }
+
+  /* tabs */
+  .rail, [data-theme="minimal"] .rail { height: var(--tabs); padding: 5px 6px env(safe-area-inset-bottom); overflow: visible; z-index: 30; }
+  .rail button[data-open]:not(.tab-main) { display: none; }
+  .rail .phone-tab { display: flex; }
+  .rail button { flex: 1 1 0; min-width: 0; height: 50px; justify-content: center; gap: 3px; overflow: visible; }
+  .rail button, .rail button.on { font-size: 11.5px; }
+  .rail button i, .rail button.on i { width: 46px; height: 27px; border-radius: 8px; }
+  .rail button svg { width: 21px; height: 21px; }
+  .rail [data-open="home"] { order: 1; }
+  .rail #tab-chart { order: 2; }
+  .rail [data-open="signals"] { order: 3; }
+  .rail [data-open="bot"] { order: 4; }
+  .rail #tab-more { order: 5; }
+  .rail #tab-more svg { stroke-width: 3.4; }
+  .rail .phone-tab.lit { color: #fff; font-weight: 700; }
+  .rail .phone-tab.lit i, .rail button.on i, [data-theme="minimal"] .rail button.on i { background: var(--accent); color: var(--on-accent); }
+  .rail .bot-state { left: calc(50% + 13px); top: 3px; width: 9px; height: 9px; padding: 0; font-size: 0; border-radius: 50%; background: var(--muted); }
+  .rail .bot-state.on { background: #22c55e; }
+
+  /* More */
+  .more-shade:not(.hidden) { display: block; position: fixed; inset: 0 0 var(--tabs); z-index: 28; background: rgba(0, 0, 0, .5); }
+  .more-sheet:not(.hidden) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; position: fixed; z-index: 29; inset: auto 0 var(--tabs); max-height: 70dvh; overflow-y: auto; padding: 16px 12px; background: var(--surface); border-radius: 14px 14px 0 0; }
+  .more-sheet button { display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 84px; padding: 8px 4px; font-size: 13.5px; font-weight: 600; text-align: center; background: var(--surface-2); border-color: transparent; }
+  .more-sheet button.on { background: var(--accent); color: var(--on-accent); }
+  .more-sheet svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* pages */
+  .panel, [data-theme="minimal"] .panel { bottom: var(--tabs); max-height: 80dvh; overscroll-behavior: contain; transition: transform .16s; }
+  .panel::before { content: ""; display: block; width: 40px; height: 4px; margin: 8px auto -4px; border-radius: 2px; background: var(--line); }
+  .panel-close, .panel h2 button.small { height: 40px; }
+  .panel-close { width: 40px; margin: 6px 12px 0 0; }
+  .panel h2 { padding-right: 52px; font-size: 24px; line-height: 40px; }
+  .panel h2 button.small { padding: 0 12px; line-height: 1; }
+  .panel button:not(.panel-close), .panel input:not([type=checkbox]), .panel select { min-height: 40px; }
+  .table .row button, .trade-row .note-btn { padding: 0 12px; font-size: 13.5px; }
+  .hero .hero-side { padding-right: 48px; }
+  #bot-markets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #bot-markets label { min-height: 42px; font-size: 14px; align-items: center; }
+  .switch-row { padding: 11px 0; }
+  .switch-row input[type=checkbox] { width: 44px; height: 26px; min-height: 0; border-radius: 13px; margin: 0; }
+  .switch-row input[type=checkbox]::after { width: 22px; height: 22px; }
+  .switch-row input[type=checkbox]:checked::after { transform: translateX(18px); }
+  .live-form { grid-template-columns: 1fr; }
+  .watch-row { grid-template-columns: 74px 56px minmax(0, 1fr) 82px; min-height: 52px; }
+  .watch-row > b, .watch-price { font-size: 14.5px; }
+  .copy-buttons button { min-height: 46px; }
+
+  /* menus open from the bottom, where a thumb reaches */
+  .look-menu, .look-menu.ind-menu { top: auto !important; bottom: calc(var(--tabs) + 8px); left: 8px; right: 8px; width: auto; max-width: none; max-height: 66dvh; overflow-y: auto; }
+  .look-menu button, .ind-row { min-height: 40px; }
+  .lm-accents button { width: 34px; height: 34px; min-height: 0; }
+  .ind-row { font-size: 15px; }
+
+  /* Home */
+  .home { inset: 0 0 var(--tabs); padding: calc(14px + env(safe-area-inset-top)) 10px 14px; }
+  .home-head { gap: 2px 12px; margin-bottom: 10px; }
+  .home-head h2 { flex-basis: 100%; }
+  .home-chip { padding: 2px 0; line-height: 1.4; }
+  .mkt-groups button { min-height: 40px; }
+}
+@media (max-width: 359px) { .topbar .tf button { font-size: 12.5px; } .quote b { font-size: 17px; } }
+@media (max-width: 700px) {
+  .topbar #symbol { flex-basis: 190px; }
+  .tradebar, [data-theme="minimal"] .tradebar { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .sell, .buy, [data-theme="minimal"] :is(.sell, .buy) { min-width: 0; }
+  .tradebar .risk { justify-self: end; width: max-content; }
+  .risk input#risk { min-height: 36px; width: 32px; padding: 0; }
+  .panel, [data-theme="minimal"] .panel { max-height: min(80dvh, calc(100dvh - var(--tabs) - 100px)); }
+  #hero-word { font-size: 40px; }
+  #hero-note { white-space: nowrap; }
+  .pbox.zone-sell span, .pbox.zone-buy span { top: auto; bottom: -15px; } /* clear of the stop loss text */
+  .rail:has(#tab-more[aria-expanded="true"]) button.on, .rail:has(#tab-more[aria-expanded="true"]) #tab-chart.lit { color: var(--muted); font-weight: 400; }
+  .rail:has(#tab-more[aria-expanded="true"]) button.on i, .rail:has(#tab-more[aria-expanded="true"]) #tab-chart.lit i { background: none !important; color: inherit; }
+  .rail #tab-more[aria-expanded="true"] { color: #fff; font-weight: 700; }
+  .rail #tab-more[aria-expanded="true"] i { background: var(--accent); color: var(--on-accent); }
+}
+@media (max-width: 379px) { .topbar #symbol { flex-basis: 120px; } #hero-word { font-size: 36px; } }
+@media (max-width: 359px) {
+  #hero-word { font-size: 30px; }
+  .tradebar .risk > span { display: none; }
+  .mkt-top small { font-size: 10.5px; }
+  .mkt-top { font-size: 13px; }
+}

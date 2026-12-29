@@ -204,12 +204,13 @@ async function stampPicture(shot) {
   g.beginPath(); g.moveTo(lx + s / 2, fy - s / 2); g.lineTo(lx + s, fy + s / 2); g.lineTo(lx, fy + s / 2); g.closePath(); g.fill();
   return out;
 }
+const smallScreen = matchMedia("(max-width: 700px)").matches; // a phone: more candles, less empty room beside them
 const chart = LW.createChart(chartEl, {
   autoSize: true,
   layout: { background: { color: "#0c1018" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
   grid: { vertLines: { color: "#161e2a" }, horzLines: { color: "#161e2a" } },
   rightPriceScale: { borderColor: "#232d3a" },
-  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, rightOffset: 30 },
+  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, ...(smallScreen ? { rightOffset: 16, barSpacing: 4.5 } : { rightOffset: 30 }) },
   crosshair: { mode: LW.CrosshairMode.Normal },
 });
 // Smaller price and time labels on laptop screens (same sizes as the compact rule in style.css).
@@ -223,7 +224,7 @@ const candleSeries = chart.addSeries(LW.CandlestickSeries, {
 const volumeSeries = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
 chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
 const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: true, title: "APEX score" }, 1);
-chart.panes()[1]?.setHeight(110);
+chart.panes()[1]?.setHeight(smallScreen ? 70 : 110);
 const markers = LW.createSeriesMarkers(candleSeries, []);
 
 // 5-minute, daily and weekly candles come from the server as they are (they can't be built from
@@ -349,6 +350,7 @@ function applyLook(changes = {}) {
     if (look[k]) root.style.setProperty(`--${k}`, look[k]);
     else root.style.removeProperty(`--${k}`);
   }
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", cssVar("--bar")); // the phone's own bar at the top
   root.toggleAttribute("data-accent", !!look.accent); // theme.css: a picked highlight color also shows on the black bars
   // Black or white text on the buy, sell and highlight colors, whichever reads better on the picked color.
   for (const k of ["up", "down", "accent"]) {
@@ -662,7 +664,7 @@ const panes = initPanes({
     if (scoreSeries.options().visible !== few) {
       scoreSeries.applyOptions({ visible: few });
       scoreSeries.moveToPane(few ? chart.panes().length : 0);
-      if (few) setTimeout(() => { if (scoreSeries.options().visible) scoreSeries.getPane().setHeight(110); }, 200); // once the chart has its new size
+      if (few) setTimeout(() => { if (scoreSeries.options().visible) scoreSeries.getPane().setHeight(smallScreen ? 70 : 110); }, 200); // once the chart has its new size
     }
     if (!few && chartsShown < 3 && !isPhone()) closePanel();
     chartsShown = n;
@@ -2313,27 +2315,17 @@ const tone = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
 const inView = (id) => !document.hidden && !$(id).closest(".hidden, .closed") && !$(id).classList.contains("hidden");
 const home = { data: null, watch: null };
 
-function countdown(sec) {
-  const m = Math.max(0, Math.ceil((sec * 1000 - Date.now()) / 60000)), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24;
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
-}
-
-// When APEX last started and the last problem it logged (from the server), so a restart or a fault is visible.
-function systemChip(s) {
-  if (!s) return "";
-  const up = s.uptime_s, dur = up < 3600 ? `${Math.max(1, Math.round(up / 60))} min` : up < 86400 ? `${Math.floor(up / 3600)} h ${Math.round((up % 3600) / 60)} min` : `${Math.floor(up / 86400)} days`;
-  const e = s.last_error, at = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
-  return `<span class="home-chip good" title="Started ${at(s.started)}">APEX running ${dur}</span>` +
-    (e ? `<span class="home-chip wait" title="${escapeHtml(e.where)}: ${escapeHtml(e.text)}">Last problem ${at(e.time)}: ${escapeHtml(e.text.slice(0, 60))}${e.text.length > 60 ? "…" : ""}</span>` : "");
+// The last problem the server logged, so a fault is visible. Nothing shows when all is well.
+function problemChip(s) {
+  const e = s?.last_error;
+  if (!e) return "";
+  const at = new Date(e.time * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return `<span class="home-chip wait" title="${escapeHtml(e.where)}: ${escapeHtml(e.text)}">Last problem ${at}: ${escapeHtml(e.text.slice(0, 60))}${e.text.length > 60 ? "…" : ""}</span>`;
 }
 
 function renderHome() {
-  const d = home.data;
-  if (!d) return;
-  const closed = d.next_open && d.next_open * 1000 > Date.now();
-  $("home").innerHTML = `<header class="home-head"><h2>Home</h2>
-    <span class="home-chip ${d.active.active ? "good" : "wait"}">${d.active.active ? "Active on this PC" : `Standing by: ${escapeHtml(d.active.holder || "another PC")} is trading`}</span>
-    <span class="home-chip ${closed ? "wait" : "good"}">${closed ? `Markets open in ${countdown(d.next_open)} <small>${new Date(d.next_open * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}, crypto is open now</small>` : "Markets open"}</span>${systemChip(d.system)}</header>
+  if (!home.data) return;
+  $("home").innerHTML = `<header class="home-head"><h2>Home</h2>${problemChip(home.data.system)}</header>
     <section id="home-watch" class="home-watch" aria-label="Watchlist"></section>`;
   renderHomeWatch();
 }

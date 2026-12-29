@@ -2042,6 +2042,9 @@ function openPanel(name) {
   $("panel").classList.remove("closed");
   $("panel").scrollTop = 0; // every page opens at its top, not where the last one was left
   if (name === "watch") loadWatch();
+  // Maps used to wait until the chart and its signal had loaded (seconds over the phone link): opened
+  // before that, they load now.
+  if (name === "maps" && mapState.loaded !== state.symbol) loadMaps();
   if (name === "desk") runDesk();
   if (name === "account") renderAccount();
 }
@@ -2237,6 +2240,7 @@ async function loadMaps() {
   try {
     const { maps, score } = await api(`/api/maps?symbol=${encodeURIComponent(state.symbol)}`);
     mapState.items = maps;
+    mapState.loaded = state.symbol;
     const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "-");
     $("map-score").innerHTML = !score.graded ? `<p class="muted" style="grid-column:1/-1;font-size:11px;margin:0">Scores appear once maps are a day old.</p>` : [["Maps checked", score.graded], ["Zone reached", pct(score.reached, score.graded)],
       ["Held after reaching", pct(score.held, score.reached)], ["Broke through", pct(score.broke, score.reached)]]

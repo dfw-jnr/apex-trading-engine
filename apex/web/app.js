@@ -1263,6 +1263,7 @@ const account = {
     toast(`${side} ${lots(state.symbol, sized.volume)} @ ${fmt(price, decimals(price))}, risking ${fmt(sized.risk_cash, 2)}${spread ? `, spread ${fmt(spread, decimals(price))}` : ""}`);
     this.save();
     renderAccount();
+    if (state.replay) renderBtStats();
     return true;
   },
   close(id, price, reason = "closed by you", time = Math.floor(Date.now() / 1000)) {
@@ -1536,6 +1537,12 @@ function drawBoxes() {
     const safe = (t.stop - t.entry) * (t.target - t.entry) > 0;
     box(x, yOf(t.entry), yOf(t.stop), safe ? "risk safe" : "risk", `SL ${f(t.stop)}${safe ? " · in profit" : ""}`);
     box(x, yOf(t.entry), yOf(t.target), "reward", `TP ${f(t.target)}${safe ? "" : ` · ${r.toFixed(1)}R`}`);
+    if (state.replay) { // in a backtest the stop and target can be dragged
+      for (const [k, price] of [["stop", t.stop], ["target", t.target]]) {
+        const y = yOf(price);
+        if (y != null) html.push(`<div class="bt-handle ${k}" data-k="${k}" data-id="${t.id}" style="top:${y}px" title="Drag to move the ${k === "stop" ? "stop loss" : "take profit"}"></div>`);
+      }
+    }
     const total = mine.reduce((a, p) => a + p.volume / contractSize(p.symbol), 0);
     entry(t, mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`);
   }
@@ -1546,6 +1553,24 @@ function drawBoxes() {
   }
   boxLayer.innerHTML = html.join("");
 }
+// Dragging a backtest trade's stop or target: the price follows the pointer, on the right side of the entry only.
+let btDrag = null;
+boxLayer.addEventListener("pointerdown", (e) => {
+  const h = e.target.closest(".bt-handle"); if (!h || !state.replay) return;
+  e.preventDefault(); e.stopPropagation();
+  btDrag = { id: h.dataset.id, k: h.dataset.k };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!btDrag) return;
+  const t = account.open.find((x) => x.id === btDrag.id); if (!t) { btDrag = null; return; }
+  const p = candleSeries.coordinateToPrice(e.clientY - chartEl.getBoundingClientRect().top);
+  if (p == null) return;
+  const last = state.candles.at(-1).close;
+  if (btDrag.k === "stop") { if (t.stop0 == null) t.stop0 = t.stop; if ((last - p) * t.dir > 0) t.stop = p; }
+  else if ((p - last) * t.dir > 0) t.target = p;
+  drawBoxes();
+});
+document.addEventListener("pointerup", () => { btDrag = null; });
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawBoxes));
 new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
 // The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.
@@ -1813,13 +1838,35 @@ function replayBack() {
   renderChart(); renderSignalPanel(); updatePrices(); replayTime();
 }
 
+// Managing the open backtest trade: close half, move the stop to the entry, or close it.
+function btTrade() { return account.open.filter((x) => x.symbol === state.symbol).at(-1); }
+function btHalf() {
+  const t = btTrade(); if (!t) return;
+  const price = account.exitPrice(t, account.price(t.symbol) ?? t.entry);
+  if (t.vol0 == null) t.vol0 = t.volume;
+  const half = { ...t, volume: t.volume / 2 };
+  t.volume /= 2;
+  const pnl = account.pnlAt(half, price);
+  account.balance += pnl;
+  account.closed.push({ ...half, id: `${t.id}h${account.closed.length}`, exit: price, exitTime: state.candles.at(-1).time, pnl, reason: "half closed" });
+  renderAccount(); renderBtStats(); toast(`Half closed: ${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)}`);
+}
+function btBreakeven() {
+  const t = btTrade(); if (!t) return;
+  const last = state.candles.at(-1).close;
+  if ((last - t.entry) * t.dir <= 0) return toast("The trade isn't in profit yet.");
+  if (t.stop0 == null) t.stop0 = t.stop;
+  t.stop = t.entry; drawBoxes(); toast("Stop moved to the entry");
+}
+function btClose() { const t = btTrade(); if (t) account.close(t.id); }
+
 // Backtest results: from this session's own practice balance.
 function btStats() {
   const t = account.closed, n = t.length;
   const wins = t.filter((x) => x.pnl > 0), losses = t.filter((x) => x.pnl <= 0);
   const pnl = t.reduce((s, x) => s + x.pnl, 0);
   const gw = wins.reduce((s, x) => s + x.pnl, 0), gl = -losses.reduce((s, x) => s + x.pnl, 0);
-  const rs = t.map((x) => { const risk = Math.abs(x.entry - x.stop) * x.volume * (x.usd || 1); return risk ? x.pnl / risk : 0; });
+  const rs = t.map((x) => { const risk = Math.abs(x.entry - (x.stop0 ?? x.stop)) * (x.vol0 ?? x.volume) * (x.usd || 1); return risk ? x.pnl / risk : 0; });
   let peak = account.start, bal = account.start, dd = 0;
   for (const x of t) { bal += x.pnl; peak = Math.max(peak, bal); dd = Math.max(dd, peak - bal); }
   return { n, wins: wins.length, pnl, pf: gl ? gw / gl : (gw ? Infinity : 0), avgR: n ? rs.reduce((s, v) => s + v, 0) / n : 0, dd, rs };
@@ -1828,6 +1875,7 @@ function renderBtStats() {
   if (!state.replay) return;
   const s = btStats();
   $("rb-stats").textContent = s.n ? `${s.n} trades · ${Math.round((100 * s.wins) / s.n)}% won · ${s.pnl >= 0 ? "+" : "−"}${fmt(Math.abs(s.pnl), 2)}` : "No trades yet";
+  $("rb-trade").classList.toggle("hidden", !account.open.some((x) => x.symbol === state.symbol));
   finishReplay();
 }
 
@@ -1838,7 +1886,10 @@ function pauseReplay() { const r = state.replay; if (!r?.timer) return; clearInt
 function finishReplay() {
   const s = btStats(), t = account.closed;
   const pf = s.pf === Infinity ? "∞" : fmt(s.pf, 2);
-  $("replay-summary").innerHTML = `<div class="metrics"><div><small>Trades</small><b>${s.n}</b></div><div><small>Win rate</small><b>${s.n ? Math.round((100 * s.wins) / s.n) : 0}%</b></div><div><small>Result</small><b class="${s.pnl >= 0 ? "pos" : "neg"}">${fmt(s.pnl, 2)}</b></div><div><small>Average R</small><b>${fmt(s.avgR, 2)}</b></div><div><small>Profit factor</small><b>${pf}</b></div><div><small>Worst drop</small><b>${fmt(s.dd, 2)}</b></div></div>`
+  let bal = account.start; const pts = [bal, ...t.map((x) => (bal += x.pnl))];
+  const lo = Math.min(...pts), hi = Math.max(...pts), sp = hi - lo || 1;
+  const curveSvg = t.length ? `<svg class="bt-curve" viewBox="0 0 100 40" preserveAspectRatio="none" aria-label="Balance curve"><path class="${pts.at(-1) >= pts[0] ? "pos" : "neg"}" d="${pts.map((v, i) => `${i ? "L" : "M"}${((i / (pts.length - 1)) * 100).toFixed(1)} ${(38 - ((v - lo) / sp) * 36).toFixed(1)}`).join("")}"/></svg>` : "";
+  $("replay-summary").innerHTML = curveSvg + `<div class="metrics"><div><small>Trades</small><b>${s.n}</b></div><div><small>Win rate</small><b>${s.n ? Math.round((100 * s.wins) / s.n) : 0}%</b></div><div><small>Result</small><b class="${s.pnl >= 0 ? "pos" : "neg"}">${fmt(s.pnl, 2)}</b></div><div><small>Average R</small><b>${fmt(s.avgR, 2)}</b></div><div><small>Profit factor</small><b>${pf}</b></div><div><small>Worst drop</small><b>${fmt(s.dd, 2)}</b></div></div>`
     + (t.length ? `<div class="bt-trades">${t.slice().reverse().map((x, i) => `<div><span class="${x.dir > 0 ? "pos" : "neg"}">${x.side}</span><span>${fmt(x.entry, decimals(x.entry))} → ${fmt(x.exit, decimals(x.exit))}</span><span class="${x.pnl >= 0 ? "pos" : "neg"}">${x.pnl >= 0 ? "+" : ""}${fmt(x.pnl, 2)} (${fmt(s.rs[t.length - 1 - i], 1)}R)</span></div>`).join("")}</div>` : "");
 }
 
@@ -1849,6 +1900,10 @@ function saveBacktest() {
   const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
   list.unshift({ at: Date.now(), symbol: state.symbol, from: state.allCandles[state.replay.start ?? 0]?.time, to: state.candles.at(-1)?.time, n: s.n, wins: s.wins, pnl: s.pnl, avgR: s.avgR });
   localStorage.setItem("apex-backtests", JSON.stringify(list.slice(0, 20)));
+  // each trade also goes to the Journal, tagged "backtest"
+  const jt = JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
+  for (const x of account.closed) jt.unshift({ key: `bt-${x.id}-${x.time}`, tag: "backtest", symbol: x.symbol, side: x.side, open: x.time, close: x.exitTime, minutes: ((x.exitTime ?? x.time) - x.time) / 60, pnl: x.pnl, entry: x.entry, exit: x.exit });
+  localStorage.setItem("apex-backtest-trades", JSON.stringify(jt.slice(0, 500)));
 }
 function renderBtHistory() {
   const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
@@ -2085,6 +2140,9 @@ $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
 $("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
 $("rb-exit").addEventListener("click", () => exitReplay());
 $("rb-back").addEventListener("click", replayBack);
+$("rb-half").addEventListener("click", btHalf);
+$("rb-be").addEventListener("click", btBreakeven);
+$("rb-close").addEventListener("click", btClose);
 // Pick the start: the next click on the chart chooses the candle; everything after it is hidden.
 let pickingStart = false;
 $("bt-pick").addEventListener("click", () => {
@@ -2582,4 +2640,4 @@ async function replayTrade(symbol, openTime) {
   closePanel();
 }
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261229n").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261229o").catch((e) => console.error("mine.js", e));

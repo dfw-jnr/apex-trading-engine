@@ -36,7 +36,7 @@ panel.insertAdjacentHTML("beforeend", `
     <p class="muted">Your own trading, read from MetaTrader. APEX only looks and warns here: it never touches your trades.</p>
     <div class="mine-tabs" role="tablist">${TABS.map(([k, l], i) => `<button role="tab" data-tab="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}</div>
     <div class="mine-filter">
-      <div class="seg" id="mine-who"><button data-who="you" class="on">My trades</button><button data-who="apex">APEX copies</button><button data-who="bot">Practice bot</button></div>
+      <div class="seg" id="mine-who"><button data-who="you" class="on">My trades</button><button data-who="apex">APEX copies</button><button data-who="bot">Practice bot</button><button data-who="backtest">Backtests</button></div>
       <div class="seg" id="mine-days"><button data-days="7">7d</button><button data-days="30">30d</button><button data-days="90" class="on">90d</button><button data-days="0">All</button></div>
     </div>
     <div id="mine-body"><div class="skeleton"></div></div>
@@ -69,6 +69,7 @@ function load(name) {
   panel.querySelector(".mine-filter").classList.toggle("hidden", !filtered);
   const fn = { results: showResults, journal: showJournal, report: showReport, guard: showGuard,
     challenge: showChallenge, setups: showSetups, checklist: showChecklist }[ui.tab];
+  if (ui.who === "backtest" && (ui.tab === "results" || ui.tab === "report")) { $("mine-body").innerHTML = empty(BOOK, "Backtest trades are in the Journal", "Open the Journal tab to see and write notes on them; the Backtest panel shows their results."); return; }
   $("mine-body").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   fn().catch((e) => ($("mine-body").innerHTML = `<p class="muted wide">${esc(e.message)}</p>`));
 }
@@ -130,8 +131,10 @@ async function showResults() {
 }
 
 const MOODS = ["calm", "confident", "rushed", "angry", "scared", "bored"];
+// Backtest trades live on this device (saved by the Backtest panel), with their notes.
+const btTrades = () => JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
 async function showJournal() {
-  const r = await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
+  const r = ui.who === "backtest" ? { trades: btTrades() } : await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
   if (!r.trades.length) { $("mine-body").innerHTML = none(); return; }
   $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or see it on the chart.</p>
     <div class="mine-journal">${r.trades.map((t) => `
@@ -148,7 +151,10 @@ async function showJournal() {
   $("mine-body").querySelectorAll("details").forEach((d) => {
     d.querySelector(".save").addEventListener("click", async () => {
       const mood = d.querySelector("input:checked")?.value || "";
-      await A.api("/api/my/note", { key: d.dataset.key, text: d.querySelector("textarea").value, mood });
+      if (ui.who === "backtest") {
+        const all = btTrades(), t = all.find((x) => x.key === d.dataset.key);
+        if (t) { t.note = { text: d.querySelector("textarea").value, mood }; localStorage.setItem("apex-backtest-trades", JSON.stringify(all)); }
+      } else await A.api("/api/my/note", { key: d.dataset.key, text: d.querySelector("textarea").value, mood });
       A.toast("Note saved");
       if (!d.querySelector(".has-note")) d.querySelector("summary").insertAdjacentHTML("beforeend", '<i class="has-note">✎</i>');
     });

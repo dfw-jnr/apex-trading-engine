@@ -13,7 +13,7 @@
   <link rel="preload" href="/static/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/style.css?v=20261229i" />
   <link rel="stylesheet" href="/static/mine.css?v=20261229h" />
-  <link rel="stylesheet" href="/static/theme.css?v=20261229n" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261229o" />
   <link rel="stylesheet" href="/static/mobile.css?v=20261229n" />
 </head>
 <body>
@@ -60,7 +60,7 @@
         <button id="rb-play" title="Play / pause">▶&#xFE0E;</button>
         <button id="rb-step" title="Next bar">⏭&#xFE0E;</button>
         <select id="rb-speed" aria-label="Speed"><option value="1000">1x</option><option value="500">2x</option><option value="200" selected>5x</option><option value="100">10x</option><option value="50">20x</option></select>
-        <span id="rb-time"></span><span id="rb-stats"></span>
+        <span id="rb-time"></span><span id="rb-stats"></span><span id="rb-trade" class="hidden"><button id="rb-half" title="Close half">½</button><button id="rb-be" title="Move the stop to the entry">BE</button><button id="rb-close" title="Close the trade">Close</button></span>
         <button id="rb-exit" class="ghost">End backtest</button>
       </div>
     </section>
@@ -107,7 +107,7 @@
           <button id="bt-pick" class="primary">Select start on the chart</button>
           <label>…or start on <input type="date" id="replay-date" /></label>
           <button id="replay-start" class="ghost">Start on this date</button>
-          <p class="muted bt-keys">Keys: → next candle · ← back · Space play/pause · B buy · S sell</p>
+          <p class="muted bt-keys">Drag the SL and TP lines to move them. Set your risk % at the bottom. Keys: → next candle · ← back · Space play/pause · B buy · S sell</p>
           <div id="replay-summary"></div>
           <div id="bt-history"></div>
         </div>
@@ -231,7 +231,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261229n" type="module"></script>
+  <script src="/static/app.js?v=20261229o" type="module"></script>
   <script src="/static/mobile.js?v=20261229h" type="module"></script>
 </body>
 </html>

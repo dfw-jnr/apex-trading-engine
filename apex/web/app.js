@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js";
 import { initPicker, marketIcon } from "/static/market.js";
-import { initPanes } from "/static/panes.js?v=20261224b";
+import { initPanes } from "/static/panes.js?v=20261229f";
 import { smartMoney } from "/static/smc.js?v=20261224b";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
@@ -1764,9 +1764,12 @@ function setupReplayDates() {
 }
 
 function startReplay() {
-  clearPlan();
   const day = $("replay-date").value;
-  const startIdx = state.allCandles.findIndex((c) => isoDay(c.time) >= day);
+  startReplayAt(state.allCandles.findIndex((c) => isoDay(c.time) >= day));
+}
+
+function startReplayAt(startIdx) {
+  clearPlan();
   if (startIdx < 50) return toast("Pick a later date so there is enough history.");
   stopLive();
   liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
@@ -1931,6 +1934,7 @@ $("symbol").addEventListener("change", (e) => { localStorage.setItem("apex-symbo
 let trading = false;
 async function tapTrade(side) {
   if (trading) return;
+  if (window.apexBeforeTrade && !(await window.apexBeforeTrade(side))) return; // the pre-trade checklist (mine.js)
   trading = true;
   $("buy").disabled = $("sell").disabled = true;
   try { await account.trade(side); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
@@ -2465,3 +2469,19 @@ const showRailTip = (e) => {
 rail.addEventListener("mouseover", showRailTip);
 rail.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showRailTip(e); });
 for (const ev of ["mouseleave", "focusout"]) rail.addEventListener(ev, () => railTip.classList.add("hidden"));
+
+// ---------------------------------------------------------------- for apex/web/mine.js (your own trading)
+// Replay one of your trades: open its market and start the replay about 40 candles before it opened.
+async function replayTrade(symbol, openTime) {
+  if (state.symbol !== symbol && [...$("symbol").options].some((o) => o.value === symbol)) {
+    $("symbol").value = symbol;
+    await loadSymbol(symbol);
+  }
+  exitReplay(false);
+  const i = state.allCandles.findIndex((c) => c.time >= openTime);
+  if (i < 0) return toast("APEX doesn't have the candles of that trade any more.");
+  startReplayAt(Math.max(50, i - 40));
+  closePanel();
+}
+window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
+import("/static/mine.js?v=20261229h").catch((e) => console.error("mine.js", e));

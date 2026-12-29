@@ -29,6 +29,8 @@ const ONE = {
 const TINT = ["#3b5bdb", "#0b7285", "#a61e4d", "#5f3dc4", "#2b8a3e", "#c2410c", "#364fc7", "#495057"];
 const svg = (inner, cls = "") => `<svg class="mi ${cls}" viewBox="0 0 20 20" aria-hidden="true">${inner}</svg>`;
 
+export const flagIcon = (cur) => svg(F[cur] || word("#495057", String(cur || "?")[0]));
+
 export function marketIcon(symbol) {
   const s = String(symbol || "").replace("DEMO:", "");
   if (ONE[s]) return svg(ONE[s]);

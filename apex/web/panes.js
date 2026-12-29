@@ -12,9 +12,11 @@ const LAYOUTS = {
   3: { n: 3, name: "1 big, 2 small" },
   4: { n: 4, name: "4 in a square" },
   "4c": { n: 4, name: "4 side by side" },
+  6: { n: 6, name: "6 in a grid" },
+  8: { n: 8, name: "8 in a grid" },
 };
-const LADDER = { 2: [240, 15], 3: [240, 60, 15], 4: [240, 60, 15, 5] }; // "one market, every candle size"
-const FILL = ["BTCUSD", "NAS100", "XAUUSD", "EURUSD"];
+const LADDER = { 2: [240, 15], 3: [240, 60, 15], 4: [240, 60, 15, 5], 6: [240, 60, 30, 15, 5, 60], 8: [240, 60, 30, 15, 5, 240, 60, 15] }; // "one market, every candle size"
+const FILL = ["BTCUSD", "NAS100", "XAUUSD", "EURUSD", "US30", "GBPUSD", "XAGUSD", "USOIL"];
 const KEY = "apex-panes";
 
 export function initPanes({ mark, LW, chart, series, root, main, button, base, api, aggregate, decimals, fmt, tfLabel, current, show, setMin, arranged = () => {} }) {
@@ -216,7 +218,7 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
   function market(i) { // what panel i shows, with something different in each panel nobody has set yet
     if (!opt.list[i]?.symbol) {
       const used = new Set(opt.list.filter(Boolean).map((x) => x.symbol));
-      opt.list[i] = { symbol: FILL.find((s) => !used.has(s)) || FILL[i % 4], min: current().min };
+      opt.list[i] = { symbol: FILL.find((s) => !used.has(s)) || FILL[i % FILL.length], min: current().min };
     }
     return opt.list[i];
   }

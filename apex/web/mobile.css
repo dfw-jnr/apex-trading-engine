@@ -141,3 +141,10 @@
   .mkt-top { position: static !important; }
   .mkt-top small { position: absolute; right: 9px; bottom: 9px; }
 }
+@media (max-width: 700px) {
+  .mine .mine-tabs { gap: 0 20px; } .mine .mine-tabs button { min-height: 46px; }
+  .mine-table, .mine-bars { overflow: visible; } .mine-table .row { min-width: 0; grid-template-columns: minmax(0, 1fr) 62px 40px 82px; }
+  .mine .mine-filter .seg button { padding: 6px 4px; }
+  .mine-journal summary { grid-template-columns: 38px 108px minmax(0, 1fr) auto 14px; }
+}
+@media (max-width: 700px) { .mine-journal summary small .long { display: none; } .mine-journal summary small span { display: block; } }

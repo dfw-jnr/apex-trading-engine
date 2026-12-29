@@ -353,3 +353,72 @@ button.primary { padding: 12px; font-size: 14.5px; font-weight: 700; border-radi
 @media (min-width: 701px) and (max-width: 900px) { .picker { margin-left: 50px; } }
 @media (min-width: 901px) { .tradebar > .sltp { order: 5; } .tradebar > .attribution { order: 9; } .tradebar > .toast { order: 7; } }
 @media (max-width: 1280px) { .tradebar > .attribution { display: none; } }
+
+/* ---- Me and News (mine.js): a full page on a computer, the same type and hairlines as the rest ---- */
+.mine .mine-tabs { gap: 0 22px; margin: 14px 0 18px; border-bottom: 1px solid var(--line); }
+.mine .mine-tabs button { flex: none; padding: 9px 0 11px; margin-bottom: -1px; font-size: 14.5px; font-weight: 600; border: 0; border-bottom: 2.5px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+.mine .mine-tabs button:hover { color: var(--text); }
+.mine .mine-tabs button.on { background: none; color: var(--text); font-weight: 700; border-bottom-color: var(--accent); }
+.mine h3 { margin: 24px 0 10px; font-size: 15px; font-weight: 700; color: var(--text); text-transform: none; letter-spacing: 0; }
+.mine .mine-filter { margin-bottom: 18px; }
+.mine .mine-filter .seg button { padding: 8px 12px; font-size: 13.5px; white-space: nowrap; }
+.mine-top > div > p { margin: 6px 0 0; }
+.mine-big { display: block; font-size: 46px; line-height: 1.1; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.mine-big small { font-size: .5em; letter-spacing: 0; opacity: .7; }
+.mine-curve { height: auto; margin: 14px 0 16px; background: none; }
+.mine-curve svg { display: block; width: 100%; height: 130px; }
+.mine-curve path.line { stroke: var(--up); } .mine-curve.down path.line { stroke: var(--down); }
+.mine-curve path.area { stroke: none; fill: var(--up); opacity: .13; } .mine-curve.down path.area { fill: var(--down); }
+.mine-curve figcaption { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.mine-bars { height: 124px; padding: 0; background: none; gap: 4px; }
+.mine-bars div { display: grid; grid-template-rows: 1fr 1fr 18px; justify-items: stretch; }
+.mine-bars i { display: flex; align-items: flex-end; min-height: 0; border-bottom: 1px solid var(--line); }
+.mine-bars i + i { align-items: flex-start; border: 0; }
+.mine-bars i + i span { border-radius: 0 0 3px 3px; }
+.mine-bars small { font-size: 11px; text-align: center; }
+.mine-leaks { list-style: none; padding: 0; font-size: 14px; }
+.mine-leaks li { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.mine-table .row { grid-template-columns: minmax(0, 1fr) 76px 46px 92px; min-height: 42px; font-size: 14px; }
+.mine-table .row > span { font-variant-numeric: tabular-nums; color: var(--muted); }
+.mine-table .row > span:last-child:not(.neg):not(.pos) { color: var(--text); }
+.mine-table .row > span.pos { color: var(--up-ink); font-weight: 650; } .mine-table .row > span.neg { color: var(--down-ink); font-weight: 650; }
+.mine-journal summary { grid-template-columns: 40px 118px minmax(0, 1fr) auto 14px; font-size: 14px; min-height: 46px; }
+.mine-journal summary:hover { background: var(--surface-2); }
+.mine-empty { display: grid; justify-items: center; gap: 6px; padding: 46px 20px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; }
+.mine-empty svg { width: 38px; height: 38px; fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; }
+.mine-empty b { font-size: 17px; } .mine-empty p { margin: 0; max-width: 40ch; line-height: 1.45; }
+.mine-ok { background: var(--surface-2); padding: 12px 14px; font-weight: 600; }
+.mine-field, .mine-switch { font-size: 14px; }
+.mine-day { display: grid; gap: 10px; padding: 14px 16px; background: var(--surface-2); border-radius: 10px; font-size: 14px; }
+.mine-day > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
+.mine-level { display: flex; align-items: flex-end; gap: 2px; } .mine-level u { width: 5px; height: 7px; border-radius: 1px; background: var(--line); }
+.mine-level u + u { height: 11px; } .mine-level u + u + u { height: 15px; }
+.mine-level.l1 u:first-child, .mine-level.l2 u:not(:last-child), .mine-level.l3 u { background: var(--text); }
+.mine-news { padding: 14px 0; }
+.mine-news-head { grid-template-columns: 66px 1fr; }
+.mine-news .cur, .mine-news.high .cur { display: flex; align-items: center; gap: 6px; padding: 0; background: none; color: var(--text); font-size: 12.5px; }
+.mine-news-head > b { font-size: 15px; } .mine-news-head em { margin-left: 8px; padding: 2px 7px; font-size: 11px; font-style: normal; font-weight: 700; color: var(--on-accent); background: var(--accent); border-radius: 4px; vertical-align: 1px; }
+.mine-news p { margin: 5px 0 0 74px; font-size: 13.5px; }
+.mine-dialog { border-radius: 12px; padding: 22px; } .mine-dialog h3 { font-size: 20px; }
+@media (min-width: 901px) {
+  .layout:has(.mine:not(.hidden)) > .panel:not(.closed) { grid-column: 1 / 3; grid-row: 1; z-index: 12; border-left: 0; }
+  .layout:has(> .panel:not(.closed) > .mine:not(.hidden)) > .panes { visibility: hidden; }
+  .panel-body.mine { max-width: 1180px; margin: 0 auto; padding: 30px 34px 40px; }
+  .mine > h2 { font-size: 32px; }
+  .mine > p.muted { font-size: 15px; }
+  .mine .mine-filter { display: flex; justify-content: space-between; }
+  .mine-top { display: grid; grid-template-columns: minmax(230px, 1fr) 2.4fr; gap: 34px; align-items: center; }
+  .mine-top .mine-curve svg { height: 200px; }
+  .mine-big { font-size: 60px; }
+  .mine .metrics.four { grid-template-columns: repeat(6, 1fr); }
+  .mine-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px; }
+  .mine-chal .metrics.four { grid-template-columns: repeat(3, 1fr); }
+  .mine-day { grid-template-columns: 1fr auto; }
+  #mine-body > :is(.mine-field, .mine-switch, #cl-items, .mine-chal, .mine-warn, .mine-ok) { max-width: 640px; }
+}
+#mine-body > button.primary { max-width: 640px; }
+.mine-curve { border-radius: 0; }
+@media (min-width: 901px) and (max-width: 1100px) { .mine .metrics.four { grid-template-columns: repeat(3, 1fr); } }
+.mine-bars div { align-items: stretch; justify-content: stretch; }
+.mine-bars i { width: 100%; }
+.mine-chal > button { margin-top: 12px; }

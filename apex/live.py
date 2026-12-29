@@ -493,6 +493,25 @@ class LiveAccount:
             out.append(row)
         return {"accounts": out, "log": self.state["log"][:12]}
 
+    def history(self, since: float) -> list[dict]:
+        """Each connected account's deals since `since` (epoch seconds), read from MetaTrader. Looks only, like
+        overview(): it never starts a terminal or logs in. [(login, deals, open positions)]."""
+        out = []
+        info = self._main_info()
+        for k, a in list(self.state["accounts"].items()):
+            main = self._main_on(a, info)
+            m = self.mt5 if main else self.terms.get(k)
+            if m is None:
+                continue
+            try:
+                with LOCK if main else self.locks.setdefault(k, threading.Lock()):
+                    deals = list(m.history_deals_get(since, time.time() + 86400) or [])
+                    held = list(m.positions_get() or [])
+            except Exception:  # noqa: BLE001 - an account that can't be read right now is left out
+                continue
+            out.append({"login": int(a["login"]), "kind": a.get("kind"), "deals": deals, "positions": held})
+        return out
+
     def overview(self) -> list[dict]:
         """Each account with its open trades and results, for the Home screen. Looks only: it never starts a
         terminal or logs in anywhere. Kept for a few seconds, so several open pages cost one look."""

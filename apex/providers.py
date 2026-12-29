@@ -495,7 +495,10 @@ class MarketData:
     def quote(self, symbol: str) -> dict:
         """Live bid and ask. From MetaTrader when that is the source (the broker's real spread),
         otherwise the last price with a typical spread for the market."""
-        df, meta = self.fetch(symbol)
+        with self._lock:
+            hit = self._cache.get(symbol)
+        # MetaTrader's tick is all a quote needs: no fresh 5,000 candles behind it (that made it 0.5-1.4 s)
+        df, meta = (hit[1], hit[2]) if hit and hit[2]["source"] == "mt5" else self.fetch(symbol)
         last = float(df["close"].iloc[-1])
         if meta["source"] == "mt5":
             try:

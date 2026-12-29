@@ -1387,7 +1387,7 @@ const account = {
     this.rev ??= 0;
     if (repairAccount(this)) this.save();
     this.pull();
-    setInterval(() => this.pull(), 10_000);
+    setInterval(() => { if (!document.hidden) this.pull(); }, 10_000); // nothing polls while the app is in the background
   },
 };
 

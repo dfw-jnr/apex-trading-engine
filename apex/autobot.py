@@ -72,6 +72,7 @@ class AutoBot:
         self.interval = interval
         self.fx = fx  # apex.money.Fx: dollars per price unit on non-dollar markets
         self.trial = False  # the owner's bot also runs the practice trials (TRIALS)
+        self.telegram = False  # the Telegram signals follow this bot's markets (the owner's bot)
         self.quote = quote  # symbol -> {"bid", "ask"}: entries pay the spread like a real account
         self.lock = threading.RLock()
         self.state = self._load()
@@ -212,6 +213,7 @@ class AutoBot:
                 "log": self.state["log"][:50],
                 "markets": self.status,
                 "notifications": bool(self.topic()),
+                "telegram": self.telegram,
                 "protection": self.guard.status(),
                 "paused": brake.paused(self.state["closed"], pd.Timestamp.now(tz="UTC")),
                 "trials": [

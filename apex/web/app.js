@@ -1972,6 +1972,7 @@ function renderBot() {
     const note = m.error ? `<span class="neg">${m.error}</span>` : s.enabled && typeof m.closed === "string" ? escapeHtml(m.closed) : s.enabled && weekend && !crypto.has(sym) ? "Closed for the weekend, opens Sunday 22:00 GMT" : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
     return `<div class="row"><b>${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
   }).join("") || `<p class="muted">Pick at least one market.</p>`;
+  $("bot-telegram").classList.toggle("hidden", !s.telegram);
   $("bot-trial").innerHTML = (s.trials || []).map(trialHtml).join("");
   $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
   $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;

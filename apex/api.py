@@ -661,6 +661,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                 threading.Thread(target=live.on_bot, args=(event, t), kwargs=kw, daemon=True).start()
 
         b.trial = owner_bot
+        b.telegram = owner_bot and bool(os.getenv("APEX_TELEGRAM_TOKEN"))
         b.mirror = mirror
         b.mirror_open_trades()
         return b
@@ -686,7 +687,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     )  # fmt: skip
     app.config["MAPS"] = maps
     telegram = TelegramSignals(_market_meta, bot_engine, settings.risk, Path(settings.data_dir) / "telegram.json",
-                               quote=lambda sym: _quote(sym))  # fmt: skip
+                               quote=lambda sym: _quote(sym), markets=lambda: list(bot.state["symbols"]))  # fmt: skip
 
     status_bot = StatusBot(lambda: format_status(live.overview(), bot.snapshot(), active.status(), next_open(),
                                                  list(telegram.state.get("posts", [])), pd.Timestamp.now(tz="UTC")))  # fmt: skip

@@ -240,6 +240,7 @@ async function showChecklist() {
 // ---------------------------------------------------------------- the checklist before a trade
 let checklist = null;
 window.apexBeforeTrade = async (side) => {
+  if (A.state.replay) return true; // a backtest: no checklist in the way
   if (localStorage.getItem("apex-checklist-ask") === "off") return true;
   try { checklist = checklist ?? (await A.api("/api/my/checklist")).items; } catch { return true; }
   if (!checklist.length) return true;

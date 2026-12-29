@@ -1281,6 +1281,7 @@ const account = {
     this.save();
     renderAccount();
     renderSignals();
+    if (state.replay) renderBtStats();
   },
   onBar(bar, symbol = state.symbol) {
     // Same rules as the Python PaperBroker: if stop and target are both inside the bar the stop wins,
@@ -1770,16 +1771,18 @@ function startReplayAt(startIdx) {
   stopLive();
   liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
   Object.assign(account, { balance: account.start, open: [], closed: [] });
-  state.replay = { cursor: startIdx, timer: null };
+  state.replay = { cursor: startIdx, start: startIdx, timer: null };
   state.candles = state.allCandles.slice(0, startIdx);
   $("mode").className = "badge replay";
-  $("mode").textContent = "Replay";
+  $("mode").textContent = "Backtest";
   $("replay-bar").classList.remove("hidden");
   $("replay-summary").innerHTML = "";
+  if (isPhone()) closePanel(); // the chart needs the screen
   renderChart(true);
   renderSignalPanel();
   renderAccount();
   replayTime();
+  renderBtStats();
 }
 
 function replayStep() {
@@ -1796,6 +1799,36 @@ function replayStep() {
   updatePrices();
   replayTime();
   botOnBarClosed();
+  renderBtStats();
+}
+
+// Back one candle (only while no trade is open, so a result can't be undone).
+function replayBack() {
+  const r = state.replay;
+  if (!r) return;
+  pauseReplay();
+  if (account.open.some((t) => t.symbol === state.symbol)) return toast("Close your open trade before going back.");
+  if (state.candles.length <= 51) return;
+  state.candles.pop(); r.cursor--;
+  renderChart(); renderSignalPanel(); updatePrices(); replayTime();
+}
+
+// Backtest results: from this session's own practice balance.
+function btStats() {
+  const t = account.closed, n = t.length;
+  const wins = t.filter((x) => x.pnl > 0), losses = t.filter((x) => x.pnl <= 0);
+  const pnl = t.reduce((s, x) => s + x.pnl, 0);
+  const gw = wins.reduce((s, x) => s + x.pnl, 0), gl = -losses.reduce((s, x) => s + x.pnl, 0);
+  const rs = t.map((x) => { const risk = Math.abs(x.entry - x.stop) * x.volume * (x.usd || 1); return risk ? x.pnl / risk : 0; });
+  let peak = account.start, bal = account.start, dd = 0;
+  for (const x of t) { bal += x.pnl; peak = Math.max(peak, bal); dd = Math.max(dd, peak - bal); }
+  return { n, wins: wins.length, pnl, pf: gl ? gw / gl : (gw ? Infinity : 0), avgR: n ? rs.reduce((s, v) => s + v, 0) / n : 0, dd, rs };
+}
+function renderBtStats() {
+  if (!state.replay) return;
+  const s = btStats();
+  $("rb-stats").textContent = s.n ? `${s.n} trades · ${Math.round((100 * s.wins) / s.n)}% won · ${s.pnl >= 0 ? "+" : "−"}${fmt(Math.abs(s.pnl), 2)}` : "No trades yet";
+  finishReplay();
 }
 
 const replayTime = () => ($("rb-time").textContent = new Date(state.candles.at(-1).time * 1000).toUTCString().slice(5, 22));
@@ -1803,16 +1836,33 @@ function playReplay() { const r = state.replay; if (!r || r.timer) return; r.tim
 function pauseReplay() { const r = state.replay; if (!r?.timer) return; clearInterval(r.timer); r.timer = null; $("rb-play").textContent = "▶"; }
 
 function finishReplay() {
-  const n = account.closed.length;
-  const pnl = account.closed.reduce((s, t) => s + t.pnl, 0);
-  const wins = account.closed.filter((t) => t.pnl > 0).length;
-  $("replay-summary").innerHTML = `<div class="metrics"><div><small>Trades</small><b>${n}</b></div><div><small>P&L</small><b class="${pnl >= 0 ? "pos" : "neg"}">${fmt(pnl, 2)}</b></div><div><small>Win rate</small><b>${n ? Math.round((100 * wins) / n) : 0}%</b></div><div><small>Final equity</small><b>${fmt(account.equity(), 2)}</b></div></div>`;
+  const s = btStats(), t = account.closed;
+  const pf = s.pf === Infinity ? "∞" : fmt(s.pf, 2);
+  $("replay-summary").innerHTML = `<div class="metrics"><div><small>Trades</small><b>${s.n}</b></div><div><small>Win rate</small><b>${s.n ? Math.round((100 * s.wins) / s.n) : 0}%</b></div><div><small>Result</small><b class="${s.pnl >= 0 ? "pos" : "neg"}">${fmt(s.pnl, 2)}</b></div><div><small>Average R</small><b>${fmt(s.avgR, 2)}</b></div><div><small>Profit factor</small><b>${pf}</b></div><div><small>Worst drop</small><b>${fmt(s.dd, 2)}</b></div></div>`
+    + (t.length ? `<div class="bt-trades">${t.slice().reverse().map((x, i) => `<div><span class="${x.dir > 0 ? "pos" : "neg"}">${x.side}</span><span>${fmt(x.entry, decimals(x.entry))} → ${fmt(x.exit, decimals(x.exit))}</span><span class="${x.pnl >= 0 ? "pos" : "neg"}">${x.pnl >= 0 ? "+" : ""}${fmt(x.pnl, 2)} (${fmt(s.rs[t.length - 1 - i], 1)}R)</span></div>`).join("")}</div>` : "");
 }
+
+// Finished backtests are kept on this device, newest first.
+function saveBacktest() {
+  const s = btStats();
+  if (!s.n || !state.replay) return;
+  const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
+  list.unshift({ at: Date.now(), symbol: state.symbol, from: state.allCandles[state.replay.start ?? 0]?.time, to: state.candles.at(-1)?.time, n: s.n, wins: s.wins, pnl: s.pnl, avgR: s.avgR });
+  localStorage.setItem("apex-backtests", JSON.stringify(list.slice(0, 20)));
+}
+function renderBtHistory() {
+  const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
+  const day = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : "?");
+  $("bt-history").innerHTML = list.length ? `<h3>Your past backtests</h3><div class="bt-trades">${list.map((b) => `<div><span>${escapeHtml(b.symbol)}</span><span>${day(b.from)} → ${day(b.to)}</span><span class="${b.pnl >= 0 ? "pos" : "neg"}">${b.n} trades · ${Math.round((100 * b.wins) / b.n)}% · ${b.pnl >= 0 ? "+" : ""}${fmt(b.pnl, 2)}</span></div>`).join("")}</div>` : "";
+}
+renderBtHistory();
 
 function exitReplay(reload = true) {
   if (!state.replay) return;
   pauseReplay();
   finishReplay();
+  saveBacktest();
+  renderBtHistory();
   state.replay = null;
   if (liveAccount) Object.assign(account, liveAccount);
   liveAccount = null;
@@ -2034,9 +2084,35 @@ $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay(
 $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
 $("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
 $("rb-exit").addEventListener("click", () => exitReplay());
+$("rb-back").addEventListener("click", replayBack);
+// Pick the start: the next click on the chart chooses the candle; everything after it is hidden.
+let pickingStart = false;
+$("bt-pick").addEventListener("click", () => {
+  if (state.replay) exitReplay();
+  pickingStart = true;
+  document.body.classList.add("bt-picking");
+  if (isPhone()) closePanel();
+  toast("Click the candle where the backtest should start");
+});
+chart.subscribeClick((p) => {
+  if (!pickingStart || p.time == null) return;
+  pickingStart = false;
+  document.body.classList.remove("bt-picking");
+  const idx = state.allCandles.findIndex((c) => c.time > p.time);
+  startReplayAt(idx < 0 ? state.allCandles.length - 1 : idx);
+});
+document.querySelector(".bt-tabs").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-bttab]")?.dataset.bttab; if (!t) return;
+  document.querySelectorAll("[data-bttab]").forEach((b) => b.classList.toggle("on", b.dataset.bttab === t));
+  $("bt-manual").classList.toggle("hidden", t !== "manual");
+  $("bt-auto").classList.toggle("hidden", t !== "auto");
+});
 document.addEventListener("keydown", (e) => {
   if (!state.replay || e.target.tagName === "INPUT") return;
   if (e.key === "ArrowRight") { pauseReplay(); replayStep(); }
+  if (e.key === "ArrowLeft") replayBack();
+  if (e.key === "b" || e.key === "B") $("buy").click();
+  if (e.key === "s" || e.key === "S") $("sell").click();
   if (e.key === " ") { e.preventDefault(); state.replay.timer ? pauseReplay() : playReplay(); }
 });
 
@@ -2506,4 +2582,4 @@ async function replayTrade(symbol, openTime) {
   closePanel();
 }
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261229m").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261229n").catch((e) => console.error("mine.js", e));

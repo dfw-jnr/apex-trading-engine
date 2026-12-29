@@ -13,8 +13,8 @@
   <link rel="preload" href="/static/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/style.css?v=20261229i" />
   <link rel="stylesheet" href="/static/mine.css?v=20261229h" />
-  <link rel="stylesheet" href="/static/theme.css?v=20261229l" />
-  <link rel="stylesheet" href="/static/mobile.css?v=20261229l" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261229n" />
+  <link rel="stylesheet" href="/static/mobile.css?v=20261229n" />
 </head>
 <body>
   <script>
@@ -55,12 +55,13 @@
       <div id="legend" class="legend"></div>
       <div id="chart"></div>
       <div id="replay-bar" class="replay-bar hidden">
-        <span class="rb-label">Replay</span>
+        <span class="rb-label">Backtest</span>
+        <button id="rb-back" title="Back one candle (←)">⏮&#xFE0E;</button>
         <button id="rb-play" title="Play / pause">▶&#xFE0E;</button>
         <button id="rb-step" title="Next bar">⏭&#xFE0E;</button>
-        <select id="rb-speed" aria-label="Speed"><option value="1000">1x</option><option value="400">2x</option><option value="150" selected>5x</option><option value="50">20x</option></select>
-        <span id="rb-time"></span>
-        <button id="rb-exit" class="ghost">Exit replay</button>
+        <select id="rb-speed" aria-label="Speed"><option value="1000">1x</option><option value="500">2x</option><option value="200" selected>5x</option><option value="100">10x</option><option value="50">20x</option></select>
+        <span id="rb-time"></span><span id="rb-stats"></span>
+        <button id="rb-exit" class="ghost">End backtest</button>
       </div>
     </section>
     </div>
@@ -98,21 +99,25 @@
         <div id="desk-list"></div>
       </div>
 
-      <div class="panel-body hidden" data-panel="replay">
-        <h2>Replay</h2>
-        <p class="muted">Pick a day, then trade it bar by bar. The future stays hidden and APEX's signals appear only once each bar closes.</p>
-        <label>Start date <input type="date" id="replay-date" /></label>
-        <button id="replay-start" class="primary">Start replay</button>
-        <div id="replay-summary"></div>
-      </div>
-
       <div class="panel-body hidden" data-panel="backtest">
         <h2>Backtest</h2>
+        <div class="seg bt-tabs"><button type="button" data-bttab="manual" class="on">Trade it yourself</button><button type="button" data-bttab="auto">Test APEX's strategy</button></div>
+        <div id="bt-manual">
+          <p class="muted">Pick where to start, then trade the past candle by candle. Everything after your start stays hidden, and a separate practice balance is used: your real account and the bot are never touched.</p>
+          <button id="bt-pick" class="primary">Select start on the chart</button>
+          <label>…or start on <input type="date" id="replay-date" /></label>
+          <button id="replay-start" class="ghost">Start on this date</button>
+          <p class="muted bt-keys">Keys: → next candle · ← back · Space play/pause · B buy · S sell</p>
+          <div id="replay-summary"></div>
+          <div id="bt-history"></div>
+        </div>
+        <div id="bt-auto" class="hidden">
         <p class="muted">Runs the full strategy (signals, half-Kelly sizing, ATR stops, loss protection) over the loaded history.</p>
         <label>Spread (price units) <input type="number" id="bt-spread" value="0" step="0.00001" min="0" /></label>
         <button id="bt-run" class="primary">Run backtest</button>
         <div id="bt-metrics" class="metrics"></div>
         <div id="bt-equity" class="mini-chart"></div>
+        </div>
       </div>
 
       <div class="panel-body hidden" data-panel="accuracy">
@@ -226,7 +231,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261229m" type="module"></script>
+  <script src="/static/app.js?v=20261229n" type="module"></script>
   <script src="/static/mobile.js?v=20261229h" type="module"></script>
 </body>
 </html>

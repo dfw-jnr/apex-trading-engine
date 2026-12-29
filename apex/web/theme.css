@@ -493,3 +493,5 @@ body.bt-picking #chart { cursor: crosshair; outline: 2px dashed var(--accent); o
 .replay-bar .rb-label { cursor: grab; user-select: none; }
 #rb-select { white-space: nowrap; }
 .replay-bar > *, .replay-bar button { white-space: nowrap; }
+.rb-auto { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: pointer; color: var(--muted, #6b7280); }
+.rb-auto input { margin: 0; }

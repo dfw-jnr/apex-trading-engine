@@ -27,7 +27,7 @@
   <link rel="modulepreload" href="/static/smc.js?v=20261224b" />
   <link rel="stylesheet" href="/static/style.css?v=20261229i" />
   <link rel="stylesheet" href="/static/mine.css?v=20261229h" />
-  <link rel="stylesheet" href="/static/theme.css?v=20261229p" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261230a" />
   <link rel="stylesheet" href="/static/mobile.css?v=20261229v" />
 </head>
 <body>
@@ -75,6 +75,7 @@
         <button id="rb-play" title="Play / pause">▶&#xFE0E;</button>
         <button id="rb-step" title="Next bar">⏭&#xFE0E;</button>
         <select id="rb-speed" aria-label="Speed"><option value="1000">1x</option><option value="500">2x</option><option value="200" selected>5x</option><option value="100">10x</option><option value="50">20x</option></select>
+        <label class="rb-auto" title="Pause the replay when a trade hits its stop loss or take profit"><input type="checkbox" id="rb-autopause" checked /> Pause on TP/SL</label>
         <span id="rb-time"></span><span id="rb-stats"></span><span id="rb-trade" class="hidden"><button id="rb-half" title="Close half">½</button><button id="rb-be" title="Move the stop to the entry">BE</button><button id="rb-close" title="Close the trade">Close</button></span>
         <button id="rb-exit" class="ghost">End &amp; see results</button>
       </div>
@@ -246,7 +247,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261229w" type="module"></script>
+  <script src="/static/app.js?v=20261230a" type="module"></script>
   <script src="/static/mobile.js?v=20261229h" type="module"></script>
 </body>
 </html>

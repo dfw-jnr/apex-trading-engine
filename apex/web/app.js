@@ -1842,7 +1842,9 @@ function replayStep() {
   if (r.cursor >= state.allCandles.length) { pauseReplay(); toast("End of data"); return finishReplay(); }
   const bar = state.allCandles[r.cursor++];
   state.candles.push(bar);
+  const before = account.closed.length;
   account.onBar(bar);
+  const hit = account.closed.slice(before).filter((t) => t.reason === "stop loss" || t.reason === "take profit");
   const shown = aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1);
   showBar(shown);
   renderSignals();
@@ -1851,6 +1853,15 @@ function replayStep() {
   replayTime();
   botOnBarClosed();
   renderBtStats();
+  // A trade hit its stop or target: stop right on that candle, so the result can be looked at.
+  if (hit.length && $("rb-autopause").checked) {
+    pauseReplay();
+    const t = hit.at(-1);
+    const risk = Math.abs(t.entry - (t.stop0 ?? t.stop)) * (t.vol0 ?? t.volume) * (t.usd || 1);
+    const R = risk ? t.pnl / risk : 0;
+    const be = Math.abs(R) < 0.05;
+    toast(`${t.reason === "take profit" ? "TP hit" : be ? "Breakeven stop hit" : "SL hit"}: ${R >= 0 ? "+" : "−"}${Math.abs(R).toFixed(1)}R / ${t.pnl >= 0 ? "+" : "−"}$${Math.abs(t.pnl).toFixed(2)}. Press ▶ or place the next trade.`);
+  }
 }
 
 // Back one candle (only while no trade is open, so a result can't be undone).
@@ -2168,6 +2179,8 @@ $("replay-start").addEventListener("click", startReplay);
 $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay() : playReplay()));
 $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
 $("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
+$("rb-autopause").checked = localStorage.getItem("apex-bt-autopause") !== "0";
+$("rb-autopause").addEventListener("change", (e) => localStorage.setItem("apex-bt-autopause", e.target.checked ? "1" : "0"));
 $("rb-exit").addEventListener("click", () => exitReplay());
 $("rb-back").addEventListener("click", replayBack);
 $("rb-half").addEventListener("click", btHalf);

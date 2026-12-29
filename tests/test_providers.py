@@ -55,7 +55,7 @@ def fake_http(monkeypatch):
 
 def test_catalogue_covers_all_asset_classes():
     cats = {i.category for i in CATALOGUE.values()}
-    assert cats == {"Forex", "Commodities", "Indices", "Crypto"}
+    assert cats == {"Forex", "Commodities", "Indices", "Crypto", "Stocks"}
     for sym in ("XAUUSD", "BTCUSD", "EURUSD", "USOIL", "NAS100"):
         assert sym in CATALOGUE
 

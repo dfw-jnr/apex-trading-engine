@@ -1,5 +1,5 @@
 """When a market can be traded: crypto around the clock, everything else (currencies, metals, oil,
-indices) Monday to Friday only.
+indices) Monday to Friday only. US stocks, which are only there to watch, follow the New York session.
 
 Brokers shut those markets for the weekend from Friday about 21:00-22:00 GMT (21:00 in the US summer,
 22:00 in winter) to Sunday about 21:00-22:00 GMT. APEX treats them as shut from Friday 21:00 to
@@ -17,6 +17,22 @@ from __future__ import annotations
 import pandas as pd
 
 CRYPTO = {"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "LTC"}
+# Shown on the Home screen and the watchlist, never traded (see _stock in apex/providers.py).
+STOCKS = {
+    "AAPL": "Apple",
+    "MSFT": "Microsoft",
+    "NVDA": "Nvidia",
+    "TSLA": "Tesla",
+    "AMZN": "Amazon",
+    "GOOGL": "Alphabet (Google)",
+    "META": "Meta",
+    "NFLX": "Netflix",
+    "AMD": "AMD",
+    "INTC": "Intel",
+    "JPM": "JPMorgan Chase",
+    "DIS": "Disney",
+}
+NEW_YORK = "America/New_York"
 FRIDAY_CLOSE_HOUR = 21  # GMT
 SUNDAY_OPEN_HOUR = 22  # GMT
 STALL_MINUTES = 30  # no new price for this long, while other markets tick, means the broker shut it
@@ -28,6 +44,16 @@ _last_tick: dict[str, float] = {}
 def is_crypto(symbol: str) -> bool:
     s = symbol.removeprefix("DEMO:").upper()
     return s.endswith("USD") and s[:-3] in CRYPTO
+
+
+def is_stock(symbol: str) -> bool:
+    return symbol.upper() in STOCKS
+
+
+def _stock_session(now: pd.Timestamp) -> bool:
+    """True during the regular New York session, Monday to Friday 9:30 to 16:00."""
+    ny = now.tz_convert(NEW_YORK)
+    return ny.day_of_week < 5 and 9 * 60 + 30 <= ny.hour * 60 + ny.minute < 16 * 60
 
 
 def weekend(now: pd.Timestamp) -> bool:
@@ -77,6 +103,8 @@ def closed_reason(symbol: str, now: pd.Timestamp | None = None) -> str | None:
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     if weekend(now):
         return "Closed for the weekend, opens Sunday 22:00 GMT"
+    if is_stock(symbol) and not _stock_session(now):
+        return "Closed until the next New York session"
     if holiday_closed(symbol):
         # The broker's holiday hours aren't readable from MetaTrader, so say what APEX knows for sure.
         return "Closed by the broker (holiday). APEX starts again by itself when its prices move"
@@ -86,4 +114,7 @@ def closed_reason(symbol: str, now: pd.Timestamp | None = None) -> str | None:
 def market_open(symbol: str, now: pd.Timestamp | None = None) -> bool:
     if is_crypto(symbol) or symbol.startswith("DEMO:"):  # synthetic demo markets never close
         return True
-    return not weekend(pd.Timestamp.now(tz="UTC") if now is None else now) and not holiday_closed(symbol)
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if is_stock(symbol) and not _stock_session(now):
+        return False
+    return not weekend(now) and not holiday_closed(symbol)

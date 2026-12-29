@@ -791,6 +791,30 @@ body { grid-template-columns: minmax(0, 1fr); }
 .home-trades > div:last-child { border-bottom: 0; }
 .home-trades small { color: var(--muted); }
 
+/* Home's watchlist: a box per market, filled green when it's up and red when it's down */
+.home-watch { margin-bottom: 14px; }
+.mkt-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.home .mkt-head h3 { margin: 0; }
+.home .mkt-head h3 span { color: inherit; }
+.home .mkt-head h3 .pos { color: var(--up-ink); }
+.home .mkt-head h3 .neg { color: var(--down-ink); }
+.mkt-groups { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.mkt-groups button { flex: none; padding: 5px 11px; font-size: 12.5px; color: var(--muted); background: var(--surface); border: 1px solid var(--edge); border-radius: 20px; }
+.mkt-groups button.on { color: var(--text); background: var(--surface-2); border-color: var(--muted); }
+.mkt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.mkt { --fill: var(--surface-2); display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; text-align: left; color: var(--text); background: var(--fill); border: 1px solid var(--edge); border-radius: 10px; }
+.mkt.up { --fill: color-mix(in srgb, var(--up) 36%, var(--surface)); border-color: var(--up); }
+.mkt.down { --fill: color-mix(in srgb, var(--down) 36%, var(--surface)); border-color: var(--down); }
+.mkt:hover { filter: brightness(1.08); }
+.mkt-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 13px; }
+.mkt small { font-size: 11px; opacity: .85; }
+.mkt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mkt-move { margin-top: 3px; font-size: 16px; font-weight: 700; white-space: nowrap; }
+.mkt-note { margin: 8px 0 0; font-size: 11.5px; }
+@media (max-width: 700px) { /* three rows to swipe sideways, so the account stays close by */
+  .mkt-grid { grid-template-columns: none; grid-template-rows: repeat(3, auto); grid-auto-flow: column; grid-auto-columns: 118px; overflow-x: auto; scrollbar-width: none; }
+}
+
 /* Watchlist */
 #watch-list h3 { margin: 14px 0 4px; }
 .watch-row { display: grid; grid-template-columns: 66px 56px minmax(0, 1fr) 76px; gap: 8px; align-items: center; width: 100%; padding: 7px 8px; text-align: left; background: none; border: 0; border-radius: 9px; }

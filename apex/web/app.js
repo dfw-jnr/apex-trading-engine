@@ -1883,7 +1883,7 @@ function openPanel(name) {
   }
   document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("on", b.dataset.open === name));
   $("home").classList.toggle("hidden", name !== "home");
-  if (name === "home") { $("panel").classList.add("closed"); loadHome(); return; }
+  if (name === "home") { $("panel").classList.add("closed"); loadHome(); loadHomeWatch(); return; }
   document.querySelectorAll(".panel-body").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
   $("panel").classList.remove("closed");
   if (name === "watch") loadWatch();
@@ -2363,15 +2363,55 @@ function systemChip(s) {
 function renderHome() {
   const { data: d, bot } = home;
   if (!d) return;
+  home.watchLeft = $("home").querySelector(".mkt-grid")?.scrollLeft ?? 0; // redrawn below: keep the swipe position
   const closed = d.next_open && d.next_open * 1000 > Date.now();
   $("home").innerHTML = `<header class="home-head"><h2>Home</h2>
     <span class="home-chip ${d.active.active ? "good" : "wait"}">${d.active.active ? "Active on this PC" : `Standing by: ${escapeHtml(d.active.holder || "another PC")} is trading`}</span>
-    <span class="home-chip ${closed ? "wait" : "good"}">${closed ? `Markets open in ${countdown(d.next_open)} <small>${new Date(d.next_open * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}, crypto is open now</small>` : "All markets open"}</span>${systemChip(d.system)}</header>
+    <span class="home-chip ${closed ? "wait" : "good"}">${closed ? `Markets open in ${countdown(d.next_open)} <small>${new Date(d.next_open * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}, crypto is open now</small>` : "Markets open"}</span>${systemChip(d.system)}</header>
+    <section id="home-watch" class="home-watch" aria-label="Watchlist"></section>
     <div class="home-grid">${d.accounts.map(homeAccount).join("") || '<article class="home-card home-main"><h3>Broker account</h3><p class="muted">No broker account is linked. Add one under Account.</p></article>'}
     ${bot ? `<article class="home-card"><h3>Bot's practice trades <small>${bot.open.length}</small> <span class="tag">${bot.enabled ? "BOT ON" : "BOT OFF"}</span></h3>
       <p class="muted">Practice balance ${money(bot.balance)}${bot.win_rate_pct == null ? "" : `, ${bot.win_rate_pct}% of closed trades won`}.</p>
       ${bot.open.length ? tradeRows(bot.open.map((t) => ({ ...t, size: fmt(t.volume, 2) }))) : '<p class="muted">No open trades.</p>'}</article>` : ""}</div>`;
+  renderHomeWatch();
 }
+// A box per market, filled green when it's up and red when it's down. Tapping one opens its chart.
+const HOME_GROUPS = ["Stocks", "Crypto", "Commodities", "Indices", "Forex"];
+function renderHomeWatch() {
+  const box = $("home-watch");
+  if (!box) return;
+  if (!home.watch) { box.innerHTML = '<div class="skeleton"></div>'; return; }
+  const rows = home.watch.filter((m) => HOME_GROUPS.includes(m.category));
+  const saved = localStorage.getItem("apex-home-group"), group = HOME_GROUPS.includes(saved) ? saved : "All";
+  const shown = HOME_GROUPS.flatMap((g) => (group === "All" || group === g ? rows.filter((m) => m.category === g) : []));
+  const left = box.querySelector(".mkt-grid")?.scrollLeft ?? home.watchLeft ?? 0;
+  const at = document.activeElement?.closest?.("#home-watch button"), focus = at && (at.dataset.mkt ? `[data-mkt="${at.dataset.mkt}"]` : `[data-group="${at.dataset.group}"]`);
+  const up = rows.filter((m) => m.change_pct > 0).length, down = rows.filter((m) => m.change_pct < 0).length;
+  box.innerHTML = `<div class="mkt-head"><h3>Watchlist <small><span class="pos">${up} up</span> · <span class="neg">${down} down</span></small></h3>
+    <div class="mkt-groups" role="group" aria-label="Which markets to show">${["All", ...HOME_GROUPS].map((g) => `<button data-group="${g}" class="${g === group ? "on" : ""}" aria-pressed="${g === group}">${g}</button>`).join("")}</div></div>
+    <div class="mkt-grid">${shown.map((m) => {
+      const c = m.change_pct, way = c == null || Math.abs(c) < 0.005 ? "" : c > 0 ? "up" : "down";
+      return `<button class="mkt ${way}" data-mkt="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}: open its chart">
+        <span class="mkt-top"><b>${escapeHtml(m.symbol)}</b>${m.open ? "" : "<small>Closed</small>"}</span><small class="mkt-name">${escapeHtml(m.name)}</small>
+        <span class="mkt-move">${c == null ? (m.error ? "No price" : "…") : `${way === "up" ? "▲ +" : way === "down" ? "▼ −" : ""}${Math.abs(c).toFixed(2)}%`}</span>
+        <small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
+    }).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
+  box.querySelector(".mkt-grid").scrollLeft = left;
+  if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
+}
+async function loadHomeWatch() {
+  try { home.watch = (await api("/api/watchlist", null, 1)).markets; } catch { return; } // the next look is seconds away
+  renderHomeWatch();
+}
+setInterval(() => { if (inView("home")) loadHomeWatch(); }, 5000);
+$("home").addEventListener("click", (e) => {
+  const b = e.target.closest("#home-watch button");
+  if (!b) return;
+  if (b.dataset.group) { localStorage.setItem("apex-home-group", b.dataset.group); $("home-watch").querySelector(".mkt-grid").scrollLeft = 0; renderHomeWatch(); return; }
+  closePanel();
+  $("symbol").value = b.dataset.mkt;
+  $("symbol").dispatchEvent(new Event("change"));
+});
 async function loadHome() {
   if (!home.data) $("home").innerHTML = `<h2>Home</h2>${'<div class="skeleton"></div>'.repeat(4)}`;
   try { [home.data, home.bot] = await Promise.all([api("/api/dashboard", null, 1), api("/api/bot", null, 1)]); }
@@ -2393,7 +2433,7 @@ async function loadWatch() {
   const focus = document.activeElement?.dataset?.watch;
   $("watch-list").innerHTML = Object.entries(groups).map(([name, list]) => `<h3>${escapeHtml(name)}</h3>${list.map((m) => {
     const c = m.change_pct, pct = m.score == null ? "" : ` ${Math.round(Math.abs(m.score) * 100)}%`;
-    const sig = !m.open ? '<span class="sig">Closed</span>' : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
+    const sig = !m.open ? '<span class="sig">Closed</span>' : m.category === "Stocks" && !m.signal ? "<span></span>" : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
     return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b>${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
       <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
   }).join("")}`).join("");

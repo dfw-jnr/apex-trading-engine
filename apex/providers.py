@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from apex.data import validate_ohlcv
-from apex.hours import is_crypto, note_tick
+from apex.hours import STOCKS, is_crypto, note_tick
 
 log = logging.getLogger("apex.providers")
 
@@ -38,7 +38,7 @@ USER_AGENT = (
 class Instrument:
     symbol: str
     name: str
-    category: str  # Forex | Commodities | Indices | Crypto
+    category: str  # Forex | Commodities | Indices | Crypto | Stocks
     tickers: dict[str, str] = field(default_factory=dict)  # source -> ticker
     watch_only: bool = False  # analysed and charted, but never traded (no orders, bot, copying or Telegram)
 
@@ -59,6 +59,11 @@ def _crypto(coin: str, name: str) -> Instrument:
         "Crypto",
         {"mt5": f"{coin}USD", "binance": f"{coin}USDT", "twelvedata": f"{coin}/USD", "yahoo": f"{coin}-USD"},
     )
+
+
+def _stock(ticker: str, name: str) -> Instrument:
+    """A US share: there to watch, so nothing trades it or posts it to Telegram."""
+    return Instrument(ticker, name, "Stocks", {"mt5": ticker, "yahoo": ticker}, watch_only=True)
 
 
 CATALOGUE: dict[str, Instrument] = {
@@ -100,6 +105,7 @@ CATALOGUE: dict[str, Instrument] = {
         _crypto("DOGE", "Dogecoin"),
         _crypto("ADA", "Cardano"),
         _crypto("LTC", "Litecoin"),
+        *(_stock(ticker, name) for ticker, name in STOCKS.items()),
     ]
 }
 

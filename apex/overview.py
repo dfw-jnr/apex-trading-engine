@@ -15,22 +15,28 @@ from typing import Any
 
 import pandas as pd
 
-from apex.hours import market_open
+from apex.hours import NEW_YORK, is_stock, market_open
 
 log = logging.getLogger("apex.overview")
 
 SPARK_POINTS = 32
 OPEN_EVERY, CLOSED_EVERY, FAILED_EVERY = 30.0, 600.0, 60.0  # seconds between looks at one market's prices
+STOCK_EVERY = 60.0  # their prices can come from the web, which mustn't be asked too often
 SIGNAL_EVERY = 900.0  # a signal is worked out from 15-minute candles
 WATCHED_FOR = 60.0  # seconds after the last request during which the thread keeps going
 
 
-def row_for(df: pd.DataFrame) -> dict:
-    """The last price, its move over 24 hours and a small line of closes, from 15-minute candles."""
+def row_for(df: pd.DataFrame, stock: bool = False) -> dict:
+    """The last price, its move over 24 hours and a small line of closes, from 15-minute candles.
+    A stock's move is counted from the previous day's close, the way stock prices are always quoted."""
     close = df["close"]
-    last, start = float(close.iloc[-1]), close.index[-1] - pd.Timedelta(hours=24)
-    before = close[close.index <= start]
-    day = close[close.index > start]
+    last = float(close.iloc[-1])
+    if stock:
+        days = close.index.tz_convert(NEW_YORK).normalize()
+        today = days == days[-1]
+    else:
+        today = close.index > close.index[-1] - pd.Timedelta(hours=24)
+    before, day = close[~today], close[today]
     step = max(1, len(day) // SPARK_POINTS)
     spark = [float(x) for x in day.iloc[::-1].iloc[::step].iloc[::-1]]
     change = (last / float(before.iloc[-1]) - 1) * 100 if len(before) and before.iloc[-1] else None
@@ -82,12 +88,16 @@ class Watchlist:
                 continue
             try:
                 frames[s] = self.candles(s)
-                self.rows[s] = {**row_for(frames[s]), "error": None}
-                self._due[s] = now + (OPEN_EVERY if market_open(s) else CLOSED_EVERY)
+                self.rows[s] = {**row_for(frames[s], is_stock(s)), "error": None}
+                self._due[s] = now + (
+                    CLOSED_EVERY if not market_open(s) else STOCK_EVERY if is_stock(s) else OPEN_EVERY
+                )
             except Exception:  # noqa: BLE001 - one market without prices must not stop the others
                 self.rows[s] = {**self.rows.get(s, {}), "error": "no price right now"}
                 self._due[s] = now + FAILED_EVERY
         for s, df in frames.items():
+            if is_stock(s):  # only the price is shown; a signal is worked out when its chart is opened
+                continue
             sig = self.signals.get(s)
             # A closed market's signal can't change, so the one it has is kept until it opens again.
             old = sig is None or (market_open(s) and time.time() - sig["at"] > SIGNAL_EVERY)

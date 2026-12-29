@@ -161,3 +161,5 @@
   #rb-stats { display: none; }
   #replay-date { font-size: 16px; }
 }
+@media (max-width: 700px) { .replay-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 16px); border-radius: 14px; } }
+@media (max-width: 700px) { .replay-bar { left: 8px; right: 8px; transform: none; bottom: 8px; gap: 4px; padding: 6px 8px; } .replay-bar #rb-time { display: none; } }

@@ -626,6 +626,7 @@ chartBar.innerHTML = `
   <button data-cb="ind" title="Indicators"><i>ƒx</i></button>
   <button data-cb="undo" title="Undo drawing (Ctrl+Z)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4 3.5 7.5 7 11M4 7.5h7.5a4.5 4.5 0 0 1 0 9H8"/></svg></button>
   <button data-cb="fit" title="Back to the latest candles"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h10M9.5 6 13.5 10l-4 4M17 4v12"/></svg></button>
+  <button data-cb="replay" title="Bar replay: pick a candle and trade forward from it"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12M8 6l7 4-7 4z"/></svg></button>
   <button data-cb="full" title="Full screen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
   <button data-cb="shot" title="Save a picture of the chart"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5h3L7.5 4h5L14 6.5h3v10H3z"/><circle cx="10" cy="11" r="3"/></svg></button>`;
 chartEl.parentElement.appendChild(chartBar);
@@ -638,6 +639,7 @@ chartBar.addEventListener("click", (e) => {
   if (b.dataset.tfmin) document.querySelector(`#tf button[data-tf="${b.dataset.tfmin}"]`)?.click();
   else if (b.dataset.cb === "ind") $("ind-btn").click();
   else if (b.dataset.cb === "undo") drawing.undo();
+  else if (b.dataset.cb === "replay") startSelectBar();
   else if (b.dataset.cb === "fit") { chart.priceScale("right").applyOptions({ autoScale: true }); chart.timeScale().scrollToRealTime(); }
   else if (b.dataset.cb === "full") {
     const el = $("panes");
@@ -772,7 +774,13 @@ const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "
 
 const lastSignal = {}; // what the top bar said for each market this visit
 async function loadSymbol(symbol) {
-  exitReplay(false);
+  // In a bar replay, a new market opens at the same moment, with the same practice balance and trades.
+  if (state.replay) for (const t of account.open.filter((x) => x.symbol === state.symbol)) {
+    account.close(t.id, account.exitPrice(t, state.candles.at(-1).close), "closed: market changed in the replay");
+  }
+  const carry = state.replay ? { at: state.candles.at(-1).time, acct: { balance: account.balance, open: account.open, closed: account.closed }, live: liveAccount } : null;
+  if (carry) { pauseReplay(); state.replay = null; liveAccount = null; $("replay-bar").classList.add("hidden"); }
+  else exitReplay(false);
   clearPlan();
   stopLive();
   state.symbol = symbol;
@@ -820,6 +828,11 @@ async function loadSymbol(symbol) {
   renderAccount();
   setupReplayDates();
   startLive(symbol, meta);
+  if (carry) {
+    const i = state.allCandles.findIndex((c) => c.time > carry.at);
+    liveAccount = carry.live;
+    startReplayAt(i < 0 ? state.allCandles.length - 1 : i, carry.acct);
+  }
   refreshQuote(symbol).then(updatePrices);
   drawing.load();
   loadMaps();
@@ -1544,7 +1557,13 @@ function drawBoxes() {
       }
     }
     const total = mine.reduce((a, p) => a + p.volume / contractSize(p.symbol), 0);
-    entry(t, mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`);
+    let live = "";
+    if (state.replay && state.candles.length) {
+      const pl = account.pnlAt(t, account.exitPrice(t, state.candles.at(-1).close));
+      const risk = Math.abs(t.entry - (t.stop0 ?? t.stop)) * (t.vol0 ?? t.volume) * (t.usd || 1);
+      live = ` · ${pl >= 0 ? "+" : "−"}${fmt(Math.abs(pl), 2)}${risk ? ` (${(pl / risk).toFixed(2)}R)` : ""}`;
+    }
+    entry(t, (mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`) + live);
   }
   // price alerts on this market: a thin dashed line with a bell
   for (const x of account.alerts.filter((x) => x.symbol === state.symbol && !x.triggered)) {
@@ -1790,12 +1809,15 @@ function startReplay() {
   startReplayAt(state.allCandles.findIndex((c) => isoDay(c.time) >= day));
 }
 
-function startReplayAt(startIdx) {
+function startReplayAt(startIdx, carryAcct = null) {
   clearPlan();
-  if (startIdx < 50) return toast("Pick a later date so there is enough history.");
+  if (startIdx < 50) return toast("Pick a later candle so there is enough history before it.");
   stopLive();
-  liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
-  Object.assign(account, { balance: account.start, open: [], closed: [] });
+  if (carryAcct) Object.assign(account, carryAcct);
+  else {
+    liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
+    Object.assign(account, { balance: account.start, open: [], closed: [] });
+  }
   state.replay = { cursor: startIdx, start: startIdx, timer: null };
   state.candles = state.allCandles.slice(0, startIdx);
   $("mode").className = "badge replay";
@@ -2143,22 +2165,50 @@ $("rb-back").addEventListener("click", replayBack);
 $("rb-half").addEventListener("click", btHalf);
 $("rb-be").addEventListener("click", btBreakeven);
 $("rb-close").addEventListener("click", btClose);
-// Pick the start: the next click on the chart chooses the candle; everything after it is hidden.
+// Select bar (like a chart replay's scissors): a line follows the pointer with the candle's date and the
+// future greyed out; a click cuts the chart there. Works again at any time during a replay.
 let pickingStart = false;
-$("bt-pick").addEventListener("click", () => {
+const scissor = document.createElement("div");
+scissor.className = "bt-scissor hidden";
+scissor.innerHTML = '<i></i><span></span>';
+chartEl.appendChild(scissor);
+function startSelectBar() {
   if (state.replay) exitReplay();
   pickingStart = true;
   document.body.classList.add("bt-picking");
   if (isPhone()) closePanel();
-  toast("Click the candle where the backtest should start");
+  toast("Move to the candle where the replay should start, then click it");
+}
+function stopSelectBar() { pickingStart = false; document.body.classList.remove("bt-picking"); scissor.classList.add("hidden"); }
+$("bt-pick").addEventListener("click", startSelectBar);
+chart.subscribeCrosshairMove((p) => {
+  if (!pickingStart) return;
+  if (!p.point || p.time == null) { scissor.classList.add("hidden"); return; }
+  scissor.classList.remove("hidden");
+  scissor.style.left = `${p.point.x}px`;
+  scissor.querySelector("span").textContent = new Date(p.time * 1000).toUTCString().slice(5, 22);
 });
 chart.subscribeClick((p) => {
   if (!pickingStart || p.time == null) return;
-  pickingStart = false;
-  document.body.classList.remove("bt-picking");
+  stopSelectBar();
   const idx = state.allCandles.findIndex((c) => c.time > p.time);
   startReplayAt(idx < 0 ? state.allCandles.length - 1 : idx);
 });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pickingStart) stopSelectBar(); });
+$("rb-select").addEventListener("click", startSelectBar);
+// The control bar can be dragged by its label.
+{
+  const bar = $("replay-bar"); let d = null;
+  bar.querySelector(".rb-label").addEventListener("pointerdown", (e) => {
+    const r = bar.getBoundingClientRect(), pr = bar.offsetParent.getBoundingClientRect();
+    d = { dx: e.clientX - r.left, dy: e.clientY - r.top, pr }; e.preventDefault();
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!d) return;
+    Object.assign(bar.style, { left: `${e.clientX - d.pr.left - d.dx}px`, top: `${e.clientY - d.pr.top - d.dy}px`, bottom: "auto", transform: "none" });
+  });
+  document.addEventListener("pointerup", () => { d = null; });
+}
 document.querySelector(".bt-tabs").addEventListener("click", (e) => {
   const t = e.target.closest("[data-bttab]")?.dataset.bttab; if (!t) return;
   document.querySelectorAll("[data-bttab]").forEach((b) => b.classList.toggle("on", b.dataset.bttab === t));

@@ -486,3 +486,10 @@ body.bt-picking #chart { cursor: crosshair; outline: 2px dashed var(--accent); o
 .bt-curve { width: 100%; height: 70px; margin: 6px 0; }
 .bt-curve path { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .bt-curve path.pos { stroke: #16a34a; } .bt-curve path.neg { stroke: #dc2626; }
+/* Bar replay: the scissors line with its date, the future greyed out, a draggable control bar */
+.bt-scissor { position: absolute; top: 0; bottom: 0; right: 0; z-index: 5; pointer-events: none; background: rgba(120, 130, 145, .18); border-left: 2px solid #2563eb; }
+.bt-scissor.hidden { display: none; }
+.bt-scissor span { position: absolute; bottom: 30px; left: 6px; padding: 2px 7px; font-size: 12px; white-space: nowrap; color: #fff; background: #2563eb; border-radius: 4px; }
+.replay-bar .rb-label { cursor: grab; user-select: none; }
+#rb-select { white-space: nowrap; }
+.replay-bar > *, .replay-bar button { white-space: nowrap; }

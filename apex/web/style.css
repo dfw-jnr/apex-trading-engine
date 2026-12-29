@@ -703,7 +703,7 @@ body { grid-template-columns: minmax(0, 1fr); }
   .layout { grid-template-columns: minmax(0, 1fr) 340px 60px; }
   .rail-open .layout { grid-template-columns: minmax(0, 1fr) 340px 136px; }
   /* the gaps grow with the window, so the buttons spread down the column but never need scrolling */
-  .rail { gap: clamp(2px, calc((100vh - 520px) / 11), 28px); padding: 12px 8px; align-items: stretch; }
+  .rail { gap: clamp(2px, calc((100vh - 660px) / 15), 28px); padding: 12px 8px; align-items: stretch; }
   .rail button { position: relative; flex: none; flex-direction: row; justify-content: center; gap: 10px; height: 38px; padding: 0; border-radius: 10px; font-size: 13px; transition: background-color .12s, color .12s; }
   .rail button i, .rail button:hover i, .rail button.on i { width: 22px; height: 22px; background: none; color: inherit; }
   .rail button svg { width: 22px; height: 22px; }

@@ -1,4 +1,5 @@
 import { initDrawing } from "/static/draw.js";
+import { initPicker, marketIcon } from "/static/market.js";
 import { initPanes } from "/static/panes.js?v=20261224b";
 import { smartMoney } from "/static/smc.js?v=20261224b";
 // APEX web terminal. Plain ES modules, no build step.
@@ -779,6 +780,7 @@ async function loadSymbol(symbol) {
   clearPlan();
   stopLive();
   state.symbol = symbol;
+  marketPicker.sync();
   document.body.classList.toggle("watch-only", watchOnly.has(symbol));
   panes.changed();
   state.analysis = null;
@@ -1002,7 +1004,14 @@ function renderQuote(price, d) {
   const all = state.candles, from = (all.at(-1)?.time ?? 0) - 86400;
   const then = all.findLast((c) => c.time <= from);
   const move = then ? (price / then.close - 1) * 100 : null;
-  $("q-price").textContent = fmt(price, d);
+  const shown = fmt(price, d), box = $("q-price");
+  if (box.textContent !== shown) {
+    if (box.dataset.symbol === state.symbol && box.dataset.price) { // green or red for a moment, the way it moved
+      box.classList.remove("tick-up", "tick-down"); void box.offsetWidth;
+      box.classList.add(price >= +box.dataset.price ? "tick-up" : "tick-down");
+    }
+    box.textContent = shown; box.dataset.symbol = state.symbol; box.dataset.price = price;
+  }
   $("q-change").textContent = move == null ? "" : `${move >= 0 ? "+" : "−"}${Math.abs(move).toFixed(2)}% 24h`;
   $("q-change").className = move > 0 ? "pos" : move < 0 ? "neg" : "";
 }
@@ -1564,7 +1573,7 @@ function renderAccount() {
   ].map(([k, v, c]) => `<div><small>${k}</small><b class="${c ?? ""}">${v}</b></div>`).join("");
   $("positions").innerHTML = account.open.length ? account.open.map((t) => {
     const u = account.unrealized(t);
-    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
+    return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
   }).join("") : `<p class="muted">No open positions.</p>`;
   renderAlerts();
   announceAlerts();
@@ -1916,6 +1925,7 @@ document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click
   if (VIEW_TF[state.displayMin] && !state.replay) loadView().then(() => renderChart(true));
   else renderChart(true);
 }));
+const marketPicker = initPicker({ select: $("symbol"), api, fmt, decimals, escapeHtml, spark });
 $("symbol").addEventListener("change", (e) => { localStorage.setItem("apex-symbol", e.target.value); loadSymbol(e.target.value); });
 // One tap, one trade: a double tap (or a slow answer) must not open the same trade twice.
 let trading = false;
@@ -1985,12 +1995,12 @@ function renderBot() {
     const m = s.markets[sym] || {};
     const sig = m.signal ?? "-";
     const note = m.error ? `<span class="neg">${m.error}</span>` : s.enabled && typeof m.closed === "string" ? escapeHtml(m.closed) : s.enabled && weekend && !crypto.has(sym) ? "Closed for the weekend, opens Sunday 22:00 GMT" : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
-    return `<div class="row"><b>${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
+    return `<div class="row"><b class="with-mi">${marketIcon(sym)}${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
   }).join("") || `<p class="muted">Pick at least one market.</p>`;
   $("bot-telegram").classList.toggle("hidden", !s.telegram);
   $("bot-trial").innerHTML = (s.trials || []).map(trialHtml).join("");
-  $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
-  $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span><b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
+  $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
+  $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
   if (!state.replay) $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
   $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
 }
@@ -2355,7 +2365,7 @@ function renderHomeWatch() {
     <div class="mkt-grid" style="--cols:${homeColumns(shown.length, box.clientWidth, $("home").clientHeight - 120)}">${shown.map((m) => {
       const c = m.change_pct, way = c == null || Math.abs(c) < 0.005 ? "" : c > 0 ? "up" : "down";
       return `<button class="mkt ${way}" data-mkt="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}: open its chart">
-        <span class="mkt-top"><b>${escapeHtml(m.symbol)}</b>${m.open ? "" : "<small>Closed</small>"}</span><small class="mkt-name">${escapeHtml(m.name)}</small>
+        <span class="mkt-top"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}</b>${m.open ? "" : "<small>Closed</small>"}</span><small class="mkt-name">${escapeHtml(m.name)}</small>
         <span class="mkt-move">${c == null ? (m.error ? "No price" : "…") : `${way === "up" ? "▲ +" : way === "down" ? "▼ −" : ""}${Math.abs(c).toFixed(2)}%`}</span>
         ${mktArea(m.spark)}<small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
     }).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
@@ -2404,7 +2414,7 @@ async function loadWatch() {
   $("watch-list").innerHTML = Object.entries(groups).map(([name, list]) => `<h3>${escapeHtml(name)}</h3>${list.map((m) => {
     const c = m.change_pct, pct = m.score == null ? "" : ` ${Math.round(Math.abs(m.score) * 100)}%`;
     const sig = !m.open ? '<span class="sig">Closed</span>' : m.category === "Stocks" && !m.signal ? "<span></span>" : m.signal ? `<span class="sig s-${m.signal.toLowerCase()}">${m.signal}${pct}</span>` : '<span class="sig">…</span>';
-    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b>${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
+    return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}</b>${spark(m.spark, c >= 0)}
       <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
   }).join("")}`).join("");
   if (focus) document.querySelector(`[data-watch="${focus}"]`)?.focus();
@@ -2418,6 +2428,16 @@ $("watch-list").addEventListener("click", (e) => {
   if (isPhone()) closePanel(); else loadWatch();
 });
 
+// How long until the candle on the chart closes, and the time in Malta.
+const maltaTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Malta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+setInterval(() => {
+  if (document.hidden) return;
+  const left = state.displayMin * 60 - (Math.floor(Date.now() / 1000) % (state.displayMin * 60)), two = (x) => String(x).padStart(2, "0");
+  const h = Math.floor(left / 3600), clock = `${h ? `${h}:` : ""}${two(Math.floor((left % 3600) / 60))}:${two(left % 60)}`;
+  const shut = home.watch?.find((m) => m.symbol === state.symbol)?.open === false;
+  $("candle-clock").innerHTML = `${state.replay ? "" : shut ? "<span>Market closed</span>" : `<span>Candle closes in <b>${clock}</b></span>`}<span>Malta <b>${maltaTime.format(new Date())}</b></span>`;
+}, 1000);
+
 // ------------------------------------------------------------------ buttons on the right
 // Icons only, with the name shown on hover; the arrow at the bottom keeps the names open.
 const rail = document.querySelector(".rail"), railTip = document.createElement("div");
@@ -2429,8 +2449,10 @@ function setRail(open) {
   $("rail-toggle").setAttribute("aria-label", open ? "Hide names" : "Show names");
   localStorage.setItem("apex-rail", open ? "open" : "");
 }
-setRail(localStorage.getItem("apex-rail") === "open");
-$("rail-toggle").addEventListener("click", () => { railTip.classList.add("hidden"); setRail(!document.body.classList.contains("rail-open")); });
+// Names show from the start where there is room; the arrow remembers the person's own choice.
+const railChoice = localStorage.getItem("apex-rail-names");
+setRail(railChoice ? railChoice === "open" : innerWidth >= 1200);
+$("rail-toggle").addEventListener("click", () => { railTip.classList.add("hidden"); setRail(!document.body.classList.contains("rail-open")); localStorage.setItem("apex-rail-names", document.body.classList.contains("rail-open") ? "open" : "closed"); });
 const showRailTip = (e) => {
   const b = e.target.closest("button");
   if (!b || innerWidth <= 700 || document.body.classList.contains("rail-open")) return;

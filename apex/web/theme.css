@@ -272,3 +272,84 @@ button.primary { padding: 12px; font-size: 14.5px; font-weight: 700; border-radi
   .topbar { gap: 6px 7px; }
 }
 @media (min-width: 701px) and (max-width: 780px) { .topbar { gap: 5px; } }
+
+/* ---- a picture for every market, and the picker (market.js) ---- */
+.mi { flex: none; width: 20px; height: 20px; border-radius: 50%; overflow: hidden; vertical-align: -5px; box-shadow: 0 0 0 1px rgba(125, 130, 140, .28); }
+.mi-pair { flex: none; position: relative; display: inline-block; width: 28px; height: 20px; vertical-align: -5px; }
+.mi-pair .mi { position: absolute; width: 17px; height: 17px; top: 0; left: 0; }
+.mi-pair .mi + .mi { left: 10px; top: 4px; box-shadow: 0 0 0 1.5px var(--surface); }
+.with-mi { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.with-mi .mi { width: 18px; height: 18px; }
+.with-mi .mi-pair { width: 24px; height: 18px; }
+.with-mi .mi-pair .mi { width: 15px; height: 15px; }
+.table .row .mi, .table .row .mi-pair { margin-right: 6px; }
+.table .row .with-mi > * { margin: 0; }
+#bot-status .row { grid-template-columns: 104px 44px minmax(0, 1fr); }
+.watch-row { grid-template-columns: 98px 44px minmax(0, 1fr) 74px; }
+.spark { width: 100%; max-width: 56px; }
+
+#symbol.picked { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; opacity: 0; pointer-events: none; }
+#market-btn { display: flex; align-items: center; gap: 11px; min-width: 214px; height: 42px; padding: 0 12px; text-align: left; background: var(--surface-2); border-color: transparent; }
+#market-btn:hover { border-color: var(--muted); }
+#market-btn .mi { width: 24px; height: 24px; }
+#market-btn .mi-pair { width: 34px; height: 25px; }
+#market-btn .mi-pair .mi { width: 21px; height: 21px; }
+#market-btn .mi-pair .mi + .mi { left: 13px; top: 4px; box-shadow: 0 0 0 1.5px var(--surface-2); }
+.mb-name { flex: 1; min-width: 0; display: grid; line-height: 1.2; }
+.mb-name b { font-size: 15px; font-weight: 750; }
+.mb-name small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-arrow { flex: none; width: 13px; height: 13px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+.picker { width: min(520px, calc(100vw - 24px)); max-width: none; height: min(660px, calc(100dvh - 90px)); max-height: none; margin: 62px auto auto 92px; padding: 0; overflow: hidden; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 24px 70px rgba(0, 0, 0, .35); }
+.picker[open] { display: flex; flex-direction: column; animation: pop .16s ease-out; }
+.picker::backdrop { background: rgba(8, 10, 13, .38); }
+@keyframes pop { from { opacity: 0; transform: translateY(-8px); } }
+.pk-top { display: flex; gap: 8px; padding: 14px 14px 8px; }
+.pk-top input { flex: 1; min-width: 0; height: 44px; padding: 0 14px; font-size: 16px; }
+.pk-x { width: 44px; height: 44px; padding: 0; font-size: 22px; line-height: 1; border-color: transparent; }
+.pk-tabs { flex: none; display: flex; gap: 2px; padding: 0 14px 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+.pk-tabs button { flex: none; padding: 7px 11px; font-size: 13.5px; font-weight: 600; color: var(--muted); background: none; border-color: transparent; }
+.pk-tabs button.on { color: var(--on-accent); background: var(--accent); }
+.pk-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 12px; overscroll-behavior: contain; }
+.pk-list > button { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 92px; gap: 12px; align-items: center; width: 100%; min-height: 54px; padding: 6px 8px; text-align: left; background: none; border: 0; }
+.pk-list > button:hover { background: var(--surface-2); }
+.pk-list > button.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.pk-list .mi { width: 28px; height: 28px; justify-self: center; }
+.pk-list .mi-pair { width: 34px; height: 27px; }
+.pk-list .mi-pair .mi { width: 22px; height: 22px; }
+.pk-list .mi-pair .mi + .mi { left: 13px; top: 6px; }
+.pk-name, .pk-price { display: grid; line-height: 1.3; min-width: 0; }
+.pk-name b, .pk-price b { font-size: 14.5px; }
+.pk-name small { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-price { text-align: right; }
+.pk-price small { font-size: 12.5px; font-weight: 600; }
+.pk-list p { padding: 20px 10px; }
+
+/* the price lights up the way it just moved */
+.tick-up { animation: tick-up .7s ease-out; }
+.tick-down { animation: tick-down .7s ease-out; }
+@keyframes tick-up { 0%, 30% { color: var(--up-ink); } }
+@keyframes tick-down { 0%, 30% { color: var(--down-ink); } }
+.candle-clock { display: flex; gap: 18px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.candle-clock b { color: var(--text); font-weight: 650; }
+.tradebar > .candle-clock { order: 8; margin-left: auto; margin-right: 18px; }
+.tradebar .spacer { display: none; }
+@media (max-width: 1100px) { .candle-clock { display: none; } }
+
+/* pages arrive with a short glide */
+@media (min-width: 701px) { .panel-body:not(.hidden) { animation: glide .18s ease-out; } }
+@keyframes glide { from { opacity: 0; transform: translateX(10px); } }
+.mkt { transition: background-color .3s, filter .12s; }
+
+/* Home's boxes: the market's picture beside its name */
+.mkt-top { align-items: center; }
+.mkt .mi { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .85); }
+.mkt .mi-pair .mi + .mi { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .85); }
+.mkt-top .with-mi .mi { width: 1.25em; height: 1.25em; }
+.mkt-top .with-mi .mi-pair { width: 1.85em; height: 1.35em; }
+.mkt-top .with-mi .mi-pair .mi { width: 1.1em; height: 1.1em; }
+.mkt-top .with-mi .mi-pair .mi + .mi { left: .72em; top: .25em; }
+@media (min-width: 701px) and (max-width: 1150px) { #market-btn { min-width: 120px; gap: 8px; } .mb-name small { display: none; } }
+@media (min-width: 701px) and (max-width: 900px) { .picker { margin-left: 50px; } }
+@media (min-width: 901px) { .tradebar > .sltp { order: 5; } .tradebar > .attribution { order: 9; } .tradebar > .toast { order: 7; } }
+@media (max-width: 1280px) { .tradebar > .attribution { display: none; } }

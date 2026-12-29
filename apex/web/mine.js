@@ -133,7 +133,7 @@ const MOODS = ["calm", "confident", "rushed", "angry", "scared", "bored"];
 async function showJournal() {
   const r = await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
   if (!r.trades.length) { $("mine-body").innerHTML = none(); return; }
-  $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or replay it candle by candle.</p>
+  $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or see it on the chart.</p>
     <div class="mine-journal">${r.trades.map((t) => `
       <details data-key="${esc(t.key)}">
         <summary><span class="side ${t.side === "BUY" ? "pos" : "neg"}">${t.side}</span><b class="with-mi">${marketIcon(t.symbol)}${esc(t.symbol)}</b>
@@ -142,7 +142,7 @@ async function showJournal() {
         <div class="mine-note">
           <div class="chips">${MOODS.map((m) => `<label><input type="radio" name="m-${esc(t.key)}" value="${m}" ${t.note?.mood === m ? "checked" : ""}/> ${m}</label>`).join("")}</div>
           <textarea rows="3" placeholder="Why did you take it? What would you do differently?">${esc(t.note?.text)}</textarea>
-          <div class="mine-actions"><button class="primary save">Save note</button><button class="ghost replay" data-symbol="${esc(t.symbol)}" data-open="${t.open}">Replay this trade</button></div>
+          <div class="mine-actions"><button class="primary save">Save note</button><button class="ghost replay" data-symbol="${esc(t.symbol)}" data-open="${t.open}" data-close="${t.close}">Show on chart</button></div>
         </div>
       </details>`).join("")}</div>`;
   $("mine-body").querySelectorAll("details").forEach((d) => {
@@ -152,7 +152,7 @@ async function showJournal() {
       A.toast("Note saved");
       if (!d.querySelector(".has-note")) d.querySelector("summary").insertAdjacentHTML("beforeend", '<i class="has-note">✎</i>');
     });
-    d.querySelector(".replay").addEventListener("click", (e) => A.replayTrade(e.target.dataset.symbol, +e.target.dataset.open));
+    d.querySelector(".replay").addEventListener("click", (e) => showTrade(e.target.dataset.symbol, +e.target.dataset.open, +e.target.dataset.close));
   });
 }
 
@@ -304,4 +304,18 @@ async function loadNews() {
         <small class="muted">${new Date(e.time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${left(e.minutes) && ` · ${left(e.minutes)}`}</small></div>
       <p>${esc(e.what)} <span class="muted">${esc(e.move)}</span></p>
     </div>`).join("")}`).join("");
+}
+
+// Show a closed trade on the chart: switch to its market and frame the time it was open.
+function showTrade(symbol, open, close) {
+  const sel = document.getElementById("symbol");
+  if (sel.value !== symbol && [...sel.options].some((o) => o.value === symbol)) { sel.value = symbol; sel.dispatchEvent(new Event("change")); }
+  A.closePanel();
+  const span = Math.max((close || open) - open, 3600);
+  let tries = 0;
+  const frame = () => {
+    try { A.chart.timeScale().setVisibleRange({ from: open - span * 2, to: (close || open) + span * 2 }); }
+    catch { if (++tries < 10) setTimeout(frame, 500); }
+  };
+  setTimeout(frame, 1200);
 }

@@ -127,7 +127,7 @@ def test_the_trial_never_reaches_an_account_or_the_bots_own_books(setup, tmp_pat
     monkeypatch.setattr(bot.guard, "on_trade_closed", lambda pnl: sent.append(pnl))
     bot.step(now)
     snap = bot.snapshot()
-    assert len(snap["trial"]["open"]) == 1 and snap["open"] == []
+    assert len(snap["trials"][0]["open"]) == 1 and snap["open"] == []
     t = bot.state["trial"]["open"][0]
     t["stop"] = t["entry"] + d * 1e-6  # stopped out at the next look
     t["time"] = (now - pd.Timedelta("1h")).isoformat()
@@ -152,4 +152,4 @@ def test_a_broken_trial_does_not_stop_the_bot(setup, tmp_path, monkeypatch):
 def test_other_peoples_bots_have_no_trial(tmp_path):
     book = BotBook(tmp_path / "bots", tmp_path / "o.json", "owner",
                    lambda p, a: AutoBot(None, SignalEngine(), RiskSettings(), p))  # fmt: skip
-    assert book.owner.snapshot()["trial"] is None and "trial" not in book.owner.state
+    assert book.owner.snapshot()["trials"] == [] and "trial" not in book.owner.state

@@ -94,15 +94,15 @@ def summary(trades: list[dict]) -> dict:
                   and trades[i]["open"] - trades[i - 1]["close"] < 15 * 60]  # fmt: skip
     leaks = []
     if by_symbol and by_symbol[0]["result"] < 0:
-        leaks.append(f"{by_symbol[0]['key']} cost you the most: {by_symbol[0]['result']:+.2f} over "
+        leaks.append(f"{by_symbol[0]['key']} cost the most: {-by_symbol[0]['result']:.2f} lost over "
                      f"{by_symbol[0]['trades']} trades.")  # fmt: skip
     hours = [r for r in by_hour if r["trades"] >= 3]
     if hours:
         bad = min(hours, key=lambda r: r["result"])
         if bad["result"] < 0:
-            leaks.append(f"Trades opened at {bad['key']:02d}:00 GMT lost {bad['result']:+.2f} in total.")
+            leaks.append(f"Trades opened at {bad['key']:02d}:00 GMT lost {-bad['result']:.2f} in total.")
     if len(after_loss) >= 3 and sum(after_loss) < 0:
-        leaks.append(f"Trades opened within 15 minutes of a loss lost {sum(after_loss):+.2f} "
+        leaks.append(f"Trades opened within 15 minutes of a loss lost {-sum(after_loss):.2f} "
                      f"({len(after_loss)} trades): that's revenge trading.")  # fmt: skip
     if wins and losses and abs(sum(losses) / len(losses)) > 1.5 * (sum(wins) / len(wins)):
         leaks.append(

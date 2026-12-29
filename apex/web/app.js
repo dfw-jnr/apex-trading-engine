@@ -224,8 +224,9 @@ const candleSeries = chart.addSeries(LW.CandlestickSeries, {
 });
 const volumeSeries = chart.addSeries(LW.HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
 chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
-const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: true, title: "APEX score" }, 1);
-chart.panes()[1]?.setHeight(smallScreen ? 70 : 110);
+// The APEX score stays off the chart (it is in the top bar): kept as a hidden series so the code that feeds it still works.
+const scoreSeries = chart.addSeries(LW.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, visible: false, priceScaleId: "apex-score" });
+chart.priceScale("apex-score").applyOptions({ visible: false });
 const markers = LW.createSeriesMarkers(candleSeries, []);
 
 // 5-minute, daily and weekly candles come from the server as they are (they can't be built from
@@ -662,11 +663,6 @@ const panes = initPanes({
   // panel, until it is opened again: the candles need the room.
   arranged: (n) => {
     const few = n < 3;
-    if (scoreSeries.options().visible !== few) {
-      scoreSeries.applyOptions({ visible: few });
-      scoreSeries.moveToPane(few ? chart.panes().length : 0);
-      if (few) setTimeout(() => { if (scoreSeries.options().visible) scoreSeries.getPane().setHeight(smallScreen ? 70 : 110); }, 200); // once the chart has its new size
-    }
     if (!few && chartsShown < 3 && !isPhone()) closePanel();
     chartsShown = n;
   },

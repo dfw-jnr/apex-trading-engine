@@ -2209,7 +2209,8 @@ function renderLive() {
   $("live-status").innerHTML = (s.accounts || []).map((a) => {
     const kind = a.kind === "real" ? '<span class="real">REAL MONEY</span>' : (a.kind || "");
     const on = a.copy && (a.kind !== "real" || a.allow_real);
-        return `<div class="live-card" data-login="${a.login}"><b>${a.company || a.broker || ""}</b> · ${a.login} · ${a.server} · ${kind}${a.home ? ' <small class="muted">· chart prices</small>' : ""}<br>${money}
+    const money = a.balance != null ? `Balance <b>${fmt(a.balance, 2)}</b> ${a.currency || ""}${a.connected ? ` · Equity <b>${fmt(a.equity, 2)}</b>` : ` <small class="muted">(at ${time(a.seen_at)})</small>`}` : "";
+    return `<div class="live-card" data-login="${a.login}"><b>${a.company || a.broker || ""}</b> · ${a.login} · ${a.server} · ${kind}${a.home ? ' <small class="muted">· chart prices</small>' : ""}<br>${money}
       <label class="switch-row"><input type="checkbox" data-k="copy" ${a.copy ? "checked" : ""}><span>Let the bot trade this account</span></label>
       ${a.kind === "real" ? `<label class="switch-row"><input type="checkbox" data-k="allow_real" ${a.allow_real ? "checked" : ""}><span>This is real money: I accept the bot can lose it</span></label>` : ""}
       <label class="switch-row"><input type="checkbox" data-k="top_only" ${a.top_only ? "checked" : ""}><span>Top-tier trades only (gold and NAS100, 60%+ confidence)</span></label>

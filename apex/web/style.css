@@ -769,18 +769,19 @@ body { grid-template-columns: minmax(0, 1fr); }
 .mkt-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .home .mkt-head h3 { margin: 0; }
 .home .mkt-head h3 span { color: inherit; }
-.home .mkt-head h3 .pos { color: var(--up-ink); }
-.home .mkt-head h3 .neg { color: var(--down-ink); }
+.home .mkt-head h3 .pos { color: #16a34a; }
+.home .mkt-head h3 .neg { color: #ef4444; }
 .mkt-groups { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .mkt-groups button { flex: none; padding: 5px 11px; font-size: 12.5px; color: var(--muted); background: var(--surface); border: 1px solid var(--edge); border-radius: 20px; }
 .mkt-groups button.on { color: var(--text); background: var(--surface-2); border-color: var(--muted); }
 .mkt-grid { flex: 1 0 auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .mkt { --fill: var(--surface-2); container-type: inline-size; flex: 1 0 calc((100% - (var(--cols) - 1) * 8px) / var(--cols) - .1px); display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding: 10px 14px; text-align: left; color: var(--text); background: var(--fill); border: 1px solid var(--edge); border-radius: 10px; }
-.mkt.up { --fill: color-mix(in srgb, var(--up) 36%, var(--surface)); border-color: var(--up); }
-.mkt.down { --fill: color-mix(in srgb, var(--down) 36%, var(--surface)); border-color: var(--down); }
+/* Always green and red with white text, whatever look or colours are chosen */
+.mkt.up { --fill: #15803d; color: #fff; border-color: #15803d; }
+.mkt.down { --fill: #dc2626; color: #fff; border-color: #dc2626; }
 .mkt:hover { filter: brightness(1.08); }
 .mkt-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: clamp(14px, 10cqi, 26px); }
-.mkt small { font-size: clamp(11.5px, 7cqi, 17px); opacity: .85; }
+.mkt small { font-size: clamp(11.5px, 7cqi, 17px); opacity: .95; }
 .mkt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mkt-move { margin-top: 3px; font-size: clamp(15px, 15cqi, 40px); font-weight: 700; white-space: nowrap; }
 .mkt-note { margin: 8px 0 0; font-size: 11.5px; }

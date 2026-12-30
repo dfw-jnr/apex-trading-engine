@@ -27,6 +27,15 @@ export function initAlerts({ chart, series, chartEl, layer, on }) {
     plus.style.right = `${chartEl.clientWidth - chart.timeScale().width() + 2}px`;
     plus.classList.remove("hidden");
   });
+  // The "+" and the alert lines lie over the chart and take the pointer from it: keep the crosshair where the pointer is.
+  const hold = (e) => {
+    if (e.pointerType === "touch") return;
+    const o = chartEl.getBoundingClientRect(), ts = chart.timeScale();
+    const p = series.coordinateToPrice(e.clientY - o.top), t = ts.coordinateToTime(Math.min(e.clientX - o.left, ts.width() - 1)) ?? series.data().at(-1)?.time;
+    if (p != null && t != null) chart.setCrosshairPosition(p, t, series);
+  };
+  const letGo = (e) => { if (!e.relatedTarget || !chartEl.contains(e.relatedTarget)) chart.clearCrosshairPosition(); };
+  for (const el of [plus, layer]) { el.addEventListener("pointermove", hold); el.addEventListener("pointerleave", letGo); }
   // a finger "leaves" as it lifts, before the tap counts: only a mouse hides the button by leaving
   plus.addEventListener("pointerenter", (e) => { if (e.pointerType === "touch") return; over = true; clearTimeout(timer); });
   plus.addEventListener("pointerleave", (e) => { if (e.pointerType === "touch") return; over = false; if (!isOpen()) shut(); });

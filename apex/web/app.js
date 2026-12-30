@@ -1,3 +1,4 @@
+import { onSynced } from "/static/sync.js?v=20261231ze";
 import { initDrawing } from "/static/draw.js?v=20261231za";
 import { initAlerts } from "/static/alerts.js?v=20261231za";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
@@ -621,6 +622,31 @@ function makeSeries(id) {
   chart.panes()[pane]?.setHeight(90);
   return out;
 }
+// A change made on your other device (apex/web/sync.js): drawings and indicators follow at once.
+onSynced((keys) => {
+  if (keys.some((k) => k === `apex-drawings:${state.symbol}`)) drawing.load();
+  let ind = false;
+  if (keys.includes("apex-indicators")) {
+    const on = new Set(JSON.parse(localStorage.getItem("apex-indicators") || "[]"));
+    for (const id of [...indOn]) if (!on.has(id)) { indOn.delete(id); indSeries[id]?.forEach((s) => chart.removeSeries(s)); delete indSeries[id]; }
+    for (const id of on) indOn.add(id);
+    ind = true;
+  }
+  if (keys.includes("apex-ind-colors")) {
+    for (const k of Object.keys(indColors)) delete indColors[k];
+    Object.assign(indColors, JSON.parse(localStorage.getItem("apex-ind-colors") || "{}"));
+    for (const k of Object.keys(indSeries)) if (!IND[k]?.smc) { indSeries[k].forEach((s) => chart.removeSeries(s)); delete indSeries[k]; }
+    applySmcColors();
+    ind = true;
+  }
+  if (keys.includes("apex-ind-set")) {
+    for (const k of Object.keys(overSets)) delete overSets[k];
+    Object.assign(overSets, JSON.parse(localStorage.getItem("apex-ind-set") || "{}"));
+    overRev++;
+    ind = true;
+  }
+  if (ind) { renderIndicators(); renderIndMenu(); drawBoxes(); }
+});
 function renderIndicators() {
   const b = viewBars();
   for (const id of Object.keys(IND)) {

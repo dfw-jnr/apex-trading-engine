@@ -649,6 +649,22 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         doc, status = practice.put(_who(), request.get_json(silent=True) or {})
         return doc, status
 
+    # Each person's drawings, indicator picks and settings, the same on all their devices (apex.chart_store).
+    from apex.chart_store import ChartError, ChartStore
+
+    charts = ChartStore(Path(settings.data_dir) / "charts")
+
+    @app.get("/api/my/chart")
+    def my_chart_get():
+        return charts.read(_who(), request.args.get("since", 0, type=int) or 0)
+
+    @app.put("/api/my/chart")
+    def my_chart_put():
+        try:
+            return charts.put(_who(), (request.get_json(silent=True) or {}).get("changes"))
+        except ChartError as e:
+            return {"error": str(e)}, 400
+
     fx = Fx(_market_meta)
 
     @app.get("/api/fx")

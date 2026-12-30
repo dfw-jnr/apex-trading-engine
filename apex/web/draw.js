@@ -2,8 +2,8 @@
 // notes, trade planning, alerts, plus magnet, lock, hide, undo and delete.
 // Drawings are kept per market in this browser and follow the chart as it moves and zooms.
 
-import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231m";
-import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231m";
+import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231p";
+import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231p";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";

@@ -1,11 +1,11 @@
-import { initDrawing } from "/static/draw.js?v=20261231m";
+import { initDrawing } from "/static/draw.js?v=20261231p";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
 import { smartMoney } from "/static/smc.js?v=20261231h";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
 import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
-import { SHOWS, openSettings } from "/static/indset.js?v=20261231m";
+import { SHOWS, openSettings } from "/static/indset.js?v=20261231p";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);

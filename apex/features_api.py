@@ -19,6 +19,7 @@ import pandas as pd
 from flask import has_request_context, request
 
 from apex import ntfy
+from apex.headlines import HEADLINES
 from apex.live import MAGIC
 from apex.mytrades import (
     CHALLENGES,
@@ -35,7 +36,7 @@ from apex.mytrades import (
 )
 from apex.news import GUARD as NEWS
 from apex.news import currencies_for
-from apex.plainnews import calendar, heads_up
+from apex.plainnews import calendar, heads_up, week
 from apex.practice import account_id
 from apex.setupmemory import MATCH_PCT, fingerprint, likeness
 
@@ -245,6 +246,20 @@ def register(
             return {"events": calendar(NEWS.events(), pd.Timestamp.now(tz="UTC"))}
         except Exception as e:  # noqa: BLE001
             return {"events": [], "error": str(e)}
+
+    @app.get("/api/news/week")
+    def news_week():
+        """The economic calendar, and the currencies that move the markets this person's bot follows."""
+        its = bot if who_guest() is None else guest_bot() if guest_bot else None
+        symbols = list(its.state.get("symbols", [])) if its is not None else []
+        mine = sorted({c for s in symbols for c in currencies_for(s)})
+        events = week(NEWS.events(), pd.Timestamp.now(tz="UTC"))
+        return {"events": events, "failed": NEWS.failed, "symbols": symbols, "currencies": mine,
+                "guard": [NEWS.before_min, NEWS.after_min]}  # fmt: skip
+
+    @app.get("/api/news/headlines")
+    def news_headlines():
+        return HEADLINES.get()
 
     @app.get("/api/setups")
     def setups_get():

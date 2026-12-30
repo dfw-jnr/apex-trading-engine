@@ -41,6 +41,8 @@ class NewsGuard:
     before_min: int = 30
     after_min: int = 30
     ttl_seconds: float = 3600
+    retry_seconds: float = 300  # after a failed read: soon again, since without a calendar nothing is guarded
+    failed: bool = False  # the last read failed
     _events: list = field(default_factory=list)
     _at: float = 0.0
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -55,13 +57,16 @@ class NewsGuard:
                 raw = json.loads(res.read().decode())
             events = [
                 {"title": e.get("title", ""), "currency": e.get("country", ""), "impact": e.get("impact", ""),
+                 "forecast": e.get("forecast") or "", "previous": e.get("previous") or "",
                  "time": pd.Timestamp(e["date"]).tz_convert("UTC")}
                 for e in raw if e.get("date")
             ]  # fmt: skip
+            self.failed = False
         except Exception:
-            events = self._events  # keep the last good list on a failed fetch
+            events, self.failed = self._events, True  # keep the last good list on a failed fetch
+        wait = self.retry_seconds if self.failed else self.ttl_seconds
         with self._lock:
-            self._events, self._at = events, time.time()
+            self._events, self._at = events, time.time() - self.ttl_seconds + wait
         return events
 
     def upcoming(self, symbol: str, now: pd.Timestamp | None = None, hours: float = 24) -> list[dict]:

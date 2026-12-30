@@ -1,8 +1,8 @@
 // Your own trading (server: apex/features_api.py): results, journal, weekly report, guardrails,
-// challenge mode, remembered setups and the pre-trade checklist, in a "Me" panel; big news in plain
-// words in a "News" panel. Everything here reads and warns: it never places or closes a broker trade.
+// challenge mode, remembered setups and the pre-trade checklist, in a "Me" panel; the "News" page is in news.js. Everything here reads and warns: it never places or closes a broker trade.
 
-import { flagIcon, marketIcon } from "/static/market.js?v=20261230aa";
+import { marketIcon } from "/static/market.js?v=20261230aa";
+import { initNews } from "/static/news.js?v=20261231k";
 
 const A = window.apex;
 const $ = (id) => document.getElementById(id);
@@ -41,12 +41,9 @@ panel.insertAdjacentHTML("beforeend", `
     </div>
     <div id="mine-body"><div class="skeleton"></div></div>
   </div>
-  <div class="panel-body hidden mine" data-panel="news">
-    <h2>Big news, in plain words</h2>
-    <p class="muted">This week's reports that move markets. What each one is, and what a surprise usually does. You get a phone alert 30 minutes before a big one for the bot's markets.</p>
-    <div id="news-body"><div class="skeleton"></div></div>
-  </div>`);
+  <div class="panel-body hidden mine nw" data-panel="news"></div>`);
 
+const loadNews = initNews(A, panel.querySelector('[data-panel="news"]'));
 const ui = { tab: "results", who: "you", days: 90, turn: 0, month: null, day: null };
 // Signed in as someone other than the owner: a space of their own, built on their practice account. The owner's
 // broker, guardrails and saved setups aren't theirs (the server refuses them too), so they aren't shown.
@@ -73,7 +70,7 @@ seg("mine-who", "who", "who");
 seg("mine-days", "days", "days");
 panel.querySelector(".mine-tabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]"); if (!b) return;
-  panel.querySelectorAll(".mine-tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  b.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
   ui.tab = b.dataset.tab;
   load("me");
 });
@@ -549,26 +546,6 @@ menu.querySelector("button").addEventListener("click", async () => {
     A.toast("Setup remembered: APEX will tell you when it comes back");
   } catch (e) { A.toast(e.message); }
 });
-
-// ---------------------------------------------------------------- news in plain words
-async function loadNews() {
-  const r = await A.api("/api/news/plain").catch((e) => ({ events: [], error: e.message }));
-  if (!r.events.length) { $("news-body").innerHTML = empty(CAL, r.error ? "News didn't load" : "A quiet week", esc(r.error || "No big reports in the next 7 days.")); return; }
-  const days = {};
-  for (const e of r.events) (days[new Date(e.time).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })] ??= []).push(e);
-  const left = (m) => (m < 0 ? "done" : m < 60 ? `in ${m} min` : m < 1440 ? `in ${Math.round(m / 60)} h` : "");
-  const today = new Date().toDateString(), big = r.events.filter((e) => e.impact === "High");
-  const now = big.filter((e) => new Date(e.time).toDateString() === today).length, next = big.find((e) => e.minutes >= 0);
-  const wait = (m) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor((m % 1440) / 60)} h`);
-  const mood = now > 2 ? ["Busy day", "Prices can jump around the reports."] : now ? ["Some news today", "Mind the minutes around it."] : ["Calm day", "No big reports today."];
-  $("news-body").innerHTML = `<section class="mine-day"><div><i class="mine-level l${Math.min(3, now + 1)}"><u></u><u></u><u></u></i><b>${mood[0]}</b><span class="muted">${now ? `${now} big report${now > 1 ? "s" : ""}. ` : ""}${mood[1]}</span></div>
-    ${next ? `<div>Next big report ${flagIcon(next.currency)}<b>${esc(next.title)}</b><b>in ${wait(next.minutes)}</b></div>` : ""}</section>` + Object.entries(days).map(([day, list]) => `<h3>${esc(day)}</h3>${list.map((e) => `
-    <div class="mine-news ${e.done ? "done" : ""} ${e.impact === "High" ? "high" : ""}">
-      <div class="mine-news-head"><span class="cur">${flagIcon(e.currency)}${esc(e.currency)}</span><b>${esc(e.title)}${e.impact === "High" ? '<em>Big</em>' : ""}</b>
-        <small class="muted">${new Date(e.time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${left(e.minutes) && ` · ${left(e.minutes)}`}</small></div>
-      <p>${esc(e.what)} <span class="muted">${esc(e.move)}</span></p>
-    </div>`).join("")}`).join("");
-}
 
 // Show a closed trade on the chart: switch to its market and frame the time it was open.
 function showTrade(symbol, open, close) {

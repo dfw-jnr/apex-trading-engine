@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pandas as pd
 
-from apex import mytrades, plainnews, setupmemory
+from apex import headlines, mytrades, plainnews, setupmemory
 from apex.api import create_app
 from apex.config import Settings
 from apex.data import generate_sample
@@ -142,7 +142,7 @@ def test_a_setup_matches_itself_and_not_its_opposite():
     assert not np.isnan(setupmemory.likeness(feats, setupmemory.fingerprint(df, eng)[1], scale))
 
 
-def test_endpoints_work_without_a_broker(tmp_path):
+def test_endpoints_work_without_a_broker(tmp_path, monkeypatch):
     c = create_app(Settings(data_dir=str(tmp_path))).test_client()
     assert c.get("/api/my/results?who=bot").status_code == 200
     r = c.get("/api/my/results?who=you").get_json()
@@ -164,4 +164,7 @@ def test_endpoints_work_without_a_broker(tmp_path):
     )
     assert c.post("/api/my/checklist", json={"items": ["A", " ", "B"]}).get_json()["items"] == ["A", "B"]
     assert "events" in c.get("/api/news/plain").get_json()
+    monkeypatch.setattr(headlines.HEADLINES, "feeds", [])
+    assert c.get("/api/news/headlines").get_json()["stories"] == []
+    assert {"events", "currencies", "symbols"} <= set(c.get("/api/news/week").get_json())
     assert c.get("/api/my/report?who=bot").status_code == 200

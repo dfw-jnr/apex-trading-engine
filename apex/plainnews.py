@@ -112,6 +112,18 @@ def explain(title: str) -> dict:
     }
 
 
+def week(events: list[dict], now: pd.Timestamp) -> list[dict]:
+    """Every report and bank holiday on this week's calendar, past ones too, for the News page."""
+    known = [k for k, _, _ in PLAIN]
+    out = []
+    for e in events:
+        title = e["title"]
+        plain = explain(title) if any(k in title.lower() for k in known) else {"what": "", "move": ""}
+        out.append({"title": title, "currency": e["currency"], "impact": e["impact"], "time": e["time"].isoformat(),
+                    "forecast": e.get("forecast", ""), "previous": e.get("previous", ""), **plain})  # fmt: skip
+    return sorted(out, key=lambda x: x["time"])
+
+
 def calendar(
     events: list[dict], now: pd.Timestamp, days: float = 7, impacts=("High", "Medium")
 ) -> list[dict]:

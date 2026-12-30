@@ -342,7 +342,14 @@ class PropWatch:
             live.prop_guard = self.guard
 
     def save(self) -> None:
-        save_text(self.path, json.dumps(self.state, indent=1))
+        # Checked every few seconds; the file sits in OneDrive, which uploads every write. Write when something
+        # other than the "last trade" clock changed, or at least every two minutes.
+        text = json.dumps(self.state, indent=1)
+        same = json.dumps({k: v for k, v in self.state.items() if k != "last_trade"}, sort_keys=True)
+        if same == getattr(self, "_same", None) and time.time() - getattr(self, "_wrote", 0) < 120:
+            return
+        save_text(self.path, text)
+        self._same, self._wrote = same, time.time()
 
     def _account(self) -> dict | None:
         return self.live.prop_account() if self.live is not None else None

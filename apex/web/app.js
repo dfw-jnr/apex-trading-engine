@@ -1,4 +1,4 @@
-import { initDrawing } from "/static/draw.js?v=20261231q";
+import { initDrawing } from "/static/draw.js?v=20261231w";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
@@ -1764,8 +1764,10 @@ function drawBoxes() {
     const y = yOf(x.price);
     if (y != null) html.push(`<div class="palert" style="top:${y}px;width:${W}px"><span>🔔 ${f(x.price)}${x.note ? ` · ${escapeHtml(x.note)}` : ""}</span></div>`);
   }
-  boxLayer.innerHTML = html.join("");
-  boxTint.innerHTML = tints.join("");
+  // Rebuilt four times a second: only touch the page when something on it moved.
+  const out = html.join(""), tint = tints.join("");
+  if (out !== boxLayer._html) { boxLayer.innerHTML = out; boxLayer._html = out; }
+  if (tint !== boxTint._html) { boxTint.innerHTML = tint; boxTint._html = tint; }
 }
 // Dragging a backtest trade's stop or target: the price follows the pointer, on the right side of the entry only.
 let btDrag = null;
@@ -2990,7 +2992,7 @@ function watchElsewhere() {
     try { s = await api("/api/prop"); } catch { return; }
     if (!s?.connected) { prop = null; return; }
     if (prop) {
-      if (s.algo === false && prop.algo !== false) note("warn", "Algo Trading is off", "In the challenge MetaTrader: APEX can't close trades or copy. Turn it on (the toolbar button goes green).", { action: openChallenge, tag: "prop-algo" });
+      if (s.algo && !prop.algo) note("warn", "Algo Trading is off", typeof s.algo === "string" ? s.algo : "In the challenge MetaTrader: APEX can't close trades or copy.", { action: openChallenge, tag: "prop-algo" });
       if (s.result && s.result !== prop.result) note(s.result === "passed" ? "tp" : "warn", `Challenge ${s.result}`, s.why || "", { action: openChallenge, tag: "prop-result" });
       for (const [k, label] of [["daily", "daily loss limit"], ["max", "maximum loss limit"]]) {
         const p = s[k]?.pct ?? 0, q = prop[k]?.pct ?? 0;

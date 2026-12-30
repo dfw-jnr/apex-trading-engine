@@ -477,8 +477,9 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const fmtSize = (v, p) => { const n = decimals(p); return Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: n, maximumFractionDigits: n }); };
   // A small tag with one or two lines of text, kept inside the chart.
   const pen = document.createElement("canvas").getContext("2d");
+  let pillFont = null; // read once per drawing pass: getComputedStyle on every tag made each pass slow
   const pill = (x, y, lines, cls, parent, W, H, color, ink) => {
-    pen.font = `600 11px ${getComputedStyle(chartEl).fontFamily}`;
+    pen.font = pillFont ??= `600 11px ${getComputedStyle(chartEl).fontFamily}`;
     const w = Math.max(...lines.map((t) => pen.measureText(t).width)) + 16, h = 6 + 14 * lines.length;
     x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(h / 2 + 2, Math.min(H - h / 2 - 2, y));
     const p = el("g", { class: `pill ${cls}` }, parent);
@@ -734,7 +735,16 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const solid = (c) => { const x = c.trim(); if (/^#/.test(x)) return x; pen.fillStyle = "#787b86"; pen.fillStyle = getComputedStyle(Object.assign(probe, { style: `color:${x}` })).color; return pen.fillStyle; };
   const probe = wrap.appendChild(Object.assign(document.createElement("i"), { hidden: true }));
   const here = (d) => (!d.tf || d.tf === minutes()) && (!d.tfs || d.tfs.includes(minutes()));
+  // What the drawings depend on: the visible range, the price scale, the newest candle and the drawings
+  // themselves. The 4-times-a-second check redraws only when one of them changed.
+  let drawnKey = "";
+  const viewKey = () => {
+    const r = ts.getVisibleLogicalRange(), b = bars(), n = b[b.length - 1] || {}, p = n.close || 1;
+    return [r?.from, r?.to, ts.width(), chart.panes()[0]?.getHeight(), yOf(p), yOf(p * 1.01), b.length, n.time, n.close, n.high, n.low,
+      drawings.length, selected?.id, !!draft, opts.hide, minutes(), symbol(), document.documentElement.dataset.theme, fibOpen?.id].join("|");
+  };
   function render() {
+    drawnKey = viewKey(); pillFont = null;
     if (selected && !here(selected)) selected = null;
     if (fibOpen && !drawings.includes(fibOpen)) closeSettings(true); // deleted, undone or another market
     axisTags();
@@ -908,7 +918,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
 
   ts.subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(render));
   new ResizeObserver(() => requestAnimationFrame(render)).observe(chartEl);
-  setInterval(() => { if (!document.hidden && !drag && !(draft && draft.type === "brush")) render(); }, 250);
+  setInterval(() => { if (!document.hidden && !drag && !(draft && draft.type === "brush") && viewKey() !== drawnKey) render(); }, 250);
   renderBar();
   setTool("cursor");
   return { load, render, undo };

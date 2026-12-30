@@ -214,7 +214,12 @@ class PropWatch:
             rule["name"] = custom.get("name") or rule["name"]
         with self._lock:
             m = self._attach()
-            info = m.account_info()
+            try:
+                info = m.account_info()
+            except Exception:
+                with contextlib.suppress(Exception):
+                    m.close()  # don't leave its helper process running after a failed link
+                raise
             if info is None:
                 with contextlib.suppress(Exception):
                     m.close()

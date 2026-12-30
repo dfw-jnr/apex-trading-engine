@@ -15,6 +15,7 @@ import multiprocessing as mp
 import shutil
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 log = logging.getLogger("apex.mt5remote")
@@ -52,6 +53,28 @@ def make_terminal(folder: Path, source: Path = INSTALLED) -> Path:
     return exe
 
 
+class Rec(SimpleNamespace):
+    """One MetaTrader record (account, position, deal, tick, order result) as plain data.
+
+    MetaTrader's own records are classes made inside its package that can't be pickled, so sending one
+    from the helper process failed ("Can't pickle <class 'AccountInfo'>", 2026-12-30) and the challenge
+    account could not be linked. This keeps the attribute access and _asdict() the callers use."""
+
+    def _asdict(self) -> dict:
+        return dict(vars(self))
+
+
+def plain(value: Any) -> Any:
+    """MetaTrader results as data that crosses a process boundary: records become Rec, recursively."""
+    if hasattr(value, "_asdict"):
+        return Rec(**{k: plain(v) for k, v in value._asdict().items()})
+    if isinstance(value, (tuple, list)):
+        return tuple(plain(v) for v in value)
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    return value  # numbers, text, None and numpy arrays (price history) pickle as they are
+
+
 def _worker(conn, exe: str, login: int, password: str, server: str) -> None:
     import MetaTrader5 as mt5  # type: ignore[import-not-found]
 
@@ -69,7 +92,7 @@ def _worker(conn, exe: str, login: int, password: str, server: str) -> None:
             break
         name, args, kwargs = msg
         try:
-            conn.send(("ok", getattr(mt5, name)(*args, **kwargs), None))
+            conn.send(("ok", plain(getattr(mt5, name)(*args, **kwargs)), None))
         except Exception as e:  # noqa: BLE001
             conn.send(("err", None, repr(e)))
     mt5.shutdown()

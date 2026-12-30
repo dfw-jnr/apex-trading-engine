@@ -40,3 +40,20 @@ def no_network_news(monkeypatch):
     from apex import news
 
     monkeypatch.setattr(news.GUARD, "events", lambda: [])
+
+
+@pytest.fixture(autouse=True)
+def no_real_dotenv(monkeypatch):
+    """The CLI reads .env from the current folder. Run from the live APEX folder, that put the real
+    settings (APEX_DATA_SOURCE=mt5, tokens) into every later test. Tests never read it, and each test's
+    environment changes are undone afterwards."""
+    import os
+
+    from apex import cli
+
+    real = cli.load_dotenv
+    monkeypatch.setattr(cli, "load_dotenv", lambda path=".env": None if path == ".env" else real(path))
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)

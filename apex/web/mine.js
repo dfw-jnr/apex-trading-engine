@@ -528,34 +528,23 @@ window.apexBeforeTrade = async (side) => {
   });
 };
 
-// ---------------------------------------------------------------- right-click a candle: remember this setup
-const chartEl = $("chart");
-const menu = document.createElement("div");
-menu.className = "mine-menu hidden";
-menu.innerHTML = '<button type="button">⌖ Remember this setup</button>';
-document.body.append(menu);
-let pickedTime = null;
-chartEl.addEventListener("contextmenu", (e) => {
-  const rect = chartEl.getBoundingClientRect();
-  const t = A.chart.timeScale().coordinateToTime(e.clientX - rect.left);
-  if (t == null || A.state.replay) return;
-  e.preventDefault();
-  pickedTime = typeof t === "number" ? t : null;
-  menu.style.left = `${Math.min(e.clientX, innerWidth - 220)}px`;
-  menu.style.top = `${e.clientY}px`;
-  menu.classList.remove("hidden");
-});
-document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.classList.add("hidden"); });
-menu.querySelector("button").addEventListener("click", async () => {
-  menu.classList.add("hidden");
-  if (pickedTime == null) return;
-  const name = prompt("A name for this setup (optional):", "") ?? null;
-  if (name === null) return;
-  try {
-    await A.api("/api/setups", { symbol: A.state.symbol, time: pickedTime, name });
-    A.toast("Setup remembered: APEX will tell you when it comes back");
-  } catch (e) { A.toast(e.message); }
-});
+// ---------------------------------------------------------------- remember the setup at a candle (right-click menu)
+A.rememberSetup = (time) => {
+  const symbol = A.state.symbol, d = document.createElement("dialog");
+  d.className = "mine-dialog";
+  d.innerHTML = `<form method="dialog"><h3>Remember this setup</h3><p class="muted">APEX tells you when ${esc(symbol)} looks like this again.</p>
+    <input name="name" maxlength="60" placeholder="A name (optional)" autocomplete="off" />
+    <div class="mine-actions"><button type="button" class="ghost">Cancel</button><button value="yes" class="primary">Remember</button></div></form>`;
+  document.body.append(d);
+  d.querySelector(".ghost").addEventListener("click", () => d.close("no"));
+  d.addEventListener("close", async () => {
+    const name = d.querySelector("input").value.trim();
+    d.remove();
+    if (d.returnValue !== "yes") return;
+    try { await A.api("/api/setups", { symbol, time, name }); A.toast("Setup remembered: APEX will tell you when it comes back"); } catch (e) { A.toast(e.message); }
+  });
+  d.showModal();
+};
 
 // Show a closed trade on the chart: switch to its market and frame the time it was open.
 function showTrade(symbol, open, close) {

@@ -1,3 +1,5 @@
+<img src="apex/web/icon-192.png" width="72" alt="APEX logo">
+
 # APEX: multi-timeframe trading engine and signal terminal
 
 [![CI](https://github.com/dfw-jnr/apex-trading-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/dfw-jnr/apex-trading-engine/actions/workflows/ci.yml)

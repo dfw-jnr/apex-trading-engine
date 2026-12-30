@@ -215,4 +215,3 @@ def test_bad_settings_are_refused(tmp_path):
         w.settings(safety_pct="x")
     w.settings(safety_pct=10)
     assert w.state["safety_pct"] == 30 and w.state["auto_close"] is False
-

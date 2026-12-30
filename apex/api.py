@@ -35,7 +35,14 @@ from apex.odds import Odds
 from apex.overview import Watchlist, dollar_and_gold
 from apex.practice import PracticeBook, account_id
 from apex.profiles import filter_signals, risk_for
-from apex.providers import VIEW_INTERVALS, MarketData, ProviderError, typical_spread, watch_only
+from apex.providers import (
+    VIEW_INTERVALS,
+    MarketData,
+    ProviderError,
+    practice_only,
+    typical_spread,
+    watch_only,
+)
 from apex.regime import describe as describe_regime
 from apex.risk import LossProtection, PositionSizer
 from apex.signals import VOTES, SignalEngine
@@ -422,7 +429,9 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                 ai=ai_analyst.enabled(),
             ),
         }
-        if watch_only(symbol):  # the analysts' view only: no trade plan to accept
+        if watch_only(symbol) and not practice_only(
+            symbol
+        ):  # the analysts' view only: no trade plan to accept
             out.pop("plan", None)
         return out
 
@@ -492,7 +501,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.post("/api/risk/size")
     def risk_size():
         body = request.get_json(silent=True) or {}
-        _no_trading(body.get("symbol"))
+        if not practice_only(str(body.get("symbol") or "")):  # a size is all the practice account needs
+            _no_trading(body.get("symbol"))
         equity, entry, stop = float(body["equity"]), float(body["entry"]), float(body["stop"])
         if body.get("symbol"):
             pct = min(

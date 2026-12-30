@@ -44,6 +44,7 @@ class Instrument:
     category: str  # Forex | Commodities | Indices | Crypto | Stocks
     tickers: dict[str, str] = field(default_factory=dict)  # source -> ticker
     watch_only: bool = False  # analysed and charted, but never traded (no orders, bot, copying or Telegram)
+    practice: bool = False  # watch_only, except that you can trade it by hand on the practice account
 
 
 def _fx(pair: str, name: str) -> Instrument:
@@ -100,7 +101,14 @@ CATALOGUE: dict[str, Instrument] = {
         Instrument("SPX500", "S&P 500", "Indices", {"mt5": "SPX500", "yahoo": "ES=F"}),
         Instrument("GER40", "DAX 40", "Indices", {"mt5": "GER40", "yahoo": "^GDAXI"}),
         Instrument("DXY", "US Dollar Index", "Indices", {"mt5": "DXY", "yahoo": "DX-Y.NYB"}, watch_only=True),
-        Instrument("CRASH1000", "Crash 1000 (Deriv)", "Indices", {"deriv": "CRASH1000"}, watch_only=True),
+        Instrument(
+            "CRASH1000",
+            "Crash 1000 (Deriv)",
+            "Indices",
+            {"deriv": "CRASH1000"},
+            watch_only=True,
+            practice=True,
+        ),
         _crypto("BTC", "Bitcoin"),
         _crypto("ETH", "Ethereum"),
         _crypto("SOL", "Solana"),
@@ -118,6 +126,12 @@ def watch_only(symbol: str) -> bool:
     """A market that is only there to watch (the dollar index): its analysis shows, nothing trades it."""
     inst = CATALOGUE.get(symbol.strip().upper())
     return inst is not None and inst.watch_only
+
+
+def practice_only(symbol: str) -> bool:
+    """A market with practice trades by hand and nothing else: no orders, bot, copying or Telegram."""
+    inst = CATALOGUE.get(symbol.strip().upper())
+    return inst is not None and inst.practice
 
 
 # Notes shown in the UI so nobody mistakes a proxy for the exact instrument.
@@ -406,7 +420,7 @@ def _to_utc(df: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
 
 
 # Typical spreads at a retail broker in calm hours, in price units (used when the feed has no bid/ask).
-TYPICAL_SPREAD = {"DXY": 0.02, "XAUUSD": 0.20, "XAGUSD": 0.025, "NAS100": 1.5, "US30": 2.5, "SPX500": 0.5, "GER40": 1.5,
+TYPICAL_SPREAD = {"DXY": 0.02, "CRASH1000": 0.06, "XAUUSD": 0.20, "XAGUSD": 0.025, "NAS100": 1.5, "US30": 2.5, "SPX500": 0.5, "GER40": 1.5,
                   "UK100": 1.2, "JP225": 8.0, "USOIL": 0.03, "UKOIL": 0.03, "NATGAS": 0.004, "BTCUSD": 15.0,
                   "ETHUSD": 1.5}  # fmt: skip
 
@@ -599,5 +613,6 @@ class MarketData:
         return [
             {"symbol": i.symbol, "name": i.name, "category": i.category}
             | ({"watch_only": True} if i.watch_only else {})
+            | ({"practice": True} if i.practice else {})
             for i in CATALOGUE.values()
         ]

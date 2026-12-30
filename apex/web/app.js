@@ -886,7 +886,7 @@ const watchOnly = new Set();
 async function loadDollarGold() {
   const symbol = state.symbol, box = $("dollar-box");
   if (symbol === "CRASH1000") {
-    box.innerHTML = '<div><small>About Crash 1000</small>A computer at Deriv makes this price: it climbs in small steps and drops suddenly, on average once every 1,000 ticks. No news or buyers move it, so the signal and odds here can\'t tell when the next drop comes.<br><span class="muted">It is for watching only: APEX places no trades on it.</span></div>';
+    box.innerHTML = '<div><small>About Crash 1000</small>A computer at Deriv makes this price: it climbs in small steps and drops suddenly, on average once every 1,000 ticks. No news or buyers move it, so the signal and odds here can\'t tell when the next drop comes.<br><span class="muted">Buy and Sell here use practice money only: no bot, no Telegram and no real account. A real drop can jump past your stop and lose more than practice shows.</span></div>';
     return;
   }
   if (!["XAUUSD", "DXY"].includes(symbol)) { box.innerHTML = ""; return; }
@@ -2426,7 +2426,7 @@ $("map-now").addEventListener("click", async () => {
     });
   }
   const { symbols } = await symbolsSoon;
-  for (const s of symbols) if (s.watch_only) watchOnly.add(s.symbol);
+  for (const s of symbols) if (s.watch_only && !s.practice) watchOnly.add(s.symbol);
   const groups = {};
   for (const s of symbols) (groups[s.category] ??= []).push(s);
   $("symbol").innerHTML = Object.entries(groups).map(([cat, list]) =>

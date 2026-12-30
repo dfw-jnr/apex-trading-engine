@@ -32,10 +32,21 @@ def test_only_dxy_and_stocks_are_watch_only(app):
         ("/api/orders", {"side": "BUY", "volume": 1, "price": 100}),
     ],
 )
-@pytest.mark.parametrize("name", ["DXY", "dxy", "AAPL", "CRASH1000"])
+@pytest.mark.parametrize("name", ["DXY", "dxy", "AAPL"])
 def test_the_server_refuses_to_trade_it(app, path, body, name):
     r = app.test_client().post(path, json={"symbol": name, **body})
     assert r.status_code == 400 and "watching only" in r.json["error"]
+
+
+def test_crash_1000_takes_practice_trades_only(app, monkeypatch):
+    client = app.test_client()
+    size = {"symbol": "CRASH1000", "equity": 10000, "entry": 5450, "stop": 5440, "risk_pct": 1}
+    assert client.post("/api/risk/size", json=size).json["lots"] == 10
+    r = client.post("/api/orders", json={"symbol": "CRASH1000", "side": "BUY", "volume": 1, "price": 5450})
+    assert r.status_code == 400 and "watching only" in r.json["error"]
+    assert client.post("/api/bot", json={"symbols": ["XAUUSD", "CRASH1000"]}).status_code == 400
+    monkeypatch.setenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,CRASH1000")
+    assert TelegramSignals.symbols.fget(None) == ["XAUUSD"]
 
 
 def test_bots_leave_it_out(app, monkeypatch):

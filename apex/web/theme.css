@@ -807,3 +807,8 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
   .nw-mk .nw-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 12px; } .nw-mk .s { display: none; } .nw-mk .n:last-child { grid-column: 1 / -1; grid-row: 2; text-align: left; padding-left: 31px; } .nw-mk .n:last-child:not(:has(button)) { display: none; }
   .nw-story { grid-template-columns: 96px minmax(0, 1fr); gap: 12px; } .nw-story img { width: 96px; height: 72px; } .nw-story a { font-size: 15.5px; } .nw-story p { display: none; } .nw-story footer { margin-top: 7px; } .nw-lead-story a { font-size: 21px; }
 }
+
+/* Algo Trading off in the challenge MetaTrader */
+.prop-closefail td { color: var(--bad); font-size: 12.5px; padding-top: 0; }
+#prop-strip.algo-off { border-color: color-mix(in srgb, var(--bad) 60%, transparent); }
+#prop-strip .neg { color: var(--bad); }

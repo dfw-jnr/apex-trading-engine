@@ -117,10 +117,10 @@ class Broker(FakeMT5):
         return NS(retcode=10009, order=55, price=req.get("price"))
 
 
-def linked(tmp_path, fake):
+def linked(tmp_path, fake, notify=None):
     live = LiveAccount(tmp_path / "live.json", mt5=NS(initialize=lambda: False), terminal=lambda a: fake,
                        secrets=tmp_path / "s.json")  # fmt: skip
-    w = PropWatch(tmp_path, connect=lambda: fake, live=live)
+    w = PropWatch(tmp_path, connect=lambda: fake, live=live, notify=notify)
     w.setup("ftmo-2step", 100_000)
     return live, w, live.prop_account()
 
@@ -381,3 +381,55 @@ def test_market_closed_and_terminal_gone_during_a_breach(tmp_path):
     fake.account_info = lambda: None  # MetaTrader closed or signed out
     w.tick(now=T0 + 2)  # no crash; nothing more is done
     assert w.status(now=T0 + 4)["connected"] is False
+
+
+def test_algo_trading_off_warns_once_and_sends_nothing(tmp_path):
+    from apex.propwatch import ALGO_OFF
+
+    fake = Broker()
+    fake.algo = False
+    fake.terminal_info = lambda: NS(trade_allowed=fake.algo, connected=True)
+    sent = []
+    live, w, a = linked(tmp_path, fake, sent.append)
+    assert sum(ALGO_OFF in m for m in sent) == 1  # seen when linking: the phone is told once
+    assert w.status(now=T0)["algo"] == ALGO_OFF and sum(ALGO_OFF in m for m in sent) == 1
+    with pytest.raises(RuntimeError, match="Algo Trading"):
+        w.set_copy(True)  # no copying while MetaTrader refuses every order
+    fake.pos = (NS(ticket=7, symbol="XAUUSD", type=0, volume=1.0, price_open=3000.0, price_current=2900.0,
+                   sl=0.0, tp=0.0, profit=-6_000.0, swap=0.0),)  # fmt: skip
+    fake.equity = 94_000.0  # the daily limit is broken
+    for k in range(10):
+        w.tick(now=T0 + 2 + 2 * k)
+    assert w.state["result"] == "failed" and fake.sent == []  # nothing sent to a MetaTrader that refuses all
+    assert len(w.state["enforced"]) == 1 and ALGO_OFF in w.state["enforced"][0]["failed"][0]
+    st = w.status(now=T0 + 30)
+    assert st["positions"][0]["close_error"] == ALGO_OFF and sum(ALGO_OFF in m for m in sent) == 1
+    fake.algo = True  # the owner turns it on: closed at the next look
+    assert w.status(now=T0 + 31)["algo"] is None
+    w.tick(now=T0 + 32)
+    assert fake.sent and fake.sent[-1]["position"] == 7 and fake.pos == ()
+    w.set_copy(True)  # and copying may be switched on again
+
+
+def test_failing_closes_back_off_and_say_why_once(tmp_path):
+    fake = Broker()
+    fake.order_send = lambda req: fake.sent.append(req)  # MetaTrader gives nothing back
+    fake.last_error = lambda: (-2, "Invalid arguments")
+    sent = []
+    w = PropWatch(tmp_path, notify=sent.append, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    fake.pos = (NS(ticket=7, symbol="XAUUSD", type=0, volume=1.0, price_open=3000.0, price_current=2900.0,
+                   sl=0.0, tp=0.0, profit=-6_000.0, swap=0.0),)  # fmt: skip
+    fake.equity = 94_000.0
+    w.tick(now=T0)
+    tries = len(fake.sent)
+    assert tries and "Invalid arguments (-2)" in w.state["enforced"][-1]["failed"][0]
+    for k in range(1, 5):
+        w.tick(now=T0 + 2 * k)  # inside the 10 seconds: MetaTrader isn't asked again
+    assert len(fake.sent) == tries
+    w.tick(now=T0 + 11)  # asked again, the same answer: not said again
+    assert len(fake.sent) == 2 * tries and len(w.state["enforced"]) == 1
+    assert sum("Could not close" in m for m in sent) == 1
+    assert w.status(now=T0 + 12)["positions"][0]["close_error"].startswith(
+        "MetaTrader said Invalid arguments"
+    )

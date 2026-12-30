@@ -159,15 +159,16 @@ def as_dict(info) -> dict:
     return dict(info) if isinstance(info, dict) else dict(vars(info))
 
 
-def open_trades(positions) -> list[dict]:
-    """The open trades for the page."""
-    out = []
+def open_trades(positions, why: dict | None = None) -> list[dict]:
+    """The open trades for the page, with why APEX couldn't close one where it tried."""
+    out, why = [], why or {}
     for p in positions or ():
         try:
             out.append({"ticket": p.ticket, "symbol": p.symbol, "side": "BUY" if int(p.type) == 0 else "SELL",
                         "lots": p.volume, "open": p.price_open, "now": p.price_current,
                         "sl": getattr(p, "sl", 0) or None, "tp": getattr(p, "tp", 0) or None,
-                        "pnl": round(float(p.profit) + float(getattr(p, "swap", 0) or 0), 2)})  # fmt: skip
+                        "pnl": round(float(p.profit) + float(getattr(p, "swap", 0) or 0), 2),
+                        "close_error": why.get(p.ticket)})  # fmt: skip
         except (AttributeError, TypeError, ValueError):
             continue
     return out
@@ -200,6 +201,39 @@ def fillings(mt5, symbol: str) -> list[int]:
     return order
 
 
+ALGO_OFF = "Algo Trading is off in the challenge MetaTrader: APEX can't close trades or copy. Turn it on (toolbar button goes green)."
+RETRY_CLOSE = 10  # seconds between tries to close while closing keeps failing
+
+
+def algo_off(mt5, info=None) -> str | None:
+    """Why MetaTrader won't take APEX's orders, or None. Its Algo Trading button (terminal) and the account's
+    own "expert advisors may trade" flag both have to be on; a fake or old terminal without them counts as on."""
+    try:
+        term = mt5.terminal_info() if hasattr(mt5, "terminal_info") else None
+    except Exception:  # noqa: BLE001
+        term = None
+    if term is not None and getattr(term, "trade_allowed", True) is False:
+        return ALGO_OFF
+    if info is None:
+        try:
+            info = mt5.account_info()
+        except Exception:  # noqa: BLE001
+            info = None
+    expert = info.get("trade_expert", True) if isinstance(info, dict) else getattr(info, "trade_expert", True)
+    if expert is False:
+        return "This account doesn't let expert advisors trade, so APEX can't close trades or copy."
+    return None
+
+
+def _no_answer(mt5) -> str:
+    """MetaTrader's own reason when order_send returned nothing."""
+    try:
+        code, text = mt5.last_error()
+        return f"MetaTrader said {text} ({code})"
+    except Exception:  # noqa: BLE001
+        return "MetaTrader gave no answer"
+
+
 def close_all(mt5, positions, why: str = "APEX: challenge rule", rounds: int = 3) -> tuple[int, list[str]]:
     """Close every open trade at the market. Returns how many closed and what could not be closed."""
     done, failed = 0, []
@@ -221,14 +255,13 @@ def close_all(mt5, positions, why: str = "APEX: challenge rule", rounds: int = 3
                 if r is not None and r.retcode == mt5.TRADE_RETCODE_DONE:
                     ok = True
                     break
-                last = f"{getattr(r, 'retcode', None)} {getattr(r, 'comment', '')}".strip()
+                last = _no_answer(mt5) if r is None else f"{r.retcode} {getattr(r, 'comment', '')}".strip()
             if ok:
                 done += 1
                 break
             time.sleep(0.2)
         else:
             failed.append(f"{p.symbol} #{p.ticket}: {last}")
-            log.warning("prop: could not close %s #%s: %s", p.symbol, p.ticket, last)
     return done, failed
 
 
@@ -296,6 +329,8 @@ class PropWatch:
         self.news = news  # () -> high-impact events, for a challenge that forbids news trading
         self._mt5 = None
         self._said: set[str] = set()  # warnings already sent this try
+        self._next_close = 0.0  # while closing keeps failing: not before this time
+        self._close_why: dict[int, str] = {}  # ticket -> why it couldn't be closed, for the page
         self._lock = threading.RLock()
         self.state: dict[str, Any] = {}
         if self.path.exists():
@@ -367,6 +402,7 @@ class PropWatch:
                           "safety_pct": GUARD_PCT, "enforce": True, "curve": [], "results": {},
                           "started": time.time(), "last_trade": time.time()}  # fmt: skip
             self._said = set()
+            self._algo(m, info)
             self.save()
         return self.state
 
@@ -390,6 +426,11 @@ class PropWatch:
             raise RuntimeError(
                 "The bot copies only onto a demo challenge account, and this one isn't a demo."
             )
+        if on:
+            with self._lock:
+                off = algo_off(self._terminal())
+            if off:
+                raise RuntimeError(off)
         self.live.configure(login=a["login"], copy=bool(on))
 
     def open_terminal(self) -> str:
@@ -489,7 +530,7 @@ class PropWatch:
                     "why": s.get("why"), "safety_pct": s.get("safety_pct", GUARD_PCT),
                     "enforce": bool(s.get("enforce", True)), "enforced": s.get("enforced", []),
                     "rules": self.rules(st, now), "leverage": info.get("leverage"), "base": s.get("base"),
-                    "positions": open_trades(positions),
+                    "positions": open_trades(positions, self._close_why), "algo": self._algo(mt5, info),
                     "open_pnl": round(float(info["equity"]) - float(info["balance"]), 2),
                     "profit_open": round(float(info["equity"]) - float(s.get("base", s["start_balance"])), 2),
                     "curve": s.get("curve", [])[-400:],
@@ -623,7 +664,7 @@ class PropWatch:
                     "phase": s.get("phase", 1), "funded": s.get("phase", 1) > len(phases),
                     "open_pnl": round(float(info.equity) - float(info.balance), 2),
                     "profit_open": round(float(info.equity) - float(s.get("base", s["start_balance"])), 2),
-                    "positions": open_trades(positions),
+                    "positions": open_trades(positions, self._close_why), "algo": self._algo(mt5, info),
                     "resets_in": next_reset(now, s.get("tz", RESET_TZ)) - now}  # fmt: skip
 
     def _enforce(self, st: dict, info: dict, positions, now: float, mt5) -> None:
@@ -657,18 +698,59 @@ class PropWatch:
                     f"Challenge account: {why}, but this isn't the linked demo account, so APEX closed nothing."
                 )
             return
+        if now < self._next_close:
+            return  # the last try failed: wait a little rather than ask MetaTrader every 2 seconds
+        off = self._algo(mt5, info)
+        if off:  # MetaTrader would refuse every order: don't send any, say why once
+            self._close_why = {p.ticket: off for p in positions}
+            self._next_close = now + RETRY_CLOSE
+            if "closefail:" + off not in self._said:
+                self._said.add("closefail:" + off)
+                log.warning("prop: %s, but couldn't close %d trade(s): %s", why, len(positions), off)
+                self._record(now, why, 0, 0, [f"{p.symbol} #{p.ticket}: {off}" for p in positions])
+            return
         closed, failed = close_all(mt5, positions, "APEX challenge rule")
         cancelled = cancel_orders(mt5, orders)
+        self._close_why = {}
+        for f in failed:
+            head, _, reason = f.partition(": ")
+            with contextlib.suppress(ValueError):
+                self._close_why[int(head.rsplit("#", 1)[1])] = reason
+        self._next_close = now + RETRY_CLOSE if failed else 0.0
+        reasons = sorted({f.partition(": ")[2] for f in failed})
+        key = "closefail:" + "|".join(reasons)
+        if failed and key in self._said and not closed and not cancelled:
+            return  # the same failure again: said already
+        if failed:
+            self._said.add(key)
+            log.warning("prop: %s; couldn't close %s", why, "; ".join(failed))
         text = f"Challenge account: {why}. Closed {closed} trade(s)" + (
             f", cancelled {cancelled} order(s)" if cancelled else ""
         )
         if failed:
             text += f". Could not close: {'; '.join(failed)}"
         self.notify(text + ".")
+        self._record(now, why, closed, cancelled, failed)
+
+    def _record(self, now: float, why: str, closed: int, cancelled: int, failed: list[str]) -> None:
+        s = self.state
         s.setdefault("enforced", []).append({"at": int(now), "why": why, "closed": closed, "cancelled": cancelled,
                                              "failed": failed})  # fmt: skip
         del s["enforced"][:-50]
         self.save()
+
+    def _algo(self, mt5, info=None) -> str | None:
+        """Is MetaTrader taking APEX's orders? Warns the phone once each time it stops (not the Telegram group)."""
+        off = algo_off(mt5, info)
+        if off and "algo" not in self._said:
+            self._said.add("algo")
+            self.notify(f"Challenge account: {off}")
+        elif (
+            not off and "algo" in self._said
+        ):  # back on: warn again next time, and try to close straight away
+            self._said = {k for k in self._said if k != "algo" and not k.startswith("closefail:")}
+            self._next_close, self._close_why = 0.0, {}
+        return off
 
     def rules(self, st: dict, now: float) -> list[dict]:
         """Each rule of the challenge with its live state, for the page: ok, warn, bad or info."""

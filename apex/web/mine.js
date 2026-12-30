@@ -330,9 +330,11 @@ const propLeft = (s) => {
   return `<div class="prop-banner"><b>Target reached${days ? `, ${many(days, "more trading day")} to go` : ""}</b><span>${todo.join(" ")} You are ${A.fmt(keep, 2)} above the target: stay there to pass.</span></div>`;
 };
 const propDailyLine = (s) => { const h = Math.floor(s.resets_in / 3600), m = Math.floor((s.resets_in % 3600) / 60); return `of ${A.fmt(s.daily.limit, 0)}. New day in ${h} h ${m} min`; };
+// Red, on the Challenge page and the chart strip, while MetaTrader won't take APEX's orders.
+const propAlgo = (s) => (s.algo ? `<div class="prop-banner bad prop-algo"><b>APEX can't trade here</b><span>${esc(s.algo)}</span></div>` : "");
 const propEquityLine = (s) => `equity ${A.fmt(s.equity, 2)} · open ${money(s.open_pnl ?? 0)}`;
 const propTrades = (list) => (list && list.length
-  ? `<table class="prop-days"><tr><th>Market</th><th>Side</th><th>Lots</th><th>SL / TP</th><th>Now</th></tr>${list.map((t) => `<tr><td>${esc(t.symbol)}</td><td>${t.side}</td><td>${t.lots}</td><td>${t.sl ?? "–"} / ${t.tp ?? "–"}</td><td class="${cls(t.pnl)}">${money(t.pnl)}</td></tr>`).join("")}</table>`
+  ? `<table class="prop-days"><tr><th>Market</th><th>Side</th><th>Lots</th><th>SL / TP</th><th>Now</th></tr>${list.map((t) => `<tr><td>${esc(t.symbol)}</td><td>${t.side}</td><td>${t.lots}</td><td>${t.sl ?? "–"} / ${t.tp ?? "–"}</td><td class="${cls(t.pnl)}">${money(t.pnl)}</td></tr>${t.close_error ? `<tr class="prop-closefail"><td colspan="5">Couldn't close: ${esc(t.close_error)}</td></tr>` : ""}`).join("")}</table>`
   : '<p class="muted">No open trades.</p>');
 
 // While the challenge page is open and visible, the moving numbers update every 2 seconds, in place: the scroll,
@@ -355,7 +357,7 @@ function propLive(box, first) {
       set('[data-card="daily"] b', A.fmt(s.daily.room, 2)); set('[data-card="daily"] span', propDailyLine(s)); bar("daily", s.daily.pct, heat(s.daily));
       set('[data-card="max"] b', A.fmt(s.max.room, 2)); bar("max", s.max.pct, heat(s.max));
       set('[data-live="room"]', A.fmt(s.room, 2)); set('[data-live="left"]', propLeft(s));
-      set('[data-live="equity"]', propEquityLine(s)); set('[data-live="trades"]', propTrades(s.positions));
+      set('[data-live="equity"]', propEquityLine(s)); set('[data-live="trades"]', propTrades(s.positions)); set('[data-live="algo"]', propAlgo(s));
       set('[data-rule="Daily loss"]', `${A.fmt(s.daily.used, 2)} of ${A.fmt(s.daily.limit, 2)} used today`);
       set('[data-rule="Profit target"]', `${money(s.profit)} of ${A.fmt(s.target, 2)}, with every trade closed`);
       const fig = box.querySelector(".prop-curve");
@@ -411,7 +413,7 @@ async function showProp() {
         <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span></h3>
         <p class="muted">${esc(s.company || "")} ${esc(String(s.login))}, ${s.demo ? "demo account" : "<b class='prop-bad'>not a demo account</b>"}. ${s.open ? `${s.open} open trade${s.open > 1 ? "s" : ""}.` : "No open trades."}</p></div>
         <ol class="prop-road">${road}</ol></div>
-      ${banner}<div data-live="left">${propLeft(s)}</div>
+      <div data-live="algo">${propAlgo(s)}</div>${banner}<div data-live="left">${propLeft(s)}</div>
       <p class="prop-room ${s.room < s.daily.limit * 0.2 ? "neg" : ""}"><small>Room before a limit</small><b data-live="room">${A.fmt(s.room, 2)}</b></p>
       <p class="prop-enforce ${s.enforce ? "on" : ""}">${s.enforce ? "<b>Enforced like a prop firm on this demo:</b> breaking a rule closes everything and ends the try." : "<b>Watching only:</b> enforcing is switched off, so APEX warns but closes nothing."}</p>
       <div class="prop-cards">
@@ -426,8 +428,8 @@ async function showProp() {
         <section><h4>Your safety stop</h4>
           <p class="muted">Most challenges are lost on one bad day, not by a bad strategy. The bot stops copying for the day once <b>${safe}%</b> of a loss limit would be used, counting the open trades' stops.</p>
           <label class="mine-field">Stop at<span><select id="p-safe">${[50, 60, 70, 80, 90].map((v) => `<option ${v === safe ? "selected" : ""}>${v}</option>`).join("")}</select> % of a limit</span></label>
-          <label class="prop-copy"><input type="checkbox" id="p-copy" ${s.copy ? "checked" : ""} ${s.demo && !s.result ? "" : "disabled"}/>
-            <span><b>Bot copies its trades here</b><small class="muted">${s.demo ? "At most 1% risk a trade, never more than your safety stop leaves." : "Only a demo account can be copied onto."}</small></span></label>
+          <label class="prop-copy"><input type="checkbox" id="p-copy" ${s.copy ? "checked" : ""} ${s.demo && !s.result && (s.copy || !s.algo) ? "" : "disabled"}/>
+            <span><b>Bot copies its trades here</b><small class="muted">${!s.demo ? "Only a demo account can be copied onto." : s.algo ? "Turn on Algo Trading in its MetaTrader first." : "At most 1% risk a trade, never more than your safety stop leaves."}</small></span></label>
           <label class="prop-copy warnbox"><input type="checkbox" id="p-enforce" ${s.enforce ? "checked" : ""} ${s.demo ? "" : "disabled"}/>
             <span><b>Enforce the rules like the firm</b><small class="muted">On this demo only. Breaking the daily or max loss closes every open trade, yours too, cancels pending orders and ends the try. While a try is over, anything opened here is closed at once.</small></span></label>
         </section>
@@ -576,7 +578,9 @@ async function propStrip() {
     document.querySelector(".chart-wrap")?.appendChild(el);
   }
   const meter = (pct, bad) => `<u><s class="${bad ? (pct >= 80 ? "hot" : pct >= 50 ? "warm" : "") : ""}" style="width:${Math.max(0, Math.min(100, pct))}%"></s></u>`;
-  el.innerHTML = `<b>${s.result === "passed" ? "Phase passed ✓" : s.result === "failed" ? "Try failed" : s.funded ? "Funded" : `Phase ${s.phase}`}</b>
+  el.classList.toggle("algo-off", !!s.algo);
+  el.title = s.algo || "Open the challenge";
+  el.innerHTML = `${s.algo ? '<b class="neg">Algo Trading off</b>' : ""}<b>${s.result === "passed" ? "Phase passed ✓" : s.result === "failed" ? "Try failed" : s.funded ? "Funded" : `Phase ${s.phase}`}</b>
     <i>Target ${meter(s.target_pct_done, false)}${Math.round(s.target_pct_done)}%</i>
     <i>Day ${meter(s.daily.pct, true)}${A.fmt(s.daily.room, 0)} left</i>
     <i>Max ${meter(s.max.pct, true)}${A.fmt(s.max.room, 0)} left</i>`;

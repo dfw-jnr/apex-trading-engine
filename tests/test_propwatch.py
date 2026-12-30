@@ -462,3 +462,17 @@ def test_the_firm_cannot_change_with_a_trade_open_or_to_an_unknown_one(tmp_path)
     with pytest.raises(ValueError):
         w.change_firm("nope")
     assert w.state["preset"] == "ftmo-2step"
+
+
+def test_changing_firm_after_a_failed_try_is_a_fresh_try(tmp_path):
+    fake = Broker()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    fake.equity = 94_000.0
+    w.tick(now=T0)
+    assert w.state["result"] == "failed"
+    fake.balance = fake.equity = 94_000.0
+    w.change_firm("ftmo-1step")  # not an unlock: a new try counted from the balance now, still enforced
+    assert w.state["result"] is None and w.state["try"] == 2 and w.state["base"] == 94_000.0
+    assert w.state["enforce"] is True
+    assert [t["result"] for t in w.state["tries"]] == ["failed"]

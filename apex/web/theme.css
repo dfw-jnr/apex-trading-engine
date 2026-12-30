@@ -671,3 +671,4 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 #bt-manual label:has(#bt-rules) { display: block; } .bt-trades div:has(> span:nth-child(3)) { gap: 10px; }
 .replay-bar { z-index: 6; } .replay-bar:has(.rb-rules:not(.hidden)) { border-radius: 14px; }
 .mine-cal header p .pos { color: var(--good); } .mine-cal header p .neg { color: var(--bad); }
+.mine-chal-who { display: block; margin: 4px 0 12px; }

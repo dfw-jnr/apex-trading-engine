@@ -610,9 +610,34 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             resp.set_data(json.dumps(doc))
         return resp
 
+    # The owner's important alerts: to their private chat with the Telegram bot (never the group).
+    from apex import telegram as _tg
+    from apex.owner_alerts import OwnerAlerts, telegram_dm
+
+    alerts = OwnerAlerts(
+        Path(settings.data_dir) / "owner_alerts.json",
+        telegram_dm(
+            lambda: os.getenv("APEX_TELEGRAM_TOKEN") or None,
+            lambda: app.config["STATUS_BOT"].owner() if app.config.get("STATUS_BOT") else None,
+            _tg._api,
+        ),
+    )
+    app.config["ALERTS"] = alerts
+
+    @app.route("/api/alerts", methods=["GET", "POST"])
+    def owner_alert_settings():
+        if no := _owner_only():
+            return no
+        if request.method == "POST":
+            alerts.set_telegram(bool((request.get_json(silent=True) or {}).get("telegram")))
+        return {"telegram": alerts.telegram, "ready": bool(os.getenv("APEX_TELEGRAM_TOKEN"))}
+
     practice = PracticeBook(Path(settings.data_dir) / "accounts", _market_meta,
                             owner_topic=os.getenv("APEX_NTFY_TOPIC") or None, owner_email=owner_email)  # fmt: skip
     app.config["PRACTICE"] = practice
+    practice.owner_tell = lambda m: alerts.tell(
+        m, "APEX price alert" if " reached " in m else "APEX practice"
+    )
 
     @app.get("/api/practice")
     def account_get():
@@ -692,8 +717,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         def topic():
             # The owner's notifications use the laptop's topic; everyone else uses the topic they
             # typed in their Account tab.
-            if owner_bot and os.getenv("APEX_NTFY_TOPIC"):
-                return os.getenv("APEX_NTFY_TOPIC")
+            if owner_bot:  # the owner's go to the private Telegram chat; ntfy only when set in .env
+                return os.getenv("APEX_NTFY_TOPIC") or None
             return practice.read_path(practice.folder / f"{account}.json").get("ntfy")
 
         b = AutoBot(fetch=_market_meta, engine=bot_engine, risk=settings.risk, path=path,
@@ -707,6 +732,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                 threading.Thread(target=live.on_bot, args=(event, t), kwargs=kw, daemon=True).start()
 
         b.trial = owner_bot
+        if owner_bot:  # a trade closed (stop loss, take profit...) is worth a private message; the rest isn't
+            b.tell = lambda msg: (
+                ": closed " in msg and alerts.tell(msg, "APEX bot", urgent="stop loss" in msg)
+            )
         b.telegram = owner_bot and bool(os.getenv("APEX_TELEGRAM_TOKEN"))
         b.mirror = mirror
         b.mirror_open_trades()

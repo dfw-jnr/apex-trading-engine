@@ -73,6 +73,9 @@ class AutoBot:
         self.fx = fx  # apex.money.Fx: dollars per price unit on non-dollar markets
         self.trial = False  # the owner's bot also runs the practice trials (TRIALS)
         self.telegram = False  # the Telegram signals follow this bot's markets (the owner's bot)
+        self.tell = (
+            None  # the owner's bot: (message) -> sends the important ones privately (apex.owner_alerts)
+        )
         self.quote = quote  # symbol -> {"bid", "ask"}: entries pay the spread like a real account
         self.lock = threading.RLock()
         self.state = self._load()
@@ -117,6 +120,11 @@ class AutoBot:
         return self.notify_topic() if callable(self.notify_topic) else self.notify_topic
 
     def _notify(self, msg: str) -> None:
+        if self.tell:
+            try:
+                self.tell(msg)
+            except Exception:  # noqa: BLE001 - a lost alert must not stop trading
+                log.warning("bot alert failed", exc_info=True)
         ntfy.post(self.topic(), msg, title="APEX bot")  # never raises: a lost alert must not stop trading
 
     # ---------------------------------------------------------------- control

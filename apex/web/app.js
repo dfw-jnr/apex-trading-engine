@@ -6,6 +6,7 @@ import { smartMoney } from "/static/smc.js?v=20261231h";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
 import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
 import { SHOWS, openSettings } from "/static/indset.js?v=20261231q";
+import { notify, renderSettings } from "/static/notify.js?v=20261231r";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -55,6 +56,11 @@ const api = async (path, body, tries = 3) => {
 };
 const fmt = (v, d) => (v == null || Number.isNaN(v) ? "-" : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
 const decimals = (p) => (p >= 1000 ? 2 : p >= 10 ? 3 : 5);
+// A notification card with its sound. symbol adds the market icon and an "Open chart" link.
+function note(kind, title, text, { symbol, action, urgent, tag } = {}) {
+  const open = symbol && symbol !== state.symbol ? { label: "Open chart", run: () => { localStorage.setItem("apex-symbol", symbol); loadSymbol(symbol); } } : null;
+  return notify({ kind, title, text, icon: symbol ? marketIcon(symbol) : "", action: action || open, urgent, tag });
+}
 const toast = (msg) => { $("toast").textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000); };
 // Any error nobody caught: logged for debugging and said once in a while, instead of the page silently
 // stopping half way (a blank panel or buttons that do nothing).
@@ -1047,6 +1053,10 @@ function renderSignalPanel() {
     return;
   }
   const pill = $("signal-pill");
+  const before = lastSignal[state.symbol]?.className;
+  if (!state.replay && before && !before.includes(`p-${sig.signal.toLowerCase()}`) && (sig.signal === "BUY" || sig.signal === "SELL")) {
+    note("info", `${sig.signal} signal on ${marketName(state.symbol)}`, `Confidence ${(Math.abs(sig.score ?? 0) * 100).toFixed(0)}%`, { symbol: state.symbol, tag: `sig-${state.symbol}` });
+  }
   pill.className = `pill p-${sig.signal.toLowerCase()}`;
   pill.innerHTML = `${sig.signal} <span>${(sig.score ?? 0).toFixed(2)}</span>`;
   if (!state.replay) lastSignal[state.symbol] = { className: pill.className, html: pill.innerHTML };
@@ -1466,7 +1476,8 @@ const account = {
     this.rev ??= 0;
     if (repairAccount(this)) this.save();
     this.pull();
-    setInterval(() => { if (!document.hidden) this.pull(); }, 10_000); // nothing polls while the app is in the background
+    let tick = 0; // in the background only every 30 s: enough to notice an alert being reached
+    setInterval(() => { tick += 1; if (!document.hidden || tick % 3 === 0) this.pull(); }, 10_000);
   },
 };
 
@@ -1796,7 +1807,7 @@ function renderAccount() {
   }).join("") : `<p class="muted">No open positions.</p>`;
   renderAlerts();
   announceAlerts();
-  if (!document.activeElement?.dataset?.noteText && document.activeElement?.id !== "ntfy-topic") renderJournal();
+  if (!document.activeElement?.dataset?.noteText) renderJournal();
 }
 
 // ------------------------------------------------------------------ price alerts
@@ -1816,11 +1827,14 @@ function renderAlerts() {
       <span class="grow"><b>${marketName(x.symbol)}</b> ${x.dir === "above" ? "rises to" : "falls to"} ${fmt(x.price, decimals(x.price))}${x.note ? ` <span class="muted">· ${escapeHtml(x.note)}</span>` : ""}
       ${x.triggered ? `<br><small class="muted">reached ${new Date(x.triggered * 1000).toLocaleString()}</small>` : ""}</span>
       <button data-alert-del="${x.id}" aria-label="Delete alert">✕</button></div>`).join("") || `<p class="muted">No alerts.</p>`;
-  if (document.activeElement?.id === "ntfy-topic") return; // don't wipe what is being typed
-  const owner = account.ownerNotifications && !account.ntfy;
-  $("ntfy-box").innerHTML = `<div class="ntfy">${owner
-    ? "📱 Alerts and stop/target closes go to your phone through the APEX ntfy topic set up on the laptop."
-    : `📱 To get these on your phone: install the free <b>ntfy</b> app, subscribe to a topic name only you know, and type it here.<input id="ntfy-topic" placeholder="your-secret-topic" value="${escapeHtml(account.ntfy || "")}">`}</div>`;
+  if (!$("notify-box").contains(document.activeElement)) showSoundSettings();
+}
+// Sounds and notifications (kept in this browser); the owner also has the private Telegram switch.
+let ownerAlerts = null;
+async function showSoundSettings() {
+  if (!state.config?.guest && !ownerAlerts) { try { ownerAlerts = await api("/api/alerts"); } catch { ownerAlerts = null; } }
+  const owner = ownerAlerts && !state.config?.guest ? { ...ownerAlerts, set: async (on) => { ownerAlerts = await api("/api/alerts", { telegram: on }); toast(on ? "Important alerts go to your private Telegram chat" : "Telegram alerts off"); } } : null;
+  renderSettings($("notify-box"), owner);
 }
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 $("alert-add").addEventListener("click", () => {
@@ -1835,17 +1849,14 @@ $("alerts").addEventListener("click", (e) => {
   account.alerts = account.alerts.filter((x) => x.id !== id);
   account.save(); renderAccount(); drawBoxes();
 });
-$("ntfy-box").addEventListener("change", (e) => {
-  if (e.target.id !== "ntfy-topic") return;
-  account.ntfy = e.target.value.trim().replace(/[^\w-]/g, "") || null;
-  account.save();
-  toast(account.ntfy ? "Phone notifications on" : "Phone notifications off");
-});
 // The laptop marks alerts as reached; tell this page too when it is open.
 let seenTriggered = null;
 function announceAlerts() {
   const done = account.alerts.filter((x) => x.triggered).map((x) => x.id);
-  if (seenTriggered) for (const x of account.alerts) if (x.triggered && !seenTriggered.has(x.id)) toast(`🔔 ${marketName(x.symbol)} reached ${fmt(x.price, decimals(x.price))}`);
+  if (seenTriggered) for (const x of account.alerts) if (x.triggered && !seenTriggered.has(x.id)) {
+    note("alert", `Alert on ${marketName(x.symbol)}`, `${marketName(x.symbol)} crossing ${fmt(x.price, decimals(x.price))}${x.note ? ` · ${x.note}` : ""}`,
+      { symbol: x.symbol, tag: `alert-${x.id}`, action: { label: "Edit alert", run: () => openPanel("account") } });
+  }
   seenTriggered = new Set(done);
 }
 
@@ -2038,7 +2049,8 @@ function replayStep() {
     const risk = Math.abs(t.entry - (t.stop0 ?? t.stop)) * (t.vol0 ?? t.volume) * (t.usd || 1);
     const R = risk ? t.pnl / risk : 0;
     const be = Math.abs(R) < 0.05;
-    toast(`${t.reason === "take profit" ? "TP hit" : be ? "Breakeven stop hit" : "SL hit"}: ${R >= 0 ? "+" : "−"}${Math.abs(R).toFixed(1)}R / ${t.pnl >= 0 ? "+" : "−"}$${Math.abs(t.pnl).toFixed(2)}. Press ▶ or place the next trade.`);
+    note(t.reason === "take profit" || R > 0.05 ? "tp" : be ? "info" : "sl", `${t.reason === "take profit" ? "TP hit" : be ? "Breakeven stop hit" : "SL hit"} · ${marketName(t.symbol)}`,
+      `${R >= 0 ? "+" : "−"}${Math.abs(R).toFixed(1)}R / ${t.pnl >= 0 ? "+" : "−"}$${Math.abs(t.pnl).toFixed(2)}. Press ▶ or place the next trade.`, { tag: "replay-hit" });
   }
 }
 
@@ -2295,9 +2307,23 @@ $("desk-run").addEventListener("click", runDesk);
 // ------------------------------------------------------------------ always-on bot (runs on the laptop)
 
 const serverBot = { state: null, symbols: [] };
+function announceBot(old, s) {
+  if (!old || !s) return;
+  const was = new Set(old.open.map((t) => t.id)), now = new Set(s.open.map((t) => t.id));
+  for (const t of s.open) if (!was.has(t.id)) note("info", `Bot opened ${t.side} ${t.symbol}`, `${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}`, { symbol: t.symbol, tag: `bot-${t.id}` });
+  for (const t of old.open) if (!now.has(t.id)) {
+    const c = s.closed.find((x) => x.id === t.id) || t;
+    const pnl = c.pnl ?? 0, why = c.reason || "closed";
+    const kind = why === "take profit" || (why !== "stop loss" && pnl > 0) ? "tp" : pnl < 0 || why === "stop loss" ? "sl" : "info";
+    note(kind, `${why === "take profit" ? "TP hit" : why === "stop loss" ? "SL hit" : "Bot closed"} · ${t.symbol}`,
+      `${t.side} ${why}, ${pnl >= 0 ? "+" : "−"}${fmt(Math.abs(pnl), 2)}`, { symbol: t.symbol, tag: `bot-${t.id}-x` });
+  }
+}
 async function loadBot() {
   try {
+    const old = serverBot.state;
     serverBot.state = await api("/api/bot");
+    announceBot(old, serverBot.state);
     bot.on = serverBot.state.enabled;
     renderBot();
   } catch { /* keep the last view */ }
@@ -2943,8 +2969,46 @@ async function replayTrade(symbol, openTime) {
   closePanel();
 }
 import("/static/coach.js?v=20261230u").then((m) => {
-  coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, pause: pauseReplay, stats: renderBtStats, renderAccount,
+  coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, note, pause: pauseReplay, stats: renderBtStats, renderAccount,
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
-window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
+window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, note, fmt, escapeHtml, replayTrade };
+watchElsewhere();
+// The challenge account and the news calendar, watched from here so a warning plays its sound.
+function watchElsewhere() {
+  let prop = null;
+  const openChallenge = { label: "Open challenge", run: () => { openPanel("me"); document.querySelector('.mine-tabs [data-tab="challenge"]')?.click(); } };
+  const checkProp = async () => {
+    if (state.config?.guest) return;
+    let s;
+    try { s = await api("/api/prop"); } catch { return; }
+    if (!s?.connected) { prop = null; return; }
+    if (prop) {
+      if (s.algo === false && prop.algo !== false) note("warn", "Algo Trading is off", "In the challenge MetaTrader: APEX can't close trades or copy. Turn it on (the toolbar button goes green).", { action: openChallenge, tag: "prop-algo" });
+      if (s.result && s.result !== prop.result) note(s.result === "passed" ? "tp" : "warn", `Challenge ${s.result}`, s.why || "", { action: openChallenge, tag: "prop-result" });
+      for (const [k, label] of [["daily", "daily loss limit"], ["max", "maximum loss limit"]]) {
+        const p = s[k]?.pct ?? 0, q = prop[k]?.pct ?? 0;
+        for (const lvl of [80, 50]) if (p >= lvl && q < lvl) { note("warn", "Challenge warning", `${p.toFixed(0)}% of the ${label} used, ${fmt(s[k].room, 2)} left.`, { action: openChallenge, urgent: lvl >= 80, tag: `prop-${k}` }); break; }
+      }
+    }
+    prop = { algo: s.algo, result: s.result, daily: s.daily, max: s.max };
+  };
+  const told = new Set(JSON.parse(sessionStorage.getItem("apex-news-told") || "[]"));
+  const checkNews = async () => {
+    let d;
+    try { d = await api("/api/news/week"); } catch { return; }
+    const now = Date.now();
+    for (const e of d.events || []) {
+      if (e.impact !== "High") continue;
+      const mins = (Date.parse(e.time) - now) / 60_000, key = `${e.time}|${e.currency}|${e.title}`;
+      if (mins > 0 && mins <= 15 && !told.has(key)) {
+        told.add(key); sessionStorage.setItem("apex-news-told", JSON.stringify([...told].slice(-50)));
+        note("info", `News in ${Math.ceil(mins)} min: ${e.currency}`, `${e.title}${e.forecast ? ` (forecast ${e.forecast})` : ""}`, { tag: `news-${key}` });
+      }
+    }
+  };
+  setTimeout(() => { checkProp(); checkNews(); }, 8000);
+  setInterval(checkProp, 30_000);
+  setInterval(checkNews, 60_000);
+}
 import("/static/mine.js?v=20261231n").catch((e) => console.error("mine.js", e));

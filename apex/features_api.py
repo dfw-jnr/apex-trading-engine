@@ -364,10 +364,20 @@ def register(
     # ---- a prop-firm account in its own MetaTrader: read and warned about, never traded or closed
     from apex.propwatch import PropWatch
 
+    def _challenge_alert(text: str) -> None:
+        alerts = app.config.get("ALERTS")
+        if alerts is None:
+            ntfy.post(topic(), text, title="APEX challenge account", tags="warning")
+            return
+        urgent = any(
+            w in text for w in ("failed", "Algo Trading", "Could not close", "isn't the linked demo")
+        )
+        alerts.tell(text, "APEX challenge account", urgent=urgent)
+
     prop = PropWatch(
         Path(settings.data_dir),
         live=live,
-        notify=lambda text: ntfy.post(topic(), text, title="APEX challenge account", tags="warning"),
+        notify=_challenge_alert,
         news=NEWS.events,
     )
 

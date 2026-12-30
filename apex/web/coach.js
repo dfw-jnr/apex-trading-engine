@@ -35,7 +35,7 @@ export function judge(run, { balance, equity, lowest = equity, open, opened }) {
 }
 
 // ---------------------------------------------------------------- the page
-export function initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, pause, stats, renderAccount, save }) {
+export function initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, note, pause, stats, renderAccount, save }) {
   const $ = (id) => document.getElementById(id);
   const cash = (v) => fmt(Math.abs(v), 2);
 
@@ -130,7 +130,8 @@ export function initCoach({ state, account, api, fmt, decimals, lots, escapeHtml
       const p = PROGRAMS[run.program];
       const whole = run.result === "passed" && run.phase === p.phases.length - 1;
       localStorage.setItem("apex-replay-tries", JSON.stringify([{ at: Date.now(), program: run.program, phase: run.phase + 1, result: run.result, whole, symbol: state.symbol, why: run.why }, ...tries()].slice(0, 100)));
-      toast(run.result === "failed" ? `Challenge failed. ${run.why}` : run.why);
+      if (note) note(run.result === "failed" ? "warn" : "tp", run.result === "failed" ? "Practice challenge failed" : "Practice challenge passed", run.why || "", { urgent: false });
+      else toast(run.result === "failed" ? `Challenge failed. ${run.why}` : run.why);
       for (const t of [...account.open]) account.close(t.id, undefined, "challenge ended");
       history();
     }

@@ -127,6 +127,7 @@ class PracticeBook:
         self.folder = folder
         self.fetch = fetch  # symbol -> (DataFrame, meta)
         self.owner_topic = owner_topic
+        self.owner_tell = None  # (message) -> the owner's private alert (apex.owner_alerts), set by the app
         self.owner_ids = {account_id(None)} | ({account_id(owner_email)} if owner_email else set())
         self.interval = interval
         self.lock = threading.Lock()
@@ -225,7 +226,9 @@ class PracticeBook:
             self._write(path, doc)
 
     def topic(self, path: Path, doc: dict) -> str | None:
-        return doc.get("ntfy") or (self.owner_topic if path.stem in self.owner_ids else None)
+        if path.stem in self.owner_ids:  # the owner: ntfy only when set in .env (alerts go to Telegram)
+            return self.owner_topic
+        return doc.get("ntfy")
 
     # ---------------------------------------------------------------- the watcher
 
@@ -278,7 +281,13 @@ class PracticeBook:
                     doc["rev"] = doc.get("rev", 0) + 1
                     self._write(path, doc)
                 topic = self.topic(path, doc)
+            owner = path.stem in self.owner_ids and self.owner_tell
             for m in messages:
+                if owner:
+                    try:
+                        owner(m)
+                    except Exception:  # noqa: BLE001
+                        log.warning("owner alert failed", exc_info=True)
                 notify(topic, m, "APEX practice")
 
     def start(self) -> None:

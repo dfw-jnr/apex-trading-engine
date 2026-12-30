@@ -28,6 +28,7 @@ from apex import ml, profiles, regime, smart_money
 from apex.backtest import Backtester
 from apex.config import RiskSettings
 from apex.data import resample
+from apex.hours import is_synthetic
 from apex.providers import typical_spread
 from apex.signals import BUY, HOLD, SELL, SignalEngine
 
@@ -171,6 +172,7 @@ class StrategyChooser:
             )
         part = df[df.index >= start]
         bt = self._bt(engine)
+        bt.jumps = is_synthetic(symbol)
         table = []
         for v in variants:
             sigs = signals_for(v, evaluated, regimes, ml_score, checks)

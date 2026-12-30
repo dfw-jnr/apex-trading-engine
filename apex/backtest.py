@@ -62,6 +62,7 @@ class Backtester:
     spread: float = 0.0
     commission: float = 0.0
     exit_on_opposite_signal: bool = True
+    jumps: bool = False  # a falling price skips past stops (Crash 1000): a buy is stopped at the candle's low
 
     def run(
         self, df: pd.DataFrame, symbol: str = "SYMBOL", signals: pd.DataFrame | None = None
@@ -83,7 +84,7 @@ class Backtester:
                 self._execute(pending, time, bar, signals, broker, sizer, guard, pnls, symbol)
                 pending = None
             # 2) let stops and targets trigger inside this bar
-            for trade in broker.on_bar(symbol, time, bar):
+            for trade in broker.on_bar(symbol, time, bar, self.jumps):
                 pnls.append(trade.pnl)
                 guard.on_trade_closed(trade.pnl)
             current = broker.equity()

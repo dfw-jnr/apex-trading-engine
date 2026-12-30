@@ -46,6 +46,7 @@ from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
 from apex.files import put_in_place, read_json, save_text  # noqa: E402
 from apex.hours import is_crypto  # noqa: E402
 from apex.overview import results  # noqa: E402
+from apex.providers import practice_only  # noqa: E402
 from apex.smart_money import NAME as CHECKLIST  # noqa: E402
 
 
@@ -614,7 +615,7 @@ class LiveAccount:
         return bool(t.get("paused_until")) and a.get("kind") == "real"
 
     def wants(self, a: dict, t: dict) -> bool:
-        if self.braked(a, t):
+        if self.braked(a, t) or practice_only(t.get("symbol") or ""):
             return False
         top = a.get("top_only", a.get("kind") == "real")  # real accounts default to top-tier trades only
         return self.allowed(a) and (not top or self.top_tier(t) or self.crypto(a, t))
@@ -707,6 +708,8 @@ class LiveAccount:
         mt5 = m or self.mt5
         if not self.allowed(a):  # it turned out to be a real account without the real-money switch
             return
+        if practice_only(t["symbol"]):
+            raise ValueError("this market is for practice only")
         sym = self._symbol(t["symbol"], mt5)
         if not mt5.symbol_select(sym, True):
             raise RuntimeError(f"{sym} is not offered by this broker")

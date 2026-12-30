@@ -7,6 +7,7 @@ import pytest
 from apex.api import create_app
 from apex.config import Settings
 from apex.hours import STOCKS, market_open
+from apex.live import LiveAccount
 from apex.overview import Watchlist, dollar_and_gold, row_for
 from apex.providers import CATALOGUE, watch_only
 from apex.telegram import TelegramSignals
@@ -18,9 +19,7 @@ def app(tmp_path):
 
 
 def test_only_dxy_and_stocks_are_watch_only(app):
-    assert [s for s in CATALOGUE if watch_only(s)] == ["DXY", "CRASH1000", *STOCKS] and not watch_only(
-        "MYCSV"
-    )
+    assert [s for s in CATALOGUE if watch_only(s)] == ["DXY", *STOCKS] and not watch_only("MYCSV")
     listed = {s["symbol"]: s for s in app.test_client().get("/api/symbols").json["symbols"]}
     assert listed["DXY"]["watch_only"] and "watch_only" not in listed["XAUUSD"]
 
@@ -38,15 +37,27 @@ def test_the_server_refuses_to_trade_it(app, path, body, name):
     assert r.status_code == 400 and "watching only" in r.json["error"]
 
 
-def test_crash_1000_takes_practice_trades_only(app, monkeypatch):
+def test_crash_1000_is_for_the_bot_and_telegram_but_never_a_broker(app, monkeypatch):
     client = app.test_client()
     size = {"symbol": "CRASH1000", "equity": 10000, "entry": 5450, "stop": 5440, "risk_pct": 1}
     assert client.post("/api/risk/size", json=size).json["lots"] == 10
-    r = client.post("/api/orders", json={"symbol": "CRASH1000", "side": "BUY", "volume": 1, "price": 5450})
-    assert r.status_code == 400 and "watching only" in r.json["error"]
-    assert client.post("/api/bot", json={"symbols": ["XAUUSD", "CRASH1000"]}).status_code == 400
+    for name in ("CRASH1000", "crash1000"):
+        r = client.post("/api/orders", json={"symbol": name, "side": "BUY", "volume": 1, "price": 5450})
+        assert r.status_code == 400 and "practice only" in r.json["error"]
+    bot = client.post("/api/bot", json={"symbols": ["XAUUSD", "CRASH1000"]}).json
+    assert bot["symbols"] == ["XAUUSD", "CRASH1000"]
     monkeypatch.setenv("APEX_TELEGRAM_SYMBOLS", "XAUUSD,CRASH1000")
-    assert TelegramSignals.symbols.fget(None) == ["XAUUSD"]
+    assert TelegramSignals.symbols.fget(None) == ["XAUUSD", "CRASH1000"]
+
+
+@pytest.mark.parametrize("kind", ["real", "demo"])
+def test_no_connected_account_ever_copies_crash_1000(tmp_path, kind):
+    live = LiveAccount.__new__(LiveAccount)
+    a = {"login": 1, "copy": True, "kind": kind, "allow_real": True, "top_only": False, "tickets": {}}
+    t = {"id": "x", "symbol": "XAUUSD", "side": "BUY", "score": 0.9}
+    assert live.wants(a, t) and not live.wants(a, {**t, "symbol": "CRASH1000"})
+    with pytest.raises(ValueError, match="practice only"):
+        live._open(a, {**t, "symbol": "CRASH1000"}, object())
 
 
 def test_bots_leave_it_out(app, monkeypatch):

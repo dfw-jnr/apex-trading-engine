@@ -37,8 +37,9 @@ import pandas as pd
 from apex.checks import pips, stale_reason, unit
 from apex.data import resample
 from apex.files import read_json, save_text
-from apex.hours import market_open
+from apex.hours import is_synthetic, market_open
 from apex.news import GUARD as NEWS
+from apex.practice import past_stop
 from apex.profiles import risk_for
 from apex.providers import watch_only
 from apex.signals import BUY, SELL
@@ -64,6 +65,7 @@ ICON = {
     "GER40": "📈",
     "USOIL": "🛢",
     "UKOIL": "🛢",
+    "CRASH1000": "📉",
 }
 CRYPTO = {"SOLUSD", "XRPUSD", "BNBUSD", "DOGEUSD", "ADAUSD", "LTCUSD"}
 
@@ -95,8 +97,9 @@ def format_signal(symbol: str, side: str, entry: float, stop: float, score: floa
     tps = "\n".join(f"💰 TP{i} {entry + dirn * k * dist:.{d}f}" for i, k in enumerate(TP_STEPS, 1))
     conf = f"{min(abs(score or 0), 1) * 100:.1f}%"
     head = f"{'🟢' if side == BUY else '🔴'} {icon(symbol)} {symbol} - {side}".replace("  ", " ")
+    warn = "⚠️ Drops can jump past the SL\n" if is_synthetic(symbol) and side == BUY else ""
     return (
-        f"{head}\n@{entry:.{d}f}\n\n{tps}\n💸 SL {stop:.{d}f}\n🔒 Move SL to entry at TP{MOVE_STOP_AT}\n🎯 Confidence: {conf}\n"
+        f"{head}\n@{entry:.{d}f}\n\n{tps}\n💸 SL {stop:.{d}f}\n🔒 Move SL to entry at TP{MOVE_STOP_AT}\n{warn}🎯 Confidence: {conf}\n"
         f"📊 Reasons: {reasons}\n⏰ Time (Ghana GMT): {when.strftime('%H:%M:%S')}\n\n🤖 APEX Trading Bot"
     )
 
@@ -344,9 +347,10 @@ class TelegramSignals:
         left = 1 - share * hit
         dist = s["dist"] or 1e-12
         d = digits(s["entry"])
-        if why == "stop loss":
+        jumped = why in ("stop loss", "breakeven") and price is not None and is_synthetic(s["symbol"])
+        if why == "stop loss" and not jumped:
             rest_r = -1.0
-        elif why in ("breakeven", "all targets"):
+        elif why in ("breakeven", "all targets") and not jumped:
             rest_r = 0.0
         else:
             rest_r = (price - s["entry"]) * s["dir"] / dist if price else 0.0
@@ -360,6 +364,9 @@ class TelegramSignals:
         if why == "breakeven":
             text = (f"⚪ Back to entry after TP{hit}: closed at breakeven, {sign}{result:g} {self._unit(s)} banked "
                     f"(a fifth closed at each target)")  # fmt: skip
+            if jumped and (s["entry"] - price) * s["dir"] > 0:
+                text = (f"⚪ Dropped past the entry after TP{hit}, out at {price:.{d}f}: {sign}{result:g} {self._unit(s)} "
+                        f"with a fifth closed at each target")  # fmt: skip
         elif why == "all targets":
             text = f"🏁 TP{len(TP_STEPS)} hit: all targets done, +{result:g} {self._unit(s)}"
         elif why != "stop loss":
@@ -378,15 +385,24 @@ class TelegramSignals:
                         "pips": result, "r": round(r, 2), "unit": self._unit(s), "outcome": why, "tp": hit})  # fmt: skip
         del results[:-500]
 
-    def _walk(self, s: dict, high: float, low: float, now: pd.Timestamp) -> bool:
-        """Move a followed signal through one candle (or one live price). True when it closed."""
+    def _walk(
+        self, s: dict, high: float, low: float, now: pd.Timestamp, start: pd.Timestamp | None = None
+    ) -> bool:
+        """Move a followed signal through one candle that began at `start` (or one live price, without it).
+        True when it closed."""
         d = s["dir"]
         worst, best = (low, high) if d > 0 else (high, low)
         move_at = s.get("move_at", 1)  # signals from before 2026-12-29 were told to move it at TP1
         moved = s["hit"] >= move_at
         stop = s["entry"] if moved else s["stop"]
         if (worst - stop) * d <= 0:  # the stop is checked first: the careful assumption
-            self._finish(s, stop, "breakeven" if moved else "stop loss", now)
+            fill = stop
+            if d > 0 and is_synthetic(s["symbol"]):  # Crash 1000 jumps past the stop: where it landed counts
+                fill = worst
+                if start is not None:
+                    t = {"symbol": s["symbol"], "time": pd.Timestamp(s["at"]).timestamp()}
+                    fill = past_stop(t, stop, worst, int(start.timestamp()), int(now.timestamp()))
+            self._finish(s, fill, "breakeven" if moved else "stop loss", now)
             return True
         reached = s["hit"]
         for i, k in enumerate(TP_STEPS, 1):
@@ -419,7 +435,7 @@ class TelegramSignals:
                 bars = df[(df.index >= at.ceil(step)) & (df.index + step <= now) & (df.index >= seen)]
                 done = False
                 for t, b in bars.iterrows():
-                    if self._walk(s, float(b["high"]), float(b["low"]), t + step):
+                    if self._walk(s, float(b["high"]), float(b["low"]), t + step, t):
                         done = True
                         break
                     s["seen"] = (t + step).isoformat()

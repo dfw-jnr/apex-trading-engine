@@ -335,6 +335,11 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             "blocked": NEWS.to_json(b) if (b := NEWS.blocked(symbol)) else None,
         }
 
+    def _no_orders(symbol) -> None:
+        _no_trading(symbol)
+        if practice_only(str(symbol or "")):
+            raise ValueError(f"{symbol} is for practice only: no broker here has it")
+
     def _no_trading(symbol) -> None:
         if watch_only(str(symbol or "")):
             raise ValueError(f"{symbol} is for watching only: it can't be traded")
@@ -430,9 +435,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                 ai=ai_analyst.enabled(),
             ),
         }
-        if watch_only(symbol) and not practice_only(
-            symbol
-        ):  # the analysts' view only: no trade plan to accept
+        if watch_only(symbol):  # the analysts' view only: no trade plan to accept
             out.pop("plan", None)
         return out
 
@@ -471,6 +474,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             starting_balance=float(body.get("starting_balance", settings.starting_balance)),
             spread=float(body.get("spread", 0.0)),
             commission=float(body.get("commission", 0.0)),
+            jumps=is_synthetic(symbol),
         )
         result = bt.run(df, symbol, filter_signals(bt.engine.evaluate(df), symbol, bt.engine.timeframes))
         return {
@@ -502,8 +506,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     @app.post("/api/risk/size")
     def risk_size():
         body = request.get_json(silent=True) or {}
-        if not practice_only(str(body.get("symbol") or "")):  # a size is all the practice account needs
-            _no_trading(body.get("symbol"))
+        _no_trading(body.get("symbol"))
         equity, entry, stop = float(body["equity"]), float(body["entry"]), float(body["stop"])
         if body.get("symbol"):
             pct = min(
@@ -540,7 +543,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         ):  # the shared paper broker: other phone-link users have their own practice account
             return no
         body = request.get_json(silent=True) or {}
-        _no_trading(body.get("symbol"))
+        _no_orders(body.get("symbol"))
         ok, why = guard.can_trade(broker.equity())
         if not ok:
             return jsonify(error=f"blocked by loss protection: {why}"), 409

@@ -197,3 +197,22 @@ def test_close_before_breach_is_off_unless_switched_on(tmp_path):
     fake.equity = 95_100.0  # 98%
     w.status(now=1798560200)
     assert fake.sent and fake.sent[-1]["position"] == 9
+
+
+def test_bad_settings_are_refused(tmp_path):
+    fake = Broker()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    with pytest.raises(ValueError):
+        w.setup("no-such-firm", 10_000)
+    with pytest.raises(ValueError):
+        w.setup("ftmo-2step", 10_000, custom={"max_loss_pct": 0})
+    with pytest.raises(ValueError):
+        w.setup("ftmo-2step", 10_000, custom={"daily_loss_pct": "lots"})
+    w.setup("ftmo-2step", 10_000)
+    with pytest.raises(ValueError):
+        w.settings(auto_close="false")
+    with pytest.raises(ValueError):
+        w.settings(safety_pct="x")
+    w.settings(safety_pct=10)
+    assert w.state["safety_pct"] == 30 and w.state["auto_close"] is False
+

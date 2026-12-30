@@ -338,7 +338,9 @@ def register(
             return {"error": str(e)}, 400
         if "copy" in b:
             try:
-                prop.set_copy(bool(b["copy"]))
+                if not isinstance(b["copy"], bool):
+                    raise ValueError("copy must be true or false")
+                prop.set_copy(b["copy"])
             except Exception as e:  # noqa: BLE001
                 return {"error": str(e)}, 400
             return prop.status()

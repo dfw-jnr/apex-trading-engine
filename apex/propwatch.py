@@ -195,11 +195,20 @@ class PropWatch:
         return RemoteMT5(exe, 0, "", "")  # attach only: the owner signed in himself
 
     def setup(self, preset: str, start_balance: float, custom: dict | None = None) -> dict:
-        rule = dict(CHALLENGES.get(preset) or CHALLENGES["ftmo-2step"])
+        if preset not in CHALLENGES:
+            raise ValueError(f"Unknown challenge rules {preset!r}: pick one from the list.")
+        rule = dict(CHALLENGES[preset])
         if custom:
-            for k in ("target_pct", "daily_loss_pct", "max_loss_pct", "min_days"):
+            for k, lo, hi in (("target_pct", 0, 100), ("daily_loss_pct", 0.1, 50), ("max_loss_pct", 0.1, 50),
+                              ("min_days", 0, 60)):  # fmt: skip
                 if custom.get(k) not in (None, ""):
-                    rule[k] = float(custom[k])
+                    try:
+                        v = float(custom[k])
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{k.replace('_', ' ')} must be a number.") from None
+                    if not lo <= v <= hi:
+                        raise ValueError(f"{k.replace('_', ' ')} must be between {lo:g} and {hi:g}.")
+                    rule[k] = v
             if "trailing" in custom:
                 rule["trailing"] = bool(custom["trailing"])
             rule["name"] = custom.get("name") or rule["name"]
@@ -391,7 +400,13 @@ class PropWatch:
     def settings(self, safety_pct: float | None = None, auto_close: bool | None = None) -> None:
         with self._lock:
             if safety_pct is not None:
-                self.state["safety_pct"] = min(max(float(safety_pct), 30.0), 95.0)
+                try:
+                    pct = float(safety_pct)
+                except (TypeError, ValueError):
+                    raise ValueError("The safety stop must be a number of percent.") from None
+                self.state["safety_pct"] = min(max(pct, 30.0), 95.0)
             if auto_close is not None:
-                self.state["auto_close"] = bool(auto_close)
+                if not isinstance(auto_close, bool):  # "false" as text would otherwise switch it on
+                    raise ValueError("auto_close must be true or false.")
+                self.state["auto_close"] = auto_close
             self.save()

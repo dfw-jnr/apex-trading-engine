@@ -308,6 +308,7 @@ def register(
         Path(settings.data_dir),
         live=live,
         notify=lambda text: ntfy.post(topic(), text, title="APEX challenge account", tags="warning"),
+        news=NEWS.events,
     )
 
     @app.get("/api/prop")
@@ -332,7 +333,7 @@ def register(
                 prop.new_try(b.get("start_balance"))
                 return prop.status()
             if b.get("action") == "settings":
-                prop.settings(b.get("safety_pct"), b.get("auto_close"))
+                prop.settings(b.get("safety_pct"), b.get("enforce"))
                 return prop.status()
         except Exception as e:  # noqa: BLE001
             return {"error": str(e)}, 400
@@ -361,17 +362,29 @@ def register(
             return {"error": str(e)}, 400
         return prop.status()
 
+    @app.get("/api/prop/live")
+    def prop_live():
+        return prop.live()
+
     def prop_tick() -> None:
         if prop.state.get("rule"):
             prop.status()
 
     def watch_prop() -> None:
+        """The fast check every 2 seconds (a breach closes everything at once), the full one every 30."""
+        last = 0.0
         while True:
-            time.sleep(30)
+            time.sleep(2)
             if active is not None and not active.is_active():
                 continue
             try:
-                prop_tick()
+                if not prop.state.get("rule"):
+                    continue
+                if time.time() - last >= 30:
+                    last = time.time()
+                    prop_tick()
+                else:
+                    prop.tick()
             except Exception:  # noqa: BLE001
                 log.debug("prop check failed", exc_info=True)
 

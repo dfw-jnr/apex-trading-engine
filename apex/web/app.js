@@ -2738,4 +2738,4 @@ async function replayTrade(symbol, openTime) {
   closePanel();
 }
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261230s").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261230t").catch((e) => console.error("mine.js", e));

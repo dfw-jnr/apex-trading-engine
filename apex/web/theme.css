@@ -847,3 +847,7 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .sounds .vol input { flex: 1; max-width: 220px; }
 .sounds .tiny { padding: 1px 7px; font-size: 11px; }
 .sounds > button[data-act=test] { margin-top: 6px; }
+/* trade boxes: colour on a blended sheet under the lines and labels; no frame, because its left edge lay right on the newest candle's wick */
+.box-layer { --blend: screen; } [data-theme="light"] .box-layer { --blend: multiply; } .box-tint { mix-blend-mode: var(--blend); }
+.pbox.risk { display: block; padding: 0; border: 0; border-top: 1px solid color-mix(in srgb, var(--risk-ink) 45%, transparent); border-radius: 0; box-sizing: border-box; } .pbox.reward { box-sizing: border-box; border-left: 0; }
+.box-tint .pbox { border: 0; } .box-layer:not(.box-tint) .pbox.risk, .box-layer:not(.box-tint) .pbox.reward { background: none; }

@@ -132,6 +132,8 @@ async function overlaysOnto(g, root, ox, oy, k) {
   g.beginPath(); g.rect(ox, oy, base.width * k, base.height * k); g.clip();
   const X = (v) => ox + (v - base.left) * k, Y = (v) => oy + (v - base.top) * k;
   for (const el of root.querySelectorAll(".box-layer *")) {
+    const mix = getComputedStyle(el.closest(".box-layer")).mixBlendMode;
+    g.globalCompositeOperation = mix === "normal" ? "source-over" : mix;
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     const lw = parseFloat(cs.borderLeftWidth) || 0;
     if (!r.width || !r.height || cs.display === "none" || cs.visibility === "hidden") continue;
@@ -159,7 +161,7 @@ async function overlaysOnto(g, root, ox, oy, k) {
       g.fillText(n.textContent.trim(), X(t.left), Y(t.top + t.height / 2));
     }
   }
-  g.globalAlpha = 1;
+  g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
   for (const svg of root.querySelectorAll("svg.draw-layer")) {
     const r = svg.getBoundingClientRect();
     if (!r.width || !svg.childElementCount) continue;
@@ -1684,13 +1686,15 @@ function nameOver() {
 
 const boxLayer = document.createElement("div");
 boxLayer.className = "box-layer";
-chartEl.appendChild(boxLayer);
+// The boxes' colours lie on their own sheet, blended with the chart, so a wick or candle inside a box stays sharp.
+const boxTint = document.createElement("div");
+boxTint.className = "box-layer box-tint";
+chartEl.append(boxTint, boxLayer);
 function drawBoxes() {
   const pane = chart.panes()[0];
   const ts = chart.timeScale();
   const W = ts.width(), H = pane?.getHeight() ?? chartEl.clientHeight;
-  boxLayer.style.width = `${W}px`;
-  boxLayer.style.height = `${H}px`;
+  for (const l of [boxLayer, boxTint]) { l.style.width = `${W}px`; l.style.height = `${H}px`; }
   const vb = viewBars();
   const xOf = (time) => {
     const bt = barStart(time, vb);
@@ -1701,12 +1705,13 @@ function drawBoxes() {
   };
   const yOf = (p) => candleSeries.priceToCoordinate(p);
   const f = (p) => fmt(p, decimals(p));
-  const html = [];
+  const html = [], tints = [];
   const box = (x, y1, y2, cls, label) => {
     if (x == null || y1 == null || y2 == null) return;
     const top = Math.min(y1, y2), h = Math.max(2, Math.abs(y2 - y1)), left = Math.max(0, x);
     if (left >= W) return;
     const far = y2 < y1 ? "far-top" : "far-bottom"; // label at the end away from the entry
+    if (!cls.startsWith("zone")) tints.push(`<div class="pbox ${cls.split(" ")[0]}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px"></div>`);
     html.push(`<div class="pbox ${cls} ${far}${h < 34 ? " slim" : ""}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
   };
   // A fault in the smart-money drawings must not stop the trade boxes, or repeat four times a second.
@@ -1760,6 +1765,7 @@ function drawBoxes() {
     if (y != null) html.push(`<div class="palert" style="top:${y}px;width:${W}px"><span>🔔 ${f(x.price)}${x.note ? ` · ${escapeHtml(x.note)}` : ""}</span></div>`);
   }
   boxLayer.innerHTML = html.join("");
+  boxTint.innerHTML = tints.join("");
 }
 // Dragging a backtest trade's stop or target: the price follows the pointer, on the right side of the entry only.
 let btDrag = null;

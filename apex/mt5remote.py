@@ -107,7 +107,11 @@ def _worker(conn, exe: str, login: int, password: str, server: str) -> None:
             break
         name, args, kwargs = msg
         try:
-            conn.send(("ok", plain(getattr(mt5, name)(*args, **kwargs)), None))
+            call = getattr(mt5, name)
+            # MetaTrader's functions refuse a positional argument whenever a keyword dict comes with it, even an
+            # empty one ("Unnamed arguments not allowed", 2026-12-30): every order_send failed, so the challenge
+            # demo's trades couldn't be closed. Only pass keywords when there are some.
+            conn.send(("ok", plain(call(*args, **kwargs) if kwargs else call(*args)), None))
         except Exception as e:  # noqa: BLE001
             conn.send(("err", None, repr(e)))
     mt5.shutdown()

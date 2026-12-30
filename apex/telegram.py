@@ -36,7 +36,7 @@ import pandas as pd
 
 from apex.checks import pips, stale_reason, unit
 from apex.data import resample
-from apex.files import put_in_place, read_json
+from apex.files import read_json, save_text
 from apex.hours import market_open
 from apex.news import GUARD as NEWS
 from apex.profiles import risk_for
@@ -169,10 +169,7 @@ class TelegramSignals:
         self.state["markets"] = symbols
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state))
-        put_in_place(tmp, self.path)
+        save_text(self.path, json.dumps(self.state))
 
     def chat(self) -> str | None:
         if os.getenv("APEX_TELEGRAM_CHAT"):

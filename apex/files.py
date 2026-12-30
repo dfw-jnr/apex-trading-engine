@@ -27,6 +27,24 @@ def put_in_place(tmp: Path, path: Path, tries: int = 8) -> None:
             time.sleep(0.05 * 2**i if i < 5 else 1.0)
 
 
+def save_text(path: Path, text: str) -> bool:
+    """Save `text` as `path`, only if it differs from what is there. True when it was written.
+
+    The shared data folder sits in OneDrive and is indexed by Windows: every write, even of the very same
+    text, is uploaded and indexed again. Files saved each minute "just in case" kept the PC busy all day.
+    """
+    try:
+        if path.read_bytes() == text.encode("utf-8"):
+            return False
+    except OSError:
+        pass  # not there yet, or open in another program for a moment: save it the normal way
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(text.encode("utf-8"))
+    put_in_place(tmp, path)
+    return True
+
+
 def read_json(path: Path, default, tries: int = 8):
     """A saved state file, read safely.
 

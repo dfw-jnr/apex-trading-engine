@@ -21,7 +21,7 @@ import pandas as pd
 
 from apex import ntfy
 from apex.data import resample
-from apex.files import put_in_place, read_json
+from apex.files import read_json, save_text
 
 log = logging.getLogger("apex.practice")
 KEYS = ("balance", "open", "closed", "prices", "alerts", "ntfy")
@@ -134,10 +134,7 @@ class PracticeBook:
             return self.read_path(self.path(email))
 
     def _write(self, path: Path, doc: dict) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(doc))
-        put_in_place(tmp, path)
+        save_text(path, json.dumps(doc))
 
     def put(self, email: str | None, body: dict) -> tuple[dict, int]:
         path = self.path(email)

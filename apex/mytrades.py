@@ -16,7 +16,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from apex.files import put_in_place, read_json
+from apex.files import read_json, save_text
 
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -390,10 +390,7 @@ class Store:
 
     def save(self) -> None:
         with self.lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
-            put_in_place(tmp, self.path)
+            save_text(self.path, json.dumps(self.state, indent=1))
 
     def note(self, key: str, text: str | None, mood: str | None, tags: list[str] | None) -> dict:
         key = str(key)[:80]

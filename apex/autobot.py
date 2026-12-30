@@ -27,7 +27,7 @@ from apex import asia_trial, brake, ntfy, trial
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
-from apex.files import put_in_place, read_json
+from apex.files import read_json, save_text
 from apex.hours import closed_reason, market_open
 from apex.news import GUARD as NEWS
 from apex.practice import settle
@@ -104,10 +104,7 @@ class AutoBot:
         return {**fresh, **doc} if isinstance(doc, dict) else fresh
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, default=str))
-        put_in_place(tmp, self.path)
+        save_text(self.path, json.dumps(self.state, default=str))
 
     def _log(self, msg: str, notify: bool = False) -> None:
         entry = {"time": pd.Timestamp.now(tz="UTC").isoformat(), "msg": msg}

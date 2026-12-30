@@ -135,3 +135,44 @@ export function smartMoney(bars, last = 400) {
   for (const s of sweeps.filter((s, k, all) => !all.slice(k + 1).some((o) => o.i - s.i < 3)).slice(-KEEP.sweep)) out.marks.push({ t: t(s.i), price: s.price, dir: s.dir, label: "sweep" });
   return out;
 }
+
+// Session highs and lows: Asia 20:00-00:00, London 02:00-05:00, New York morning 09:30-12:00 and afternoon
+// 13:30-16:00, all New York time, plus the previous day's (its day starts at 18:00). Each line runs from the candle
+// that made it to the candle that first trades through it after the session, or on to the right if none has yet.
+const SESSIONS = [["Asia", 1200, 1440], ["LDN", 120, 300], ["NY AM", 570, 720], ["NY PM", 810, 960]];
+const nyHour = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" });
+const nyShift = new Map(); // New York's hours behind GMT, once per day
+function nyTime(t) {
+  const d = Math.floor(t / 86400);
+  if (!nyShift.has(d)) nyShift.set(d, 12 - +nyHour.format(new Date((d * 24 + 12) * 3600000)));
+  return t - nyShift.get(d) * 3600;
+}
+
+export function sessionLevels(bars, last = 600) {
+  const b = bars.slice(-last), n = b.length, runs = new Map(), out = [];
+  const add = (key, name, i) => {
+    const r = runs.get(key) || { name, hi: i, lo: i };
+    if (b[i].high > b[r.hi].high) r.hi = i;
+    if (b[i].low < b[r.lo].low) r.lo = i;
+    r.end = i; runs.set(key, r);
+  };
+  for (let i = 0; i < n; i++) {
+    const t = nyTime(b[i].time), day = Math.floor(t / 86400), min = Math.floor((t % 86400) / 60);
+    for (const [name, from, to] of SESSIONS) if (min >= from && min < to) add(`${name}|${day}`, name, i);
+    add(`PD|${Math.floor((t + 6 * 3600) / 86400)}`, "PD", i);
+  }
+  const all = [...runs.values()];
+  for (const name of ["PD", ...SESSIONS.map((s) => s[0])]) {
+    // the day in progress is not a "previous day" yet, and a running session can still make a new high
+    const done = all.filter((r) => r.name === name && r.end < n - 1).slice(name === "PD" ? -1 : -2);
+    for (const r of done) for (const [i, high] of [[r.hi, true], [r.lo, false]]) {
+      const price = high ? b[i].high : b[i].low;
+      let hit = null;
+      for (let k = r.end + 1; k < n; k++) if (high ? b[k].high > price : b[k].low < price) { hit = k; break; }
+      const same = out.find((l) => l.t0 === b[i].time && l.price === price); // one candle can make two of them
+      if (same) { same.label = same.label.replace(/ (high|low)$/, ` + ${name} $1`); continue; }
+      out.push({ t0: b[i].time, t1: hit == null ? null : b[hit].time, price, cls: `ses ${high ? "high" : "low"}`, label: `${name} ${high ? "high" : "low"}` });
+    }
+  }
+  return out;
+}

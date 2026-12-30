@@ -672,3 +672,41 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .replay-bar { z-index: 6; } .replay-bar:has(.rb-rules:not(.hidden)) { border-radius: 14px; }
 .mine-cal header p .pos { color: var(--good); } .mine-cal header p .neg { color: var(--bad); }
 .mine-chal-who { display: block; margin: 4px 0 12px; }
+
+/* ---- drawing tools ---- */
+.draw-layer { --blend: screen; }
+[data-theme="light"] .draw-layer { --blend: multiply; }
+.draw-layer.draw-back { z-index: 3; pointer-events: none; mix-blend-mode: var(--blend); } /* the candles stay sharp through the colour */
+.draw-layer .stroke { stroke-width: var(--w, 1.5px); stroke-dasharray: var(--dash, none); stroke-linecap: round; stroke-linejoin: round; }
+.draw-layer .dg.sel .stroke { stroke-width: calc(var(--w, 1.5px) + .4px); }
+.draw-layer .stroke.mid { stroke-width: 1px; stroke-dasharray: 4 4; }
+.draw-layer .stroke.fibline { stroke-width: 1px; } .draw-layer .stroke.fibline.key { stroke-width: 1.6px; }
+.draw-layer .stroke.invisible, .draw-layer .invisible { fill: transparent; }
+.draw-layer .pos-path { stroke: var(--text); stroke-width: 1; stroke-dasharray: 5 4; opacity: .6; }
+.draw-layer .pos-edge { stroke: color-mix(in srgb, var(--text) 55%, transparent); stroke-width: 1; }
+.draw-layer .pos-edge.risk { stroke: color-mix(in srgb, var(--risk-ink) 45%, transparent); }
+.draw-layer .pos-edge.reward { stroke: color-mix(in srgb, var(--reward-ink) 45%, transparent); }
+.draw-layer .handle { fill: #fff; stroke: #2962ff; stroke-width: 1.8; }
+.draw-layer .grab { fill: transparent; pointer-events: all; cursor: grab; }
+.draw-layer .stats { opacity: 0; pointer-events: none; }
+.draw-layer .dg:hover .stats, .draw-layer .dg.sel .stats, .draw-layer .stats.pin { opacity: 1; }
+.draw-layer .pill { pointer-events: none; }
+.draw-layer .pill rect { fill: var(--text); }
+.draw-layer .pill text { fill: var(--bg); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.draw-layer .pill.reward rect { fill: var(--reward-ink); } .draw-layer .pill.risk rect { fill: var(--risk-ink); }
+[data-theme="light"] .draw-layer .pill text { fill: #fff; }
+.draw-layer .ruler { stroke: none; }
+.draw-layer .ruler.up { fill: var(--reward-fill); } .draw-layer .ruler.down { fill: var(--risk-fill); }
+.draw-layer .ruler-line { fill: none; stroke: var(--reward-ink); stroke-width: 1.3; } .draw-layer .ruler-line.down { stroke: var(--risk-ink); }
+.draw-flyout { min-width: 196px; } .draw-flyout small { padding: 5px 8px 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.draw-style { padding: 5px; gap: 5px; max-width: calc(100% - 16px); box-sizing: border-box; overflow-x: auto; scrollbar-width: none; }
+.draw-style > button[data-color] { flex: none; margin-inline: 2px; }
+.draw-style .txt, .draw-style .ln { flex: none; display: inline-grid; place-items: center; width: auto; height: 28px; min-width: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 600; }
+.draw-style .txt:hover, .draw-style .ln:hover { background: var(--surface-2); }
+.draw-style .seg { flex: none; display: inline-flex; gap: 2px; padding-inline: 3px; border-inline: 1px solid var(--line); } .draw-style .seg:first-child { border-left: 0; }
+.draw-style button.txt.on, .draw-style button.ln.on { outline: 0; background: var(--text); color: var(--bg); }
+.draw-style .ln i { display: block; width: 14px; background: currentColor; } .draw-style .ln i.dash { height: 0; background: none; border-top: 2px dashed; }
+.smc-line.ses { border-top: 1px solid color-mix(in srgb, var(--text) 75%, transparent); color: color-mix(in srgb, var(--text) 80%, transparent); }
+.smc-line.ses span { left: auto; right: 2px; transform: translateY(-100%); font-weight: 600; } .smc-line.ses.low span { transform: translateY(2px); }
+@media (max-width: 760px) { .draw-style .txt, .draw-style .ln { height: 34px; min-width: 34px; } }
+@media (max-width: 760px) { #panes:has(.draw-style:not(.hidden)) .draw-bar { visibility: hidden; } } /* one bar at a time over a small chart */

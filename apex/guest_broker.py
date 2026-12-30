@@ -224,7 +224,7 @@ class GuestBrokers:
 
     # ------------------------------------------------------------------ a guest's own actions
 
-    def status(self, gid: str) -> dict:
+    def status(self, gid: str, start: bool = False) -> dict:
         o, d = self.owner, self._load(gid)
         base = {"allowed": o["allow_link"] and not o["stopped"], "allow_real": o["allow_real"], "stopped": o["stopped"],
                 "linked": bool(d.get("login")), "bot": d["bot"], "log": d["log"][:30], "max_risk": MAX_RISK}  # fmt: skip
@@ -232,7 +232,7 @@ class GuestBrokers:
             return base
         base.update(login=d["login"], server=d["server"], kind=d.get("kind"), real_ack=bool(d.get("real_ack")),
                     company=d.get("company"), running=gid in self.terms)  # fmt: skip
-        if gid not in self.terms:
+        if gid not in self.terms and not start:  # MetaTrader isn't started just to look
             return {**base, "account": d.get("seen"), "positions": None}
         try:
             with self.locks.setdefault(gid, threading.Lock()):

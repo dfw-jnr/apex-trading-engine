@@ -676,7 +676,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         body = request.get_json(silent=True) or {}
         try:
             if request.method == "GET":
-                return guest_brokers.status(gid)
+                return guest_brokers.status(gid, start=request.args.get("start") == "1")
             act = body.get("action")
             if act == "link":
                 return guest_brokers.link(gid, email, body.get("server", ""), body.get("login", ""),

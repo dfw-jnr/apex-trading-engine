@@ -201,7 +201,7 @@ def trade(**kw):
         "stop": 3490.0,
         "target": 3520.0,
         "score": 0.7,
-        "time": time.time(),
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         **kw,
     }
 

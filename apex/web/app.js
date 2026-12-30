@@ -395,8 +395,24 @@ function applyLook(changes = {}) {
 const lookMenu = document.createElement("div");
 lookMenu.className = "look-menu hidden";
 document.body.appendChild(lookMenu);
+// A colour field sends a new colour many times a second while it is dragged: only the newest one per frame counts.
+const perFrame = (fn) => {
+  let latest = null;
+  return (...args) => {
+    if (!latest) requestAnimationFrame(() => { const a = latest; latest = null; fn(...a); });
+    latest = args;
+  };
+};
+// Built once, then only marked: replacing a colour field while its picker is open closes the picker.
 function renderLookMenu() {
   const cur = (k) => (look[k] || cssVar(`--${k}`)).toLowerCase();
+  if (lookMenu.firstElementChild) {
+    for (const b of lookMenu.querySelectorAll(".lm-theme button")) b.classList.toggle("on", b.dataset.theme === look.theme);
+    for (const b of lookMenu.querySelectorAll(".lm-candles button")) b.classList.toggle("on", b.dataset.classic ? look.candles === "classic" : look.candles !== "classic" && cur("up") === b.dataset.up && cur("down") === b.dataset.down);
+    for (const b of lookMenu.querySelectorAll(".lm-accents button")) b.classList.toggle("on", b.dataset.accent === cur("accent"));
+    for (const i of lookMenu.querySelectorAll("[data-pick]")) if (i.value !== cur(i.dataset.pick)) i.value = cur(i.dataset.pick);
+    return;
+  }
   lookMenu.innerHTML = `
     <div class="lm-row"><b>Look</b><button class="lm-x" data-act="close" aria-label="Close">✕</button></div>
     <div class="seg lm-theme">
@@ -422,7 +438,7 @@ function renderLookMenu() {
     <button class="ghost lm-reset" data-act="reset">Back to the original colors</button>`;
 }
 lookMenu.addEventListener("click", (e) => {
-  e.stopPropagation(); // the menu re-draws itself, so the outside-click check below must not see this click
+  e.stopPropagation(); // the outside-click check below must not see this click
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.act === "close") lookMenu.classList.add("hidden");
@@ -432,7 +448,8 @@ lookMenu.addEventListener("click", (e) => {
   else if (b.dataset.up) applyLook({ up: b.dataset.up, down: b.dataset.down, candles: null });
   else if (b.dataset.accent) applyLook({ accent: b.dataset.accent });
 });
-lookMenu.addEventListener("input", (e) => { const k = e.target.dataset.pick; if (k) applyLook({ [k]: e.target.value, ...(k === "accent" ? {} : { candles: null }) }); });
+const pickLook = perFrame((k, color) => applyLook({ [k]: color, ...(k === "accent" ? {} : { candles: null }) }));
+lookMenu.addEventListener("input", (e) => { const k = e.target.dataset.pick; if (k) pickLook(k, e.target.value); });
 $("theme").addEventListener("click", (e) => {
   e.stopPropagation();
   lookMenu.style.top = `${document.querySelector(".topbar").getBoundingClientRect().bottom + 6}px`;
@@ -597,9 +614,10 @@ function saveColors(id) {
   renderIndicators();
   drawBoxes();
 }
+const pickInd = perFrame((c, color) => { indColors[c] = color; saveColors(c.startsWith("smc:") ? null : c); });
 indMenu.addEventListener("input", (e) => {
   const c = e.target.dataset.color;
-  if (c) { indColors[c] = e.target.value; saveColors(c.startsWith("smc:") ? null : c); }
+  if (c) pickInd(c, e.target.value);
   if (e.target.dataset.alpha != null) { indColors["smc:alpha"] = +e.target.value; saveColors(); }
 });
 indMenu.addEventListener("change", (e) => {

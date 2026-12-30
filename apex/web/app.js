@@ -1,6 +1,7 @@
-import { initDrawing } from "/static/draw.js?v=20261230v";
+import { initDrawing } from "/static/draw.js?v=20261230w";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230v";
-import { initPanes } from "/static/panes.js?v=20261229f";
+import { initPanes } from "/static/panes.js?v=20261230w";
+import { createChart, initZone, stamp } from "/static/tz.js?v=20261230w";
 import { smartMoney } from "/static/smc.js?v=20261224b";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
@@ -209,7 +210,7 @@ async function stampPicture(shot) {
   return out;
 }
 const smallScreen = matchMedia("(max-width: 700px)").matches; // a phone: more candles, less empty room beside them
-const chart = LW.createChart(chartEl, {
+const chart = createChart(LW, chartEl, {
   autoSize: true,
   layout: { background: { color: "#0c1018" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
   grid: { vertLines: { color: "#161e2a" }, horzLines: { color: "#161e2a" } },
@@ -1175,7 +1176,7 @@ const bot = { on: false };
 function botLog(msg) {
   const el = $("bot-log");
   if (el.querySelector("p")) el.innerHTML = "";
-  const when = new Date(state.candles.at(-1).time * 1000).toUTCString().slice(5, 22);
+  const when = stamp(state.candles.at(-1).time, true);
   el.insertAdjacentHTML("afterbegin", `<div><span class="muted">${when}</span> ${msg}</div>`);
   while (el.children.length > 50) el.lastChild.remove();
 }
@@ -1934,7 +1935,7 @@ function renderBtStats() {
   finishReplay();
 }
 
-const replayTime = () => ($("rb-time").textContent = new Date(state.candles.at(-1).time * 1000).toUTCString().slice(5, 22));
+const replayTime = () => ($("rb-time").textContent = stamp(state.candles.at(-1).time, true));
 function playReplay() { const r = state.replay; if (!r || r.timer) return; r.timer = setInterval(replayStep, +$("rb-speed").value); $("rb-play").textContent = "⏸"; }
 function pauseReplay() { const r = state.replay; if (!r?.timer) return; clearInterval(r.timer); r.timer = null; $("rb-play").textContent = "▶"; }
 
@@ -2245,7 +2246,7 @@ chart.subscribeCrosshairMove((p) => {
   if (!p.point || p.time == null) { scissor.classList.add("hidden"); return; }
   scissor.classList.remove("hidden");
   scissor.style.left = `${p.point.x}px`;
-  scissor.querySelector("span").textContent = new Date(p.time * 1000).toUTCString().slice(5, 22);
+  scissor.querySelector("span").textContent = stamp(p.time, true);
 });
 chart.subscribeClick((p) => {
   if (!pickingStart || p.time == null) return;
@@ -2718,14 +2719,24 @@ $("watch-list").addEventListener("click", (e) => {
   if (isPhone()) closePanel(); else renderWatch();
 });
 
-// How long until the candle on the chart closes, and the time in Malta.
-const maltaTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Malta", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+// How long until the candle on the chart closes, and the clock in the chosen time zone. On a small screen the
+// clock sits in the empty corner where the price and time axes meet.
+const tzButton = document.createElement("button");
+tzButton.id = "tz-btn"; tzButton.type = "button"; tzButton.title = "Time zone of the chart";
+tzButton.setAttribute("aria-haspopup", "listbox"); tzButton.setAttribute("aria-expanded", "false");
+tzButton.innerHTML = "<b></b><span></span>";
+const tzTick = initZone(tzButton, () => { if (state.replay) toast("End the replay first, then change the time zone"); return !state.replay; });
+const tzSmall = matchMedia("(max-width: 1100px)");
+const placeTz = () => (tzSmall.matches ? chartEl.parentElement.append(tzButton) : $("candle-clock").after(tzButton));
+tzSmall.addEventListener("change", placeTz);
+placeTz(); tzTick();
 setInterval(() => {
   if (document.hidden) return;
   const left = state.displayMin * 60 - (Math.floor(Date.now() / 1000) % (state.displayMin * 60)), two = (x) => String(x).padStart(2, "0");
   const h = Math.floor(left / 3600), clock = `${h ? `${h}:` : ""}${two(Math.floor((left % 3600) / 60))}:${two(left % 60)}`;
   const shut = home.watch?.find((m) => m.symbol === state.symbol)?.open === false;
-  $("candle-clock").innerHTML = `${state.replay ? "" : shut ? "<span>Market closed</span>" : `<span>Candle closes in <b>${clock}</b></span>`}<span>Malta <b>${maltaTime.format(new Date())}</b></span>`;
+  $("candle-clock").innerHTML = `${state.replay ? "" : shut ? "<span>Market closed</span>" : `<span>Candle closes in <b>${clock}</b></span>`}`;
+  tzTick();
 }, 1000);
 
 // ------------------------------------------------------------------ buttons on the right

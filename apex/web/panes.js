@@ -5,6 +5,8 @@
 // only show candles and the price. Clicking one moves the full chart there with that panel's market and
 // candle size, and leaves a light chart behind. On a phone there is always just the one chart.
 
+import { createChart, stamp } from "/static/tz.js?v=20261230w";
+
 const LAYOUTS = {
   1: { n: 1, name: "One chart" },
   "2h": { n: 2, name: "2 side by side" },
@@ -112,11 +114,7 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
 
   // ---------------------------------------------------------------- light charts
 
-  // "Fri 18 Dec 20:45" is too wide for the axis of a small chart. Times are UTC, like the axis.
-  const shortTime = (t, year = false) => {
-    const d = new Date(t * 1000), two = (x) => String(x).padStart(2, "0");
-    return `${d.getUTCDate()} ${d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}${year ? ` ${d.getUTCFullYear()}` : ""} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
-  };
+  // "Fri 18 Dec 20:45" is too wide for the axis of a small chart.
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
   const chartLook = () => {
     const o = chart.options(), tag = getComputedStyle(document.documentElement).getPropertyValue("--pane-tag").trim();
@@ -125,7 +123,7 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
       grid: { vertLines: { color: o.grid.vertLines.color }, horzLines: { color: o.grid.horzLines.color } },
       rightPriceScale: { borderColor: o.rightPriceScale.borderColor }, timeScale: { borderColor: o.timeScale.borderColor },
       crosshair: tag ? { vertLine: { labelBackgroundColor: tag }, horzLine: { labelBackgroundColor: tag } } : {},
-      localization: { timeFormatter: (t) => shortTime(t) },
+      localization: { timeFormatter: (t) => stamp(t) },
     };
   };
   const candleLook = () => pick(series.options(), ["upColor", "downColor", "borderVisible", "borderUpColor", "borderDownColor", "wickUpColor", "wickDownColor"]);
@@ -140,7 +138,7 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
       this.el.innerHTML = `<div class="pane-head"></div><div class="pane-chart"></div><p class="pane-note"></p>`;
       root.appendChild(this.el);
       const look = chartLook();
-      this.chart = LW.createChart(this.el.children[1], {
+      this.chart = createChart(LW, this.el.children[1], {
         autoSize: true, ...look, timeScale: { ...look.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 6 },
         crosshair: { ...look.crosshair, mode: LW.CrosshairMode.Normal },
       });
@@ -252,7 +250,7 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
       else if (l.symbol !== m.symbol || l.min !== m.min) l.to(m.symbol, m.min);
     }
     tight();
-    chart.applyOptions({ localization: { timeFormatter: (t) => shortTime(t, !split()) } });
+    chart.applyOptions({ localization: { timeFormatter: (t) => stamp(t, !split()) } });
     arranged(max ? 1 : n);
     button.classList.toggle("on", n > 1);
     save();

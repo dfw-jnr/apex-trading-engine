@@ -2,7 +2,8 @@
 // notes, trade planning, alerts, plus magnet, lock, hide, undo and delete.
 // Drawings are kept per market in this browser and follow the chart as it moves and zooms.
 
-import { PALETTE } from "/static/indset.js?v=20261231h";
+import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231m";
+import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231m";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -69,15 +70,12 @@ const GROUPS = [
   ["long", "short", "range", "prange", "drange", "vwap"],
   ["alert"],
 ];
-const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618];
-const ALL_FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.705, 0.786, 1, 1.272, 1.618, 2, 2.618];
-const levelsOf = (d) => d.lv || FIB;
 const INK = "var(--text)"; // black on a light chart, white on a dark one
 const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
 const ONE_POINT = new Set(["hline", "hray", "vline", "text", "arrowup", "arrowdown", "alert", "vwap"]);
 
-export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minutes, toast, decimals, onAlert, onSize }) {
+export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minutes, toast, decimals, onAlert, onSize, timeframes }) {
   const ts = chart.timeScale();
   let tool = "cursor";
   let drawings = [];
@@ -181,7 +179,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   pop.className = "draw-pop hidden";
   wrap.append(styleBar, pop);
   const isRange = (d) => /range$/.test(d.type);
-  const filled = (d) => ["rect", "ellipse", "channel", "fib"].includes(d.type);
+  const filled = (d) => ["rect", "ellipse", "channel"].includes(d.type);
   const lined = (d) => !isPos(d) && !isRange(d) && !["text", "arrowup", "arrowdown"].includes(d.type);
   const canLabel = (d) => (lined(d) && !["brush", "fib", "vwap"].includes(d.type));
   // The colours a drawing can have: what it is called, where it is kept, and what it is before you pick one.
@@ -190,9 +188,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     win: ["Target colour", "win", "wo", () => "var(--reward-ink)"],
     loss: ["Stop colour", "loss", "lo", () => "var(--risk-ink)"],
     line: ["Colour", "color", null, () => COLORS[0]],
+    fib: ["One colour for every level", "one", null, () => "linear-gradient(90deg, #f23645, #ff9800, #089981, #2962ff)"],
     fill: ["Fill colour", "fill", "fo", (d) => d.color || COLORS[0]],
   };
-  const paints = (d) => (isPos(d) ? ["text", "win", "loss"] : isRange(d) ? [] : filled(d) ? ["line", "fill"] : ["line"]);
+  const paints = (d) => (isPos(d) ? ["text", "win", "loss"] : isRange(d) ? [] : d.type === "fib" ? ["fib"] : filled(d) ? ["line", "fill"] : ["line"]);
   const icon = (id) => `<svg viewBox="0 0 20 20">${I[id]}</svg>`;
   function renderStyleBar() {
     if (pop.d && pop.d !== selected) closePop();
@@ -202,7 +201,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       + b("looks", "bookmark", "Saved looks") + "<hr>"
       + paints(d).map((k) => {
         const [title, at, , base] = PAINT[k];
-        return `<button data-do="paint" data-paint="${k}" class="paint" title="${title}" aria-label="${title}">${icon(k === "text" || d.type === "text" ? "text" : k === "line" ? "pen" : "bucket")}<i class="${k === "fill" ? "thin" : ""}" style="--s:${d[at] || base(d)}"></i></button>`;
+        return `<button data-do="paint" data-paint="${k}" class="paint" title="${title}" aria-label="${title}">${icon(k === "text" || d.type === "text" ? "text" : k === "line" || k === "fib" ? "pen" : "bucket")}<i class="${k === "fill" ? "thin" : ""}" style="--s:${d[at] || base(d)}"></i></button>`;
       }).join("")
       + (canLabel(d) ? b("label", "text", "Text on the drawing") : "")
       + (lined(d) ? `<button data-do="wide" class="pick" title="Thickness" aria-label="Thickness"><i style="border-top-width:${d.w || 2}px"></i><span>${d.w || 2}px</span></button><button data-do="line" class="pick" title="Line style" aria-label="Line style"><i style="border-top-style:${{ dot: "dotted", dash: "dashed", true: "dashed" }[d.dash] || "solid"}"></i></button>` : "")
@@ -230,6 +229,28 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   styleBar.addEventListener("pointermove", (e) => { if (grip) { opts.barAt = [e.clientX - grip.x, e.clientY - grip.y]; placeBar(); } });
   for (const k of ["pointerup", "pointercancel"]) styleBar.addEventListener(k, () => { if (grip) { grip = null; saveOpts(); } });
 
+  // The Fibonacci tool has a full settings window. Everything done in it is one step for undo.
+  let fibOpen = null;
+  function openFib(d) {
+    closePop(); closeSettings();
+    const all = timeframes().map(([m]) => m), first = JSON.stringify(d), looks = ((opts.looks ||= {}).fib ||= []);
+    let was = fibSet(d, decimals(d.a.p), all);
+    remember();
+    openSettings({
+      title: NAMES.fib, tabs: FIB_TABS, set: was, timeframes: timeframes(), presets: [...FIB_PRESETS, ...looks.map(fibTemplate)],
+      change: (set) => { fibApply(d, set, was, all); was = JSON.parse(JSON.stringify(set)); save(); render(); },
+      keep: (name) => { looks.push({ name, ...lookOf(d) }); if (looks.length > 8) looks.shift(); saveOpts(); toast("Template saved"); return fibTemplate(looks.at(-1)); },
+      done: (kept) => {
+        fibOpen = null;
+        if (!drawings.includes(d)) return;
+        if (kept && JSON.stringify(d) !== first) { (opts.def ||= {}).fib = lookOf(d); saveOpts(); return; } // the next one starts like this
+        for (const k of Object.keys(d)) delete d[k];
+        Object.assign(d, JSON.parse(first)); history.pop(); save(); render();
+      },
+    });
+    fibOpen = d;
+  }
+
   // One change to a drawing: can be undone, and is saved.
   const change = (fn) => { remember(); fn(); save(); render(); };
   const clone = (d, dt = 6 * step()) => {
@@ -241,7 +262,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const drop = (d) => change(() => { drawings = drawings.filter((x) => x !== d); selected = null; });
 
   // What makes up a drawing's look, for saved looks and for "use for new ones".
-  const LOOK = ["color", "w", "dash", "fill", "fo", "win", "wo", "loss", "lo", "tc", "size", "pin", "lv"];
+  const LOOK = ["color", "w", "dash", "fill", "fo", "win", "wo", "loss", "lo", "tc", "size", "pin", "lv", "fs", "one"];
   const lookOf = (d) => Object.fromEntries(LOOK.filter((k) => d[k] != null).map((k) => [k, d[k]]));
   const wear = (d, look) => { for (const k of LOOK) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(look))); };
   const kind = (d) => (isPos(d) ? "position" : d.type);
@@ -252,7 +273,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const spots = (d) => {
     if (isPos(d)) return [["Entry", d.a.p], ["Target", d.tp], ["Stop", d.b.p]];
     if (d.type === "vwap") return [["VWAP now", vwap(d).at(-1)?.[1]]].filter(([, p]) => p);
-    if (d.type === "fib") return levelsOf(d).filter((f) => f <= 1).map((f) => [`${f}`, d.b.p - (d.b.p - d.a.p) * f]);
+    if (d.type === "fib") return fibLevels(d).filter((l) => l.price > 0).map((l) => [`${l.f}`, l.price]);
     if (d.type === "brush" || d.type === "drange" || d.type === "vline") return [];
     if (!d.b || ["hline", "hray", "text", "arrowup", "arrowdown"].includes(d.type)) return [["This price", d.a.p]];
     if (["trend", "ray", "extended", "channel"].includes(d.type) && d.b.t !== d.a.t) {
@@ -265,7 +286,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const PANELS = {
     paint(d, k) {
       const [title, at, op] = PAINT[k], now = d[at];
-      return `<small>${title}</small><div class="autos"><button data-hue="" class="auto${now ? "" : " on"}">Automatic</button>${k === "line" ? `<button data-hue="${INK}" class="auto${now === INK ? " on" : ""}">Black / white</button>` : ""}</div><div class="pal">${PALETTE.map((c) => `<button data-hue="${c}" style="background:${c}" class="${now === c ? "on" : ""}" aria-label="${c}"></button>`).join("")}</div>`
+      return `<small>${title}</small><div class="autos"><button data-hue="" class="auto${now ? "" : " on"}">${k === "fib" ? "Each its own" : "Automatic"}</button>${k === "line" || k === "fib" ? `<button data-hue="${INK}" class="auto${now === INK ? " on" : ""}">Black / white</button>` : ""}</div><div class="pal">${PALETTE.map((c) => `<button data-hue="${c}" style="background:${c}" class="${now === c ? "on" : ""}" aria-label="${c}"></button>`).join("")}</div>`
         + (op ? `<label class="slide"><span>Strength</span><input type="range" min="0" max="80" step="5" value="${d[op] ?? (isPos(d) ? 30 : 10)}" data-op="${op}"><b>${d[op] ?? (isPos(d) ? 30 : 10)}%</b></label>` : "");
     },
     wide: (d) => `<small>Thickness</small>${[1, 2, 3, 4].map((n) => row(`w:${n}`, `<i class="ln" style="border-top-width:${n}px"></i>${n}px`, (d.w || 2) === n)).join("")}`,
@@ -283,8 +304,6 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
           ${chips([1, 2, 3, 4].map((n) => [`rr:${n}`, `${n}R`, Math.abs(rr - n) < 0.01]))}${row("pin", "Always show the figures", d.pin, 'role="switch"')}${row("flip", d.type === "long" ? "Turn into a short" : "Turn into a long")}`;
       } else if (d.type === "text") {
         out = `<small>Note</small><label class="fld"><input data-note type="text" maxlength="120" value="${escapeText(d.text)}"></label>${chips([[12, "Small"], [14, "Medium"], [19, "Large"]].map(([n, name]) => [`size:${n}`, name, (d.size || 14) === n]))}`;
-      } else if (d.type === "fib") {
-        out = `<small>Levels</small>${chips(ALL_FIB.map((f) => [`lv:${f}`, f, levelsOf(d).includes(f)]))}${field("a", "From", d.a.p)}${field("b", "To", d.b.p)}`;
       } else if (d.type !== "brush" && d.type !== "vline" && d.type !== "drange" && d.type !== "vwap") {
         out = `<small>${NAMES[d.type]}</small>${field("a", d.b && !ONE_POINT.has(d.type) ? "First price" : "Price", d.a.p)}${d.b && !ONE_POINT.has(d.type) ? field("b", "Second price", d.b.p) : ""}`;
       } else out = `<small>${NAMES[d.type]}</small>`;
@@ -319,7 +338,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const b = e.target.closest("button"), d = selected;
     if (!b || !d) return;
     const k = b.dataset.do;
-    if (k === "del") drop(d);
+    if (k === "set" && d.type === "fib") openFib(d);
+    else if (k === "del") drop(d);
     else if (k === "lock") { closePop(); change(() => { if (d.lock) delete d.lock; else d.lock = true; }); toast(d.lock ? "Locked in place" : "Unlocked"); }
     else if (k === "label") {
       closePop();
@@ -347,10 +367,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (k === "pin") change(() => { d.pin = !d.pin; });
     else if (k === "tf") change(() => { if (d.tf) delete d.tf; else d.tf = minutes(); });
     else if (k === "flip") change(() => { d.type = d.type === "long" ? "short" : "long"; d.b.p = 2 * d.a.p - d.b.p; d.tp = 2 * d.a.p - d.tp; });
-    else if (k === "lv") {
-      const on = levelsOf(d), next = on.includes(+v) ? on.filter((f) => f !== +v) : [...on, +v].sort((m, n) => m - n);
-      if (next.length) change(() => { d.lv = next; });
-    } else if (k === "keep") { looks.push({ name: `Look ${looks.length + 1}`, ...lookOf(d) }); if (looks.length > 8) looks.shift(); saveOpts(); toast("Look saved"); }
+    else if (k === "keep") { looks.push({ name: `Look ${looks.length + 1}`, ...lookOf(d) }); if (looks.length > 8) looks.shift(); saveOpts(); toast("Look saved"); }
     else if (k === "forget") { looks.splice(+v, 1); saveOpts(); }
     else if (k === "wear") change(() => { const { name, ...look } = looks[+v]; wear(d, look); });
     else if (k === "default") { (opts.def ||= {})[kind(d)] = lookOf(d); saveOpts(); toast("New ones will look like this"); }
@@ -572,20 +589,35 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     } else if (d.type === "fib") {
       const p = two(); if (!p) return;
       const [x1, y1, x2, y2] = p;
-      const L = Math.min(x1, x2), R = Math.max(x1, x2, L + 40);
-      const roomy = L > 110; // no space on the left: the figures go inside
-      const FIBS = levelsOf(d), levels = FIBS.map((f) => [f, d.b.p - (d.b.p - d.a.p) * f]);
-      for (let i = 0; i < levels.length - 1; i++) {
-        const ya = yOf(levels[i][1]), yb = yOf(levels[i + 1][1]);
-        if (ya != null && yb != null) fill("rect", { x: L, y: Math.min(ya, yb), width: R - L, height: Math.abs(yb - ya), class: `fibband ${FIBS[i] >= 0.5 && FIBS[i + 1] <= 0.618 ? "key" : FIBS[i] >= 1 ? "beyond" : ""}` });
+      const L = Math.min(x1, x2), R = Math.max(x1, x2, L + 40), s = fibLook(d);
+      const left = s.ext === "left" || s.ext === "both", right = s.ext === "right" || s.ext === "both";
+      const X1 = left ? Math.min(0, L) : L, X2 = right ? Math.max(W, R) : R;
+      const levels = fibLevels(d, s).map((l) => ({ ...l, y: yOf(l.price) })).filter((l) => l.y != null);
+      if (s.bg) levels.slice(1).forEach((l, i) => {
+        const y = levels[i].y;
+        fill("rect", { x: X1, y: Math.min(y, l.y), width: X2 - X1, height: Math.abs(y - l.y), class: "fibband" }, `;fill:color-mix(in srgb, ${l.color} ${s.bgo}%, transparent)`);
+      });
+      if (s.bg || draft === d) el("rect", { x: L, y: Math.min(y1, y2), width: R - L, height: Math.abs(y2 - y1), class: "hit-fill invisible" }, g);
+      const size = `;font-size:${s.size}px`, look = (dash, w) => `stroke-width:${w}px;stroke-dasharray:${{ dash: "8 6", dot: "1 5" }[dash] || "none"}`;
+      if (s.trend) {
+        el("line", { x1, y1, x2, y2, class: "hit" }, g);
+        el("line", { x1, y1, x2, y2, class: "stroke fibline", style: `stroke:${d.one || s.trendC || INK};${look(s.trendDash, s.trendW)}` }, g);
       }
-      for (const [f, price] of levels) {
-        const y = yOf(price); if (y == null) continue;
-        el("line", { x1: L, y1: y, x2: R, y2: y, class: `stroke fibline${f === 0.5 || f === 0.618 ? " key" : f > 1 ? " beyond" : ""}` }, g);
-        label(roomy ? L - 6 : L + 4, roomy ? y + 4 : y - 4, `${f} · ${fmtP(price)}`, `fib${f === 0.5 || f === 0.618 ? " key" : ""}`, roomy ? "end" : "start", g, c);
+      pen.font = `500 ${s.size}px ${getComputedStyle(chartEl).fontFamily}`;
+      for (const { f, price, color, y } of levels) {
+        el("line", { x1: X1, y1: y, x2: X2, y2: y, class: "hit" }, g);
+        el("line", { x1: X1, y1: y, x2: X2, y2: y, class: "stroke fibline", style: `stroke:${color};${look(d.dash === true ? "dash" : d.dash, d.w || 2)}` }, g);
+        const name = s.lev ? (s.as === "percents" ? `${+(f * 100).toFixed(2)}%` : `${f}`) : "", words = name && s.price ? `${name} (${fmtP(price)})` : name || (s.price ? fmtP(price) : "");
+        if (!words) continue;
+        // beside the line when there is room for it, otherwise on top of it
+        const wide = pen.measureText(words).width + 12, end = s.lh === "right", out = s.lvv === "middle" && s.lh !== "center" && (end ? !right && R + wide < W : !left && L > wide);
+        const x = s.lh === "center" ? (L + R) / 2 : out ? (end ? R + 8 : L - 8) : end ? Math.min(R, W) - 4 : Math.max(L, 0) + 4;
+        label(x, out ? y + s.size * 0.35 : s.lvv === "bottom" ? y + s.size + 3 : y - 5, words, "fib", s.lh === "center" ? "middle" : out === end ? "start" : "end", g, color + size);
       }
-      el("line", { x1, y1, x2, y2, class: "stroke mid" }, g);
-      el("rect", { x: L, y: Math.min(y1, y2), width: R - L, height: Math.abs(y2 - y1), class: "hit-fill invisible" }, g);
+      if (s.text && d.ftext) {
+        const top = Math.min(y1, y2), low = Math.max(y1, y2);
+        label({ left: L + 6, center: (L + R) / 2, right: R - 6 }[s.th], { top: top - 6, middle: (top + low) / 2 + s.size * 0.35, bottom: low + s.size + 4 }[s.tv], d.ftext, "fib hit-fill", { left: "start", center: "middle", right: "end" }[s.th], g, (d.one || INK) + size);
+      }
       handles.push(["a", x1, y1], ["b", x2, y2]);
     } else if (d.type === "rect" || d.type === "ellipse") {
       const p = two(); if (!p) return;
@@ -699,9 +731,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   }
   const solid = (c) => { const x = c.trim(); if (/^#/.test(x)) return x; pen.fillStyle = "#787b86"; pen.fillStyle = getComputedStyle(Object.assign(probe, { style: `color:${x}` })).color; return pen.fillStyle; };
   const probe = wrap.appendChild(Object.assign(document.createElement("i"), { hidden: true }));
-  const here = (d) => !d.tf || d.tf === minutes();
+  const here = (d) => (!d.tf || d.tf === minutes()) && (!d.tfs || d.tfs.includes(minutes()));
   function render() {
     if (selected && !here(selected)) selected = null;
+    if (fibOpen && !drawings.includes(fibOpen)) closeSettings(true); // deleted, undone or another market
     axisTags();
     svg.replaceChildren(); back.replaceChildren();
     const pane = chart.panes()[0];
@@ -827,6 +860,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const g = e.target.closest(".dg");
     const d = g && drawings[+g.dataset.idx];
     if (d?.type === "text") editNote(d);
+    else if (d?.type === "fib") openFib(d);
     else if (d) { closePop(); selected = d; render(); openPop("set", styleBar.querySelector('[data-do="set"]')); }
   });
   document.addEventListener("pointermove", (e) => {

@@ -675,9 +675,7 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .draw-layer .stroke { stroke-width: var(--w, 2px); stroke-dasharray: var(--dash, none); stroke-linecap: round; stroke-linejoin: round; }
 .draw-layer .dg.sel .stroke, .draw-layer .dg:hover .stroke { stroke-width: calc(var(--w, 2px) + .4px); }
 .draw-layer .dg .stroke.mid { stroke-width: 1px; stroke-dasharray: 4 4; }
-.draw-layer .dg .stroke.fibline { stroke-width: 1px; opacity: .65; } .draw-layer .dg .stroke.fibline.key { stroke-width: 1.6px; opacity: 1; } .draw-layer .dg .stroke.fibline.beyond { opacity: .35; }
-.draw-layer .fibband { fill: color-mix(in srgb, var(--c) 6%, transparent); } .draw-layer .fibband.key { fill: color-mix(in srgb, var(--c) 24%, transparent); } .draw-layer .fibband.beyond { fill: none; }
-.draw-layer .dl.fib { font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; } .draw-layer .dl.fib.key { font-weight: 700; }
+.draw-layer .dl.fib { font-weight: 500; font-variant-numeric: tabular-nums; }
 .draw-layer .dl.note { font-size: 14px; }
 .draw-note { position: absolute; z-index: 9; width: 230px; height: 34px; padding: 0 10px; box-sizing: border-box; border: 1.5px solid #2962ff; border-radius: 6px; outline: 0; background: var(--surface); font: 600 16px/1 inherit; font-family: inherit; }
 .draw-layer .stroke.invisible, .draw-layer .invisible { fill: transparent; }
@@ -814,3 +812,11 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 #prop-strip .neg { color: var(--bad); }
 .mine .prop-head h3 .prop-change { width: auto; margin: 0 0 0 8px; padding: 5px 11px; font-size: 13px; font-weight: 600; letter-spacing: 0; vertical-align: 4px; }
 .prop-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; } .prop-pick.hidden { display: none; } .mine .prop-pick select { width: auto; min-width: 230px; height: 40px; margin: 0; } .mine .prop-pick button { width: auto; margin: 0; padding: 0 16px; height: 40px; }
+/* the Fibonacci tool's settings window */
+.indset .ln.pair { display: grid; grid-template-columns: 17px minmax(0, 104px) 32px 17px minmax(0, 104px) 32px; gap: 8px 10px; justify-content: start; } .indset .ln.pair > :nth-child(4) { margin-left: 0; } .indset .ln.pair input[type="number"] { width: 100% !important; }
+.indset .ln.pair > .ck:first-child { min-width: 0; } .indset .ck:has(> input:not(:checked)) + input[type="number"], .indset .ck:has(> input:not(:checked)) + input[type="number"] + .sw { opacity: .42; }
+.indset .sw.many { background: linear-gradient(135deg, #f23645 50%, #089981 50%) content-box; } .indset input.price { width: 120px !important; } .indset input.long { flex: 1; min-width: 0; max-width: 250px; } .indset input[type="range"] { flex: 0 1 170px; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--text); }
+.indset.beside .ln > .ck:first-child:has(span) { min-width: 118px; } .indset.beside .ln:not(.pair) > .lb:first-child { min-width: 118px; }
+@media (min-width: 761px) { .indset.beside { left: auto; right: 24px; width: 440px; transform: translateY(-50%); } } /* the drawing stays in view */
+@media (max-width: 760px) { .indset.beside { max-height: 56dvh; } .indset.beside .ln:not(.pair) > .lb:first-child:first-child, .indset.beside .ln:not(.pair) > .ck:first-child:first-child:has(span):not(:only-child) { flex: 0 0 108px; min-width: 0; } .indset.beside select { padding-left: 7px; padding-right: 20px; background-position: right 6px center; }
+  .indset .ln.pair { grid-template-columns: 20px minmax(0, 1fr) 34px 20px minmax(0, 1fr) 34px; gap: 8px; } }

@@ -19,9 +19,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from apex import ntfy
+from apex import deriv, ntfy
 from apex.data import resample
 from apex.files import read_json, save_text
+from apex.hours import is_synthetic
 
 log = logging.getLogger("apex.practice")
 KEYS = ("balance", "open", "closed", "prices", "alerts", "ntfy")
@@ -51,6 +52,14 @@ def same_feed(t: dict, bars: pd.DataFrame, rule_sec: int = 900) -> bool:
     return bar["low"] - slack <= t["entry"] <= bar["high"] + slack
 
 
+def past_stop(t: dict, stop: float, price: float, start: int, end: int) -> float:
+    """The price a buy on Crash 1000 is stopped out at: where the drop landed, not the stop it jumped over.
+    `price` is what is known without asking Deriv: the worst this trade can have seen."""
+    after = max(start, -(-max(int(t["time"]), int(t.get("stop_at") or 0)) // 60) * 60)
+    landed = deriv.FEED.fill(t["symbol"].upper(), stop, after, end)
+    return min(stop, price if landed is None else landed)
+
+
 def settle(t: dict, bars: pd.DataFrame) -> tuple[float, str, int] | None:
     """(exit price, reason, time) if a stop or target was hit in `bars` (bid candles), else None.
 
@@ -60,7 +69,9 @@ def settle(t: dict, bars: pd.DataFrame) -> tuple[float, str, int] | None:
 
     A stop that was moved (profit protection) counts only from when it moved (`stop_at`): the
     candles before had prices beyond the new stop, and judging them by it closed trades at prices
-    that never came after the move (EURUSD and BTCUSD on 2026-12-16)."""
+    that never came after the move (EURUSD and BTCUSD on 2026-12-16).
+
+    Crash 1000 falls past a stop in one tick, so a buy there is closed where the drop landed (past_stop)."""
     rule_sec = int((bars.index[1] - bars.index[0]).total_seconds()) if len(bars) > 1 else 900
     spread = float(t.get("spread") or 0) if t["dir"] < 0 else 0.0
     opened = int(t["time"])
@@ -92,7 +103,11 @@ def settle(t: dict, bars: pd.DataFrame) -> tuple[float, str, int] | None:
             hit_stop = lo <= t["stop"] if t["dir"] > 0 else hi >= t["stop"]
         if hit_stop:
             gapped = not fresh and (o - t["stop"]) * t["dir"] < 0
-            return (float(o) if gapped else t["stop"]), "stop loss", start
+            fill = float(o) if gapped else t["stop"]
+            if not gapped and t["dir"] > 0 and is_synthetic(t.get("symbol") or ""):
+                known = bar["close"] if fresh or (moved and start <= moved) else lo
+                fill = past_stop(t, float(fill), float(known), start, start + rule_sec)
+            return fill, "stop loss", start
         if hit_target:
             return t["target"], "take profit", start
     return None

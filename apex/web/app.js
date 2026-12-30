@@ -881,12 +881,13 @@ function setModeBadge() {
 // Markets that are only there to watch (DXY): the analysis shows, but no order buttons. The server refuses
 // their orders too.
 const watchOnly = new Set();
+const practiceOnly = new Set(); // Crash 1000: practice accounts, the bot and Telegram, never a broker
 
 // Gold and the dollar index usually move opposite each other: a card on both markets' signal panels.
 async function loadDollarGold() {
   const symbol = state.symbol, box = $("dollar-box");
   if (symbol === "CRASH1000") {
-    box.innerHTML = '<div><small>About Crash 1000</small>A computer at Deriv makes this price: it climbs in small steps and drops suddenly, on average once every 1,000 ticks. No news or buyers move it, so the signal and odds here can\'t tell when the next drop comes.<br><span class="muted">Buy and Sell here use practice money only: no bot, no Telegram and no real account. A real drop can jump past your stop and lose more than practice shows.</span></div>';
+    box.innerHTML = '<div><small>About Crash 1000</small>A computer at Deriv makes this price: it climbs in small steps and drops suddenly, on average once every 1,000 ticks. No news or buyers move it, so the signal and odds here can\'t tell when the next drop comes.<br><span class="muted">Trades here use practice money only, never a real account. A drop can jump past your stop, so a stopped Buy can lose more than the amount you risked.</span></div>';
     return;
   }
   if (!["XAUUSD", "DXY"].includes(symbol)) { box.innerHTML = ""; return; }
@@ -1358,7 +1359,12 @@ const account = {
       const hitStop = t.dir > 0 ? sLow <= t.stop : sHigh >= t.stop;
       const hitTarget = t.dir > 0 ? high >= t.target : low <= t.target;
       const gapped = !fresh && (open - t.stop) * t.dir < 0;
-      if (hitStop) this.close(t.id, gapped ? open : t.stop, "stop loss", bar.time);
+      // Crash 1000 falls past a stop in one tick. Live, the laptop closes the buy where the drop landed;
+      // in Replay the candle's low is the closest there is.
+      const jumps = t.dir > 0 && practiceOnly.has(symbol);
+      if (hitStop && jumps && !state.replay) continue;
+      if (hitStop && jumps) this.close(t.id, Math.min(t.stop, open, low), "stop loss", bar.time);
+      else if (hitStop) this.close(t.id, gapped ? open : t.stop, "stop loss", bar.time);
       else if (hitTarget) this.close(t.id, t.target, "take profit", bar.time);
     }
     renderAccount();
@@ -2196,7 +2202,7 @@ function renderBot() {
   // Weekend hours, the same as apex/hours.py: everything but crypto is closed from Friday 21:00 to Sunday 22:00 GMT.
   const now = new Date(), day = now.getUTCDay(), hour = now.getUTCHours();
   const weekend = (day === 5 && hour >= 21) || day === 6 || (day === 0 && hour < 22);
-  const crypto = new Set(serverBot.symbols.filter((m) => m.category === "Crypto").map((m) => m.symbol));
+  const crypto = new Set(serverBot.symbols.filter((m) => m.category === "Crypto" || m.practice).map((m) => m.symbol));
   $("bot-paused").innerHTML = (s.paused || []).map((p) => `<p class="muted">⏸ ${escapeHtml(p.symbol)}: ${escapeHtml(p.strategy)} has been losing, so real money sits it out until ${new Date(p.until).toLocaleDateString()}. Practice trades continue.</p>`).join("");
   $("bot-status").innerHTML = s.symbols.map((sym) => {
     const m = s.markets[sym] || {};
@@ -2427,7 +2433,7 @@ $("map-now").addEventListener("click", async () => {
     });
   }
   const { symbols } = await symbolsSoon;
-  for (const s of symbols) if (s.watch_only && !s.practice) watchOnly.add(s.symbol);
+  for (const s of symbols) { if (s.watch_only) watchOnly.add(s.symbol); if (s.practice) practiceOnly.add(s.symbol); }
   const groups = {};
   for (const s of symbols) (groups[s.category] ??= []).push(s);
   $("symbol").innerHTML = Object.entries(groups).map(([cat, list]) =>

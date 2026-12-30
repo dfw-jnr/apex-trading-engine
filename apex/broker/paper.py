@@ -97,11 +97,12 @@ class PaperBroker(Broker):
 
     # ------------------------------------------------------------- simulation
 
-    def on_bar(self, symbol: str, time: pd.Timestamp, bar: pd.Series) -> list[Trade]:
+    def on_bar(self, symbol: str, time: pd.Timestamp, bar: pd.Series, jumps: bool = False) -> list[Trade]:
         """Feed one candle. Closes positions whose stop loss or take profit was touched.
 
         If both levels sit inside the same candle we cannot know which came first,
-        so the stop loss wins. Backtests stay pessimistic rather than flattering.
+        so the stop loss wins. Backtests stay pessimistic rather than flattering. With `jumps` (Crash 1000)
+        a buy's stop fills at the candle's low, because the price falls past the stop in one tick.
         """
         closed: list[Trade] = []
         for position in [p for p in self._positions.values() if p.symbol == symbol]:
@@ -115,7 +116,10 @@ class PaperBroker(Broker):
             if hit_sl:
                 # A gap through the stop fills at the open, not at the stop price.
                 gap = (bar["open"] - sl) * position.side.direction < 0
-                closed.append(self.close_position(position.id, bar["open"] if gap else sl, time, "stop_loss"))
+                fill = bar["open"] if gap else sl
+                if jumps and position.side is Side.BUY:
+                    fill = min(fill, bar["low"])
+                closed.append(self.close_position(position.id, fill, time, "stop_loss"))
             elif hit_tp:
                 closed.append(self.close_position(position.id, tp, time, "take_profit"))
         self._last_price[symbol] = float(bar["close"])

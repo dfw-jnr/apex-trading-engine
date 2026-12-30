@@ -15,6 +15,7 @@ import socket
 import ssl
 import struct
 import threading
+import time
 
 HOST, PATH = "api.derivws.com", "/trading/v1/options/ws/public"
 MOST = 6000  # candles kept per market; Deriv sends about 2,000 in one answer, so the first look takes a few
@@ -157,6 +158,22 @@ class Feed:
         if not rows:
             raise DerivError(f"Deriv: no candles for {ticker}")
         return rows
+
+    def fill(self, ticker: str, stop: float, start: int, end: int) -> float | None:
+        """What a sell order waiting at `stop` really gets: Crash 1000 falls many points in one tick, so the
+        first price at or below the stop is often well past it. Read from the one-minute candles from `start`
+        to `end` (epoch seconds); None when Deriv can't say."""
+        last = "latest" if end >= time.time() else str(end - 1)
+        try:
+            rows = self._part(
+                ticker, 60, int((max(end, time.time()) if last == "latest" else end) - start) // 60 + 1, last
+            )
+        except DerivError:
+            return None
+        for r in rows:
+            if start <= r["epoch"] < end and float(r["low"]) <= stop:
+                return float(r["low"])
+        return None
 
 
 FEED = Feed()

@@ -44,7 +44,9 @@ class Instrument:
     category: str  # Forex | Commodities | Indices | Crypto | Stocks
     tickers: dict[str, str] = field(default_factory=dict)  # source -> ticker
     watch_only: bool = False  # analysed and charted, but never traded (no orders, bot, copying or Telegram)
-    practice: bool = False  # watch_only, except that you can trade it by hand on the practice account
+    practice: bool = (
+        False  # practice accounts, the bot and Telegram only: a broker never gets an order for it
+    )
 
 
 def _fx(pair: str, name: str) -> Instrument:
@@ -106,7 +108,6 @@ CATALOGUE: dict[str, Instrument] = {
             "Crash 1000 (Deriv)",
             "Indices",
             {"deriv": "CRASH1000"},
-            watch_only=True,
             practice=True,
         ),
         _crypto("BTC", "Bitcoin"),
@@ -129,7 +130,8 @@ def watch_only(symbol: str) -> bool:
 
 
 def practice_only(symbol: str) -> bool:
-    """A market with practice trades by hand and nothing else: no orders, bot, copying or Telegram."""
+    """A market for practice trades, the bot and Telegram: never an order or a copy at a real broker (Exness
+    doesn't have Deriv's indices)."""
     inst = CATALOGUE.get(symbol.strip().upper())
     return inst is not None and inst.practice
 
@@ -228,6 +230,7 @@ def fetch_twelvedata(ticker: str, api_key: str, interval: str = "15min", size: i
     )  # fmt: skip
 
 
+_deriv_at: dict[tuple, float] = {}  # when Deriv last answered
 _deriv_kept: dict[
     tuple[str, int], pd.DataFrame
 ] = {}  # what was fetched before, so only new candles are asked
@@ -241,7 +244,11 @@ def fetch_deriv(ticker: str, minutes: int = 15) -> pd.DataFrame:
     try:
         rows = deriv.FEED.candles(ticker, seconds, count)
     except deriv.DerivError as exc:
+        # Deriv allows only so many questions a minute: a price a few seconds old is fine meanwhile.
+        if kept is not None and time.time() - _deriv_at.get(key, 0) < 30:
+            return kept
         raise ProviderError(str(exc)) from exc
+    _deriv_at[key] = time.time()
     df = _frame([r["epoch"] for r in rows], *([r[k] for r in rows] for k in ("open", "high", "low", "close")),
                 [1.0] * len(rows))  # fmt: skip
     if kept is not None and df.index[0] <= kept.index[-1]:

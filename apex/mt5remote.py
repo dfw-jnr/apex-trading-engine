@@ -64,15 +64,30 @@ class Rec(SimpleNamespace):
         return dict(vars(self))
 
 
+REC = "__mt5_record__"
+
+
 def plain(value: Any) -> Any:
-    """MetaTrader results as data that crosses a process boundary: records become Rec, recursively."""
+    """MetaTrader results as built-in data only (dicts, tuples, numbers, text), so they cross the process
+    boundary whatever version of this file each side loaded. A record becomes {REC: {...}}."""
     if hasattr(value, "_asdict"):
-        return Rec(**{k: plain(v) for k, v in value._asdict().items()})
+        return {REC: {k: plain(v) for k, v in value._asdict().items()}}
     if isinstance(value, (tuple, list)):
         return tuple(plain(v) for v in value)
     if isinstance(value, dict):
         return {k: plain(v) for k, v in value.items()}
     return value  # numbers, text, None and numpy arrays (price history) pickle as they are
+
+
+def wrap(value: Any) -> Any:
+    """The other half of plain(), in APEX's own process: records come back as Rec."""
+    if isinstance(value, dict):
+        if set(value) == {REC}:
+            return Rec(**{k: wrap(v) for k, v in value[REC].items()})
+        return {k: wrap(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return tuple(wrap(v) for v in value)
+    return value
 
 
 def _worker(conn, exe: str, login: int, password: str, server: str) -> None:
@@ -134,7 +149,7 @@ class RemoteMT5:
             kind, value, err = self._conn.recv()
         if kind == "err":
             raise RuntimeError(err)
-        return value
+        return wrap(value)
 
     def initialize(self, *_: Any, **__: Any) -> bool:
         return self.alive  # already started and logged in

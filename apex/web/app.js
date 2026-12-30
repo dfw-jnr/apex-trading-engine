@@ -1,11 +1,11 @@
-import { initDrawing } from "/static/draw.js?v=20261231h";
+import { initDrawing } from "/static/draw.js?v=20261231m";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
 import { smartMoney } from "/static/smc.js?v=20261231h";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
 import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
-import { SHOWS, openSettings } from "/static/indset.js?v=20261231h";
+import { SHOWS, openSettings } from "/static/indset.js?v=20261231m";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -479,7 +479,7 @@ const displayBars = () => {
 };
 const drawing = initDrawing({
   chart, series: candleSeries, wrap: $("panes"), chartEl, bars: displayBars,
-  symbol: () => state.symbol, minutes: () => state.displayMin, toast, decimals,
+  symbol: () => state.symbol, minutes: () => state.displayMin, toast, decimals, timeframes: () => TFS,
   onAlert: (p) => { const d = decimals(p); addAlert(state.symbol, +p.toFixed(d)); },
   // Long and short boxes: lots and money at the trade bar's risk % of the practice account.
   onSize: {

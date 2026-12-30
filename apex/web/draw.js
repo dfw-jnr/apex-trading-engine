@@ -796,7 +796,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const editNote = (d) => writeNote(timeToX(d.a.t), yOf(d.a.p), d.text, d.color, (t) => { if (t !== d.text) { remember(); d.text = t; save(); render(); } });
   // Shift keeps a line level.
   const LEVEL = new Set(["trend", "arrow", "ray", "extended"]);
-  const level = (e, d, pt, from) => (e.shiftKey && LEVEL.has(d.type) ? { ...pt, p: from.p } : pt);
+  const flat = (e, d, pt, from) => (e.shiftKey && LEVEL.has(d.type) ? { ...pt, p: from.p } : pt);
   capture.addEventListener("pointerdown", (e) => {
     const pt = pointAt(e);
     if (!pt) return;
@@ -813,7 +813,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       finish(base);
       return;
     }
-    if (draft) { updateDraft(draft, level(e, draft, pt, draft.a)); finish(draft); return; } // second tap of a tap-tap drawing
+    if (draft) { updateDraft(draft, flat(e, draft, pt, draft.a)); finish(draft); return; } // second tap of a tap-tap drawing
     draft = newDrawing(pt);
     draft.start = pt;
     render();
@@ -823,7 +823,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const pt = pointAt(e, opts.magnet && draft.type !== "brush");
     if (!pt) return;
     if (draft.type === "brush" && !e.buttons) return;
-    updateDraft(draft, level(e, draft, pt, draft.a));
+    updateDraft(draft, flat(e, draft, pt, draft.a));
     render();
   });
   capture.addEventListener("pointerup", (e) => {
@@ -832,7 +832,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (draft.type === "brush") { finish(draft); return; }
     if (draft.stage === 2) return; // the channel's width is set with the next tap
     const moved = Math.hypot(pt.x - draft.start.x, pt.y - draft.start.y) > 6;
-    if (moved) updateDraft(draft, level(e, draft, pt, draft.a));
+    if (moved) updateDraft(draft, flat(e, draft, pt, draft.a));
     if (moved || isPos(draft)) finish(draft); // a drag; otherwise wait for a second tap
   });
 
@@ -879,7 +879,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (drag.key === "c") updateDraft({ ...d, stage: 2, get c() { return d.c; }, set c(v) { d.c = v; } }, pt);
     else if (drag.key === "a" && isPos(d)) {
       d.a = { t: Math.min(pt.t, d.b.t - 2 * step()), p: beyond(beyond(pt.p, d.b.p, dir), d.tp, -dir) };
-    } else if (drag.key === "a" || drag.key === "b") d[drag.key] = { t: pt.t, p: level(e, d, pt, d[drag.key === "a" ? "b" : "a"] || pt).p };
+    } else if (drag.key === "a" || drag.key === "b") d[drag.key] = { t: pt.t, p: flat(e, d, pt, d[drag.key === "a" ? "b" : "a"] || pt).p };
     else if (drag.last) {
       const dp = pt.p - drag.last.p, dt = pt.t - drag.last.t;
       for (const k of ["a", "b"]) if (d[k]) d[k] = { t: d[k].t + dt, p: d[k].p + dp };
@@ -911,5 +911,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   setInterval(() => { if (!document.hidden && !drag && !(draft && draft.type === "brush")) render(); }, 250);
   renderBar();
   setTool("cursor");
-  return { load, render, undo };
+  // A horizontal line at a price, from the "+" on the price scale.
+  const level = (p) => { const t = bars().at(-1)?.time, was = tool; if (!t) return; tool = "hline"; const d = newDrawing({ t, p }); tool = was; change(() => { drawings.push(d); selected = d; }); };
+  return { load, render, undo, level };
 }

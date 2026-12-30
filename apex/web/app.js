@@ -1,4 +1,5 @@
-import { initDrawing } from "/static/draw.js?v=20261231q";
+import { initDrawing } from "/static/draw.js?v=20261231v";
+import { initAlerts } from "/static/alerts.js?v=20261231v";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
@@ -1761,12 +1762,23 @@ function drawBoxes() {
   }
   // price alerts on this market: a thin dashed line with a bell
   for (const x of account.alerts.filter((x) => x.symbol === state.symbol && !x.triggered)) {
-    const y = yOf(x.price);
-    if (y != null) html.push(`<div class="palert" style="top:${y}px;width:${W}px"><span>🔔 ${f(x.price)}${x.note ? ` · ${escapeHtml(x.note)}` : ""}</span></div>`);
+    const y = yOf(chartAlerts.priceOf(x));
+    if (y != null) html.push(chartAlerts.html(x, y, W));
   }
-  boxLayer.innerHTML = html.join("");
-  boxTint.innerHTML = tints.join("");
+  for (const [l, h] of [[boxLayer, html.join("")], [boxTint, tints.join("")]]) if (l.shown !== h) { l.innerHTML = h; l.shown = h; } // left alone under the pointer
 }
+const chartAlerts = initAlerts({
+  chart, series: candleSeries, chartEl, layer: boxLayer,
+  on: {
+    active: () => !state.replay && !!state.symbol, price: (p) => fmt(p, decimals(p)), name: () => marketName(state.symbol), toast, redraw: () => drawBoxes(),
+    find: (id) => account.alerts.find((x) => x.id === id),
+    add: (p) => addAlert(state.symbol, +p.toFixed(decimals(p))),
+    line: (p) => drawing.level(p),
+    // moved: a new alert, because which side the price must come from can change
+    move(id, p, note) { const { symbol } = this.find(id); account.alerts = account.alerts.filter((x) => x.id !== id); addAlert(symbol, +p.toFixed(decimals(p)), note); },
+    remove: (id) => { removeAlert(id); toast("Alert removed"); },
+  },
+});
 // Dragging a backtest trade's stop or target: the price follows the pointer, on the right side of the entry only.
 let btDrag = null;
 boxLayer.addEventListener("pointerdown", (e) => {
@@ -1826,6 +1838,10 @@ function addAlert(symbol, price, note = "") {
   drawBoxes();
   toast(`Alert set: ${marketName(symbol)} ${price >= now ? "rises to" : "falls to"} ${fmt(price, decimals(price))}`);
 }
+function removeAlert(id) {
+  account.alerts = account.alerts.filter((x) => x.id !== id);
+  account.save(); renderAccount(); drawBoxes();
+}
 function renderAlerts() {
   const list = [...account.alerts].sort((x, y) => (x.triggered ? 1 : 0) - (y.triggered ? 1 : 0) || y.created - x.created);
   $("alerts").innerHTML = list.map((x) => `<div class="alert-row ${x.triggered ? "done" : ""}">
@@ -1852,8 +1868,7 @@ $("alert-add").addEventListener("click", () => {
 $("alerts").addEventListener("click", (e) => {
   const id = e.target.closest("[data-alert-del]")?.dataset.alertDel;
   if (!id) return;
-  account.alerts = account.alerts.filter((x) => x.id !== id);
-  account.save(); renderAccount(); drawBoxes();
+  removeAlert(id);
 });
 // The laptop marks alerts as reached; tell this page too when it is open.
 let seenTriggered = null;

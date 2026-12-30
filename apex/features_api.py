@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
-from flask import request
+from flask import has_request_context, request
 
 from apex import ntfy
 from apex.live import MAGIC
@@ -27,6 +27,7 @@ from apex.mytrades import (
     bot_trades,
     challenge_check,
     guard_check,
+    practice_trades,
     summary,
     trades_from_deals,
     turned,
@@ -35,6 +36,7 @@ from apex.mytrades import (
 from apex.news import GUARD as NEWS
 from apex.news import currencies_for
 from apex.plainnews import calendar, heads_up
+from apex.practice import account_id
 from apex.setupmemory import MATCH_PCT, fingerprint, likeness
 
 log = logging.getLogger("apex.features")
@@ -42,9 +44,37 @@ HISTORY_DAYS = 365
 
 
 def register(
-    app, *, settings, live, bot, fetch, engine, owner_only, active=None, start: bool = False
+    app,
+    *,
+    settings,
+    live,
+    bot,
+    fetch,
+    engine,
+    owner_only,
+    active=None,
+    start: bool = False,
+    guest=lambda: None,
+    guest_bot=None,
+    guest_practice=None,
 ) -> Store:
     store = Store(Path(settings.data_dir) / "my_trading.json")
+    stores: dict[str, Store] = {}
+
+    def who_guest() -> str | None:
+        # The background watcher runs outside any request: that is always the owner's work.
+        return guest() if has_request_context() else None
+
+    def mine() -> Store:
+        """The owner's journal, or a signed-in guest's own one (data/users/<id>/), never the owner's."""
+        email = who_guest()
+        if email is None:
+            return store
+        uid = account_id(email)
+        if uid not in stores:
+            stores[uid] = Store(Path(settings.data_dir) / "users" / uid / "my_trading.json")
+        return stores[uid]
+
     cache: dict = {}
     topic = lambda: os.getenv("APEX_NTFY_TOPIC") or None  # noqa: E731
 
@@ -61,6 +91,11 @@ def register(
         return out
 
     def trades_for(who: str) -> list[dict]:
+        if who_guest() is not None:  # a guest's own practice account and own practice bot only
+            if who == "bot":
+                return bot_trades(list(guest_bot().state.get("closed", [])))
+            rows = practice_trades((guest_practice() or {}).get("closed") or [])
+            return [t for t in rows if t["by"] == who] if who in ("you", "bot") else rows
         if who == "bot":
             return bot_trades(list(bot.state.get("closed", [])))
         rows = broker_trades()
@@ -78,8 +113,7 @@ def register(
 
     @app.get("/api/my/results")
     def my_results():
-        if no := owner_only():
-            return no
+        store = mine()
         who = request.args.get("who", "you")
         days = int(request.args.get("days", 90) or 0)
         try:
@@ -94,8 +128,6 @@ def register(
     @app.get("/api/my/turned")
     def my_turned():
         """Losing trades that were winning first. Apart from the results, because it needs price history."""
-        if no := owner_only():
-            return no
         who, days = request.args.get("who", "you"), int(request.args.get("days", 90) or 0)
 
         def candles(symbol: str) -> pd.DataFrame:
@@ -112,8 +144,7 @@ def register(
 
     @app.post("/api/my/note")
     def my_note():
-        if no := owner_only():
-            return no
+        store = mine()
         b = request.get_json(silent=True) or {}
         if not b.get("key"):
             return {"error": "Which trade?"}, 400
@@ -121,8 +152,6 @@ def register(
 
     @app.get("/api/my/report")
     def my_report():
-        if no := owner_only():
-            return no
         who = request.args.get("who", "you")
         days = int(request.args.get("days", 7) or 7)
         try:
@@ -160,12 +189,11 @@ def register(
 
     @app.get("/api/my/checklist")
     def my_checklist():
-        return {"items": store.state["checklist"]}
+        return {"items": mine().state["checklist"]}
 
     @app.post("/api/my/checklist")
     def my_checklist_set():
-        if no := owner_only():
-            return no
+        store = mine()
         items = [
             str(x).strip()[:120]
             for x in (request.get_json(silent=True) or {}).get("items", [])
@@ -177,9 +205,7 @@ def register(
 
     @app.get("/api/my/challenge")
     def my_challenge():
-        if no := owner_only():
-            return no
-        c = store.state.get("challenge")
+        c = mine().state.get("challenge")
         out = {"presets": {k: v["name"] for k, v in CHALLENGES.items()}, "running": None}
         if c:
             try:
@@ -194,8 +220,7 @@ def register(
 
     @app.post("/api/my/challenge")
     def my_challenge_set():
-        if no := owner_only():
-            return no
+        store = mine()
         b = request.get_json(silent=True) or {}
         if b.get("stop"):
             store.state["challenge"] = None
@@ -384,7 +409,7 @@ def register(
 
     @app.get("/api/prop/live")
     def prop_live():
-        return prop.live_view()
+        return owner_only() or prop.live_view()
 
     def prop_tick() -> None:
         if prop.state.get("rule"):

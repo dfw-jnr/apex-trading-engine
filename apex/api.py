@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 import logging
 import math
 import os
@@ -512,6 +513,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.get("/api/account")
     def account():
+        if no := _owner_only():  # the laptop's own paper broker: the owner's
+            return no
         return {
             "broker": settings.broker,
             "balance": round(broker.balance(), 2),
@@ -580,6 +583,19 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def _is_owner() -> bool:
         who = (_who() or "").strip().lower()
         return not who or (owner_email is not None and who == owner_email)
+
+    def _guest() -> str | None:
+        """The signed-in email of anyone but the owner: they get a space of their own, never the owner's."""
+        return None if _is_owner() else (_who() or "").strip().lower()
+
+    @app.after_request
+    def _say_guest(resp):
+        # The page hides what only the owner can use; the server refuses it anyway.
+        if request.path == "/api/config" and resp.is_json and resp.status_code == 200:
+            doc = resp.get_json()
+            doc["guest"] = _guest() is not None
+            resp.set_data(json.dumps(doc))
+        return resp
 
     practice = PracticeBook(Path(settings.data_dir) / "accounts", _market_meta,
                             owner_topic=os.getenv("APEX_NTFY_TOPIC") or None, owner_email=owner_email)  # fmt: skip
@@ -744,11 +760,12 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     from apex.features_api import register as register_my_trading
 
     register_my_trading(app, settings=settings, live=live, bot=bot, fetch=_market_meta, engine=bot_engine,
-                        owner_only=_owner_only, active=active, start=start_bot)  # fmt: skip
+                        owner_only=_owner_only, active=active, start=start_bot,
+                        guest=_guest, guest_bot=lambda: bots.get(account_id(_who())), guest_practice=lambda: practice.read(_who()))  # fmt: skip
 
     @app.get("/api/active")
     def active_get():
-        return active.status()
+        return _owner_only() or active.status()
 
     @app.post("/api/active")
     def active_take_over():
@@ -801,6 +818,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.post("/api/maps/now")
     def maps_now():
+        if no := _owner_only():  # a new map is sent to the owner's phone
+            return no
         symbol = (request.get_json(silent=True) or {}).get("symbol", "XAUUSD")
         m = maps.make(symbol)
         if m is None:

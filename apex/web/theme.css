@@ -609,6 +609,18 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 #prop-strip { background: var(--surface); border-radius: 8px; padding: 6px 13px; font-variant-numeric: tabular-nums; }
 #prop-strip u { background: color-mix(in srgb, var(--muted) 28%, var(--surface)); }
 #prop-strip u s, #prop-strip i:nth-of-type(1) u s { background: var(--text); } #prop-strip u s.warm { background: var(--near); } #prop-strip u s.hot { background: var(--bad); }
+/* Challenge: enforcing line, open trades, the rules with their live state */
+.prop-enforce { margin: 10px 0; padding: 9px 12px; border-radius: 8px; font-size: 13px; border: 1px solid var(--line); }
+.prop-enforce.on { border-color: rgba(220, 38, 38, .45); background: rgba(220, 38, 38, .06); }
+.prop-open { margin: 12px 0; }
+.prop-open h4 { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin: 4px 0 6px; }
+.prop-rulelist { margin: 14px 0; }
+.prop-rulelist .pr { display: grid; grid-template-columns: 170px 170px 1fr; gap: 2px 12px; padding: 7px 0 7px 10px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; font-size: 13px; }
+.prop-rulelist .pr small { grid-column: 1 / -1; }
+.prop-rulelist .pr.ok { border-left-color: #15803d; } .prop-rulelist .pr.warn { border-left-color: #d97706; } .prop-rulelist .pr.bad { border-left-color: #dc2626; }
+.prop-room { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 0; }
+.prop-room b { font-size: 22px; }
+.prop-room.neg b { color: #dc2626; }
 
 /* ---- the journal's month, how you trade, what a trade means, and the rules on a replay ---- */
 .mine-cal { margin: 4px 0 22px; }

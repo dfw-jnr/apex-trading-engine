@@ -2754,9 +2754,9 @@ async function replayTrade(symbol, openTime) {
   startReplayAt(Math.max(50, i - 40));
   closePanel();
 }
-import("/static/coach.js?v=20261230t").then((m) => {
+import("/static/coach.js?v=20261230u").then((m) => {
   coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, pause: pauseReplay, stats: renderBtStats, renderAccount,
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261230t").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261230u").catch((e) => console.error("mine.js", e));

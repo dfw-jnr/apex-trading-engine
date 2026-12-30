@@ -5,17 +5,22 @@ installed one), so the main Exness terminal and its prices are never touched. Th
 terminal himself: APEX never sees or keeps the password. APEX then attaches to the terminal by its path
 (one helper process, apex/mt5remote.py) and reads balance, equity and open positions.
 
-Rules (from the challenge presets in apex/mytrades.py, or the owner's own numbers):
-- daily loss: from the balance at the firm's day reset (FTMO and most firms: midnight Prague time,
-  22:00/23:00 GMT), measured on equity, so open losses count as the firms count them;
-- maximum loss: from the starting balance, or trailing from the highest balance;
-- profit target and minimum trading days are shown, not enforced.
-Warnings go out once per rule per level (50, 80, 95% of a limit used) per day.
+Rules (the challenge presets in apex/mytrades.py, from each firm's published pages, or the owner's own):
+- daily loss: from the balance at the firm's day reset (midnight Prague time), measured on equity, so open
+  losses count as the firms count them;
+- maximum loss: from the starting balance, trailing from the highest balance, or (FTMO 1-step) trailing
+  from each day's opening balance up to the starting balance;
+- profit target, counted only once the minimum trading days are met (and, where the firm has one, the
+  best-day consistency rule holds);
+- inactivity, news windows and weekend holding where the firm has them.
+Limits are sizes of the challenge (10,000 -> 5% is 500); profit and loss count from the demo's balance at
+the start of the phase, so a demo that holds a different amount still works.
 
-A challenge runs in phases (phase 1, phase 2, then funded, as the firm publishes them). A broken limit
-ends the try; a reached target with the minimum days and nothing open passes the phase, and the owner
-starts the next one. Trades are closed only if the owner switched on "close before a breach" (off by
-default), and only on a demo account.
+Enforced like a prop firm, on the demo only: breaking a limit closes every open trade (the owner's too),
+cancels pending orders and ends the try. While a try is over (failed, or passed and waiting for the next
+phase) anything opened on the demo is closed at once. Before closing anything APEX checks the account is
+a demo and is the linked login; on any other account it only warns. The owner can switch enforcing off.
+A fast check runs every 2 seconds; the full one (history, curve, trading days) every 30.
 """
 
 from __future__ import annotations
@@ -37,9 +42,10 @@ from apex.mytrades import CHALLENGES
 log = logging.getLogger("apex.propwatch")
 LEVELS = (50, 80, 95)
 # Profit target of each phase, from the firms' published rules; after the last one the account is funded.
-PHASES = {"ftmo-2step": [10.0, 5.0], "ftmo-2step-p2": [5.0], "fundednext-stellar-2": [8.0, 5.0],
-          "fundednext-stellar-1": [10.0], "one-step-trailing": [10.0]}  # fmt: skip
-CLOSE_AT = 95  # "close before a breach": at 95% of a loss limit used
+PHASES = {"ftmo-2step": [10.0, 5.0], "ftmo-2step-p2": [5.0], "ftmo-1step": [10.0],
+          "fundednext-stellar-2": [8.0, 5.0], "fundednext-stellar-1": [10.0], "one-step-trailing": [10.0]}  # fmt: skip
+DEMO = 0  # MetaTrader's ACCOUNT_TRADE_MODE_DEMO
+NEWS_MIN = 2  # minutes either side of a high-impact release, where a challenge forbids news trading
 RESET_TZ = "Europe/Prague"  # where FTMO, FundedNext and most firms reset the trading day
 
 
@@ -61,27 +67,35 @@ def _dt(now: float):
 def check(state: dict, balance: float, equity: float, now: float) -> dict:
     """The rules against the account right now. `state` keeps the day's starting balance and the peak."""
     rule = state["rule"]
-    start = float(state["start_balance"])
+    size = float(state["start_balance"])  # the challenge's size: the limits are % of it
+    base = float(state.get("base", size))  # the demo's balance when this phase started
     key = day_key(now, state.get("tz", RESET_TZ))
+    trailing = rule.get("trailing")
     if state.get("day") != key:  # a new trading day: its loss counts from this balance
         state["day"], state["day_start"], state["warned"] = key, balance, {}
-    state["peak"] = max(float(state.get("peak", start)), balance)
-    daily_limit = start * rule["daily_loss_pct"] / 100
-    max_limit = start * rule["max_loss_pct"] / 100
-    floor = (state["peak"] if rule.get("trailing") else start) - max_limit
+        if trailing == "eod":
+            state["peak"] = max(float(state.get("peak", base)), balance)
+    if trailing and trailing != "eod":
+        state["peak"] = max(float(state.get("peak", base)), balance)
+    daily_limit = size * rule["daily_loss_pct"] / 100
+    max_limit = size * rule["max_loss_pct"] / 100
+    peak = float(state.get("peak", base))
+    # "eod": moves up with each day's opening balance, up to the start
+    floor = min(peak - max_limit, base) if trailing == "eod" else (peak if trailing else base) - max_limit
     daily_used = max(0.0, state["day_start"] - equity)
     max_used = max(0.0, (floor + max_limit) - equity)
-    target = start * rule["target_pct"] / 100
+    target = size * rule["target_pct"] / 100
     out = {
         "balance": round(balance, 2), "equity": round(equity, 2),
-        "profit": round(balance - start, 2), "target": round(target, 2),
-        "target_pct_done": round(max(0.0, (balance - start) / target * 100), 1) if target else 0,
+        "profit": round(balance - base, 2), "target": round(target, 2),
+        "target_pct_done": round(max(0.0, (balance - base) / target * 100), 1) if target else 0,
         "daily": {"limit": round(daily_limit, 2), "used": round(daily_used, 2),
                   "pct": round(daily_used / daily_limit * 100, 1) if daily_limit else 0,
                   "room": round(daily_limit - daily_used, 2)},
         "max": {"limit": round(max_limit, 2), "used": round(max_used, 2), "floor": round(floor, 2),
                 "pct": round(max_used / max_limit * 100, 1) if max_limit else 0,
                 "room": round(equity - floor, 2)},
+        "room": round(min(daily_limit - daily_used, equity - floor), 2),  # the nearer of the two limits
         "days": len(state.get("days", [])), "min_days": rule.get("min_days", 0),
         "broken": None,
     }  # fmt: skip
@@ -137,33 +151,150 @@ def next_reset(now: float, tz: str = RESET_TZ) -> float:
     return (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def close_all(mt5, positions) -> int:
-    """Close every open trade at the market (only for "close before a breach", which is off by default)."""
-    n = 0
-    for p in positions:
+def as_dict(info) -> dict:
+    """A MetaTrader record (or a test double) as a dict."""
+    if hasattr(info, "_asdict"):
+        return info._asdict()
+    return dict(info) if isinstance(info, dict) else dict(vars(info))
+
+
+def open_trades(positions) -> list[dict]:
+    """The open trades for the page."""
+    out = []
+    for p in positions or ():
         try:
-            tick = mt5.symbol_info_tick(p.symbol)
-            buy = int(p.type) == 0
-            r = mt5.order_send({"action": mt5.TRADE_ACTION_DEAL, "symbol": p.symbol, "volume": p.volume,
-                                "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY, "position": p.ticket,
-                                "price": tick.bid if buy else tick.ask, "deviation": 50,
-                                "comment": "APEX: before a breach"})  # fmt: skip
+            out.append({"ticket": p.ticket, "symbol": p.symbol, "side": "BUY" if int(p.type) == 0 else "SELL",
+                        "lots": p.volume, "open": p.price_open, "now": p.price_current,
+                        "sl": getattr(p, "sl", 0) or None, "tp": getattr(p, "tp", 0) or None,
+                        "pnl": round(float(p.profit) + float(getattr(p, "swap", 0) or 0), 2)})  # fmt: skip
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return out
+
+
+def is_safe_demo(info, login) -> bool:
+    """Only a demo, and only the linked one: a missing trade mode or another login never counts."""
+    if info is None:
+        return False
+    get = info.get if isinstance(info, dict) else (lambda k, d=None: getattr(info, k, d))
+    mode = get("trade_mode")
+    try:
+        return mode is not None and int(mode) == DEMO and int(get("login") or -1) == int(login)
+    except (TypeError, ValueError):
+        return False
+
+
+def fillings(mt5, symbol: str) -> list[int]:
+    """The order-filling types to try for a symbol, the ones it says it takes first."""
+    mode = int(getattr(mt5.symbol_info(symbol), "filling_mode", 0) or 0)
+    order = []
+    if mode & 2:
+        order.append(mt5.ORDER_FILLING_IOC)
+    if mode & 1:
+        order.append(mt5.ORDER_FILLING_FOK)
+    order.append(mt5.ORDER_FILLING_RETURN)
+    for f in (mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK):  # the broker may answer otherwise
+        if f not in order:
+            order.append(f)
+    return order
+
+
+def close_all(mt5, positions, why: str = "APEX: challenge rule", rounds: int = 3) -> tuple[int, list[str]]:
+    """Close every open trade at the market. Returns how many closed and what could not be closed."""
+    done, failed = 0, []
+    for p in positions:
+        last = "no answer"
+        for _ in range(rounds):
+            ok = False
+            for fill in fillings(mt5, p.symbol):
+                try:
+                    tick = mt5.symbol_info_tick(p.symbol)
+                    buy = int(p.type) == 0
+                    r = mt5.order_send({"action": mt5.TRADE_ACTION_DEAL, "symbol": p.symbol, "volume": p.volume,
+                                        "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY,
+                                        "position": p.ticket, "price": tick.bid if buy else tick.ask,
+                                        "deviation": 100, "type_filling": fill, "comment": why[:31]})  # fmt: skip
+                except Exception as e:  # noqa: BLE001
+                    last = str(e)
+                    continue
+                if r is not None and r.retcode == mt5.TRADE_RETCODE_DONE:
+                    ok = True
+                    break
+                last = f"{getattr(r, 'retcode', None)} {getattr(r, 'comment', '')}".strip()
+            if ok:
+                done += 1
+                break
+            time.sleep(0.2)
+        else:
+            failed.append(f"{p.symbol} #{p.ticket}: {last}")
+            log.warning("prop: could not close %s #%s: %s", p.symbol, p.ticket, last)
+    return done, failed
+
+
+def cancel_orders(mt5, orders) -> int:
+    n = 0
+    for o in orders or ():
+        try:
+            r = mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": o.ticket})
             n += int(r is not None and r.retcode == mt5.TRADE_RETCODE_DONE)
         except Exception:  # noqa: BLE001
-            log.warning("prop: could not close %s", getattr(p, "ticket", "?"), exc_info=True)
+            log.warning("prop: could not cancel order %s", getattr(o, "ticket", "?"), exc_info=True)
     return n
+
+
+def trading_days(deals, since: float, tz: str, day_rule: str = "open") -> list[str]:
+    """Days that count, as the firm counts them: a position opened that day ("open", FTMO) or a trade
+    closed with a profit or loss ("pnl", FundedNext)."""
+    days = set()
+    for d in deals or ():
+        if float(d.time) < since or getattr(d, "type", 0) not in (0, 1):  # buys and sells, not balance
+            continue
+        entry = int(getattr(d, "entry", 0))
+        if (day_rule == "pnl" and entry in (1, 2, 3) and float(d.profit) != 0) or (
+            day_rule != "pnl" and entry == 0
+        ):
+            days.add(day_key(float(d.time), tz))
+    return sorted(days)
+
+
+def best_day_share(results: dict, profit: float) -> float | None:
+    """The best day's profit as % of the total profit (None while there's no profit)."""
+    if profit <= 0 or not results:
+        return None
+    return round(max(results.values()) / profit * 100, 1)
+
+
+def weekend_close_due(now: float) -> bool:
+    """Friday from 20:45 UTC, before most markets close for the weekend, until Sunday night."""
+    t = time.gmtime(now)
+    return (
+        (t.tm_wday == 4 and (t.tm_hour, t.tm_min) >= (20, 45))
+        or t.tm_wday == 5
+        or (t.tm_wday == 6 and t.tm_hour < 21)
+    )
+
+
+def news_window(events, now: float, minutes: int = NEWS_MIN) -> dict | None:
+    """A high-impact release within `minutes` of now, or None."""
+    for e in events or ():
+        at = e["time"].timestamp() if hasattr(e["time"], "timestamp") else float(e["time"])
+        if e.get("impact") == "High" and abs(now - at) <= minutes * 60:
+            return e
+    return None
 
 
 class PropWatch:
     """The linked prop-challenge account: rules in data/prop.json, the account itself in apex.live
     (attach-only, demo-only copying) and its MetaTrader in its own folder."""
 
-    def __init__(self, data_dir: Path, notify=None, connect=None, live=None):
+    def __init__(self, data_dir: Path, notify=None, connect=None, live=None, news=None):
         self.path = Path(data_dir) / "prop.json"
         self.notify = notify or (lambda text: None)
         self._connect = connect  # tests give a fake MetaTrader; default: attach to the prop terminal
         self.live = live
+        self.news = news  # () -> high-impact events, for a challenge that forbids news trading
         self._mt5 = None
+        self._said: set[str] = set()  # warnings already sent this try
         self._lock = threading.RLock()
         self.state: dict[str, Any] = {}
         if self.path.exists():
@@ -230,11 +361,13 @@ class PropWatch:
                 self._mt5 = m
             phases = PHASES.get(preset, [rule["target_pct"]])
             rule["target_pct"] = phases[0]
-            self.state = {"preset": preset, "rule": rule, "start_balance": float(start_balance),
-                          "login": int(info.login), "linked": time.time(), "tz": RESET_TZ, "days": [],
-                          "phases": phases, "phase": 1, "try": 1, "tries": [], "result": None,
-                          "safety_pct": GUARD_PCT, "auto_close": False, "curve": [], "results": {},
-                          "started": time.time()}  # fmt: skip
+            base = float(info.balance)
+            self.state = {"preset": preset, "rule": rule, "start_balance": float(start_balance), "base": base,
+                          "peak": base, "login": int(info.login), "linked": time.time(), "tz": rule.get("tz") or RESET_TZ,
+                          "days": [], "phases": phases, "phase": 1, "try": 1, "tries": [], "result": None,
+                          "safety_pct": GUARD_PCT, "enforce": True, "curve": [], "results": {},
+                          "started": time.time(), "last_trade": time.time()}  # fmt: skip
+            self._said = set()
             self.save()
         return self.state
 
@@ -317,29 +450,50 @@ class PropWatch:
                 info = mt5.account_info()
                 if info is None:
                     raise RuntimeError("Signed out: sign in to the demo account in its MetaTrader window.")
-                info = info._asdict() if hasattr(info, "_asdict") else dict(info)
+                info = as_dict(info)
                 positions = mt5.positions_get() or ()
             except Exception as e:  # noqa: BLE001
                 self._mt5 = None
                 return {**base, "connected": False, "error": str(e)}
+            s = self.state
+            tz, rule = s.get("tz", RESET_TZ), s["rule"]
+            since = float(s.get("started") or 0)
+            try:
+                deals = (
+                    mt5.history_deals_get(since - 60, now + 86_400)
+                    if hasattr(mt5, "history_deals_get")
+                    else None
+                )
+            except Exception:  # noqa: BLE001
+                deals = None
+            if deals is not None:
+                s["days"] = trading_days(deals, since, tz, rule.get("day_rule", "open"))
+                trades = [float(d.time) for d in deals if getattr(d, "type", 0) in (0, 1)]
+                if trades:
+                    s["last_trade"] = max(trades + [float(s.get("last_trade") or 0)])
+            elif positions:  # no history from this terminal: a day with a trade open counts
+                s["days"] = sorted({*s.get("days", []), day_key(now, tz)})
             if positions:
-                days = set(self.state.get("days", []))
-                days.add(day_key(now, self.state.get("tz", RESET_TZ)))
-                self.state["days"] = sorted(days)
-            st = check(self.state, float(info["balance"]), float(info["equity"]), now)
-            for text in due_warnings(self.state, st):
+                s["last_trade"] = now
+            st = check(s, float(info["balance"]), float(info["equity"]), now)
+            for text in due_warnings(s, st):
                 self.notify(text)
             self._progress(st, info, positions, now, mt5)
+            self._enforce(st, info, positions, now, mt5)
             self.save()
-            demo = info.get("trade_mode") == 0 if "trade_mode" in info else a.get("kind") == "demo"
-            s = self.state
+            demo = is_safe_demo(info, s.get("login", info.get("login")))
             phases = s.get("phases") or [s["rule"]["target_pct"]]
-            return {**base, "connected": True, "login": info.get("login"), "server": info.get("server"),
+            return {**base, "connected": True, "tz": s.get("tz", RESET_TZ), "login": info.get("login"), "server": info.get("server"),
                     "company": info.get("company"), "demo": demo, "open": len(positions), **st,
                     "phase": s.get("phase", 1), "phases": phases, "funded": s.get("phase", 1) > len(phases),
                     "try": s.get("try", 1), "tries": s.get("tries", []), "result": s.get("result"),
                     "why": s.get("why"), "safety_pct": s.get("safety_pct", GUARD_PCT),
-                    "auto_close": bool(s.get("auto_close")), "curve": s.get("curve", [])[-400:],
+                    "enforce": bool(s.get("enforce", True)), "enforced": s.get("enforced", []),
+                    "rules": self.rules(st, now), "leverage": info.get("leverage"), "base": s.get("base"),
+                    "positions": open_trades(positions),
+                    "open_pnl": round(float(info["equity"]) - float(info["balance"]), 2),
+                    "profit_open": round(float(info["equity"]) - float(s.get("base", s["start_balance"])), 2),
+                    "curve": s.get("curve", [])[-400:],
                     "results": sorted(s.get("results", {}).items())[-14:],
                     "resets_in": next_reset(now, s.get("tz", RESET_TZ)) - now}  # fmt: skip
 
@@ -351,29 +505,29 @@ class PropWatch:
             curve.append([int(now), st["balance"], st["equity"]])
             del curve[:-2000]
         s.setdefault("results", {})[s["day"]] = round(st["balance"] - s["day_start"], 2)
-        if (s.get("auto_close") and positions and not s.get("result") and info.get("trade_mode", 0) == 0
-                and max(st["daily"]["pct"], st["max"]["pct"]) >= CLOSE_AT):  # fmt: skip
-            n = close_all(mt5, positions)
-            self.notify(
-                f"Challenge account: {n} trade(s) closed at {CLOSE_AT}% of a loss limit, before a breach."
-            )
-            log.warning("prop: closed %s positions before a breach", n)
         if s.get("result"):
             return
         phases = s.get("phases") or [s["rule"]["target_pct"]]
-        target = st["target"]
+        target, rule = st["target"], s["rule"]
+        idle = rule.get("inactivity_days")
+        share = best_day_share(s.get("results", {}), st["profit"])
+        consistent = not rule.get("consistency") or (share is not None and share <= rule["consistency"])
         if st["broken"]:
             self._end("failed", st["broken"], st, now)
+        elif idle and now - float(s.get("last_trade") or s.get("started") or now) > idle * 86_400:
+            self._end("failed", f"No trade for {idle} days", st, now)
         elif (s.get("phase", 1) <= len(phases) and target and st["profit"] >= target and not positions
-              and st["days"] >= st["min_days"]):  # fmt: skip
+              and st["days"] >= st["min_days"] and consistent):  # fmt: skip
             self._end("passed", f"target reached in {st['days']} trading day(s)", st, now)
 
     def _end(self, result: str, why: str, st: dict, now: float) -> None:
         s = self.state
         s["result"], s["why"] = result, why
+        phases = s.get("phases") or [s["rule"]["target_pct"]]
         s.setdefault("tries", []).append({"try": s.get("try", 1), "phase": s.get("phase", 1), "result": result,
-                                          "why": why, "start": s.get("started"), "end": now,
-                                          "profit": st["profit"]})  # fmt: skip
+                                          "why": why, "start": s.get("started"), "end": now, "profit": st["profit"],
+                                          "preset": s.get("preset"), "phases": len(phases),
+                                          "all_passed": result == "passed" and s.get("phase", 1) >= len(phases)})  # fmt: skip
         word = "passed ✓" if result == "passed" else "failed"
         self.notify(f"Challenge phase {s.get('phase', 1)} {word}: {why}.")
 
@@ -389,20 +543,24 @@ class PropWatch:
             self._restart(start_balance, phase=1, try_=self.state.get("try", 1) + 1)
 
     def _restart(self, start_balance: float | None, phase: int, try_: int) -> None:
+        """A new phase or try: the challenge keeps its size; profit and loss count from the demo's balance now
+        (or from `start_balance`, when the owner opened a new demo holding that much)."""
         s = self.state
-        if not start_balance:
+        base = start_balance
+        if not base:
             info = self._terminal().account_info()
             if info is None:
                 raise RuntimeError("Sign in to the demo account in its MetaTrader window first.")
-            start_balance = float(info.balance)
+            base = float(info.balance)
         phases = s.get("phases") or [s["rule"]["target_pct"]]
         s["rule"]["target_pct"] = phases[phase - 1] if phase <= len(phases) else 0.0
-        s.update({"start_balance": float(start_balance), "phase": phase, "try": try_, "result": None, "why": None,
-                  "days": [], "peak": float(start_balance), "day": None, "warned": {}, "curve": [], "results": {},
-                  "started": time.time()})  # fmt: skip
+        s.update({"base": float(base), "phase": phase, "try": try_, "result": None, "why": None, "days": [],
+                  "peak": float(base), "day": None, "warned": {}, "curve": [], "results": {}, "enforced": [],
+                  "started": time.time(), "last_trade": time.time()})  # fmt: skip
+        self._said = set()
         self.save()
 
-    def settings(self, safety_pct: float | None = None, auto_close: bool | None = None) -> None:
+    def settings(self, safety_pct: float | None = None, enforce: bool | None = None) -> None:
         with self._lock:
             if safety_pct is not None:
                 try:
@@ -410,8 +568,160 @@ class PropWatch:
                 except (TypeError, ValueError):
                     raise ValueError("The safety stop must be a number of percent.") from None
                 self.state["safety_pct"] = min(max(pct, 30.0), 95.0)
-            if auto_close is not None:
-                if not isinstance(auto_close, bool):  # "false" as text would otherwise switch it on
-                    raise ValueError("auto_close must be true or false.")
-                self.state["auto_close"] = auto_close
+            if enforce is not None:
+                if not isinstance(enforce, bool):  # "false" as text would otherwise switch it on
+                    raise ValueError("enforce must be true or false.")
+                self.state["enforce"] = enforce
             self.save()
+
+    # ------------------------------------------------------------------ enforcing, like a prop firm
+    def tick(self, now: float | None = None) -> None:
+        """The fast check (every 2 seconds): balance, equity and open trades only, and act on a breach."""
+        now = now or time.time()
+        with self._lock:
+            s = self.state
+            if not s.get("rule") or not s.get("enforce", True):
+                return
+            try:
+                mt5 = self._terminal()
+                info = mt5.account_info()
+                if info is None:
+                    return
+                info = as_dict(info)
+                positions = mt5.positions_get() or ()
+            except Exception:  # noqa: BLE001
+                self._mt5 = None
+                return
+            day, result = s.get("day"), s.get("result")
+            st = check(s, float(info["balance"]), float(info["equity"]), now)
+            if st["broken"] and not result:
+                self._end("failed", st["broken"], st, now)
+            self._enforce(st, info, positions, now, mt5)
+            if s.get("day") != day or s.get("result") != result:
+                self.save()
+
+    def live_view(self, now: float | None = None) -> dict:
+        """The light answer for the page every 2 seconds while it's open: the numbers that move."""
+        now = now or time.time()
+        with self._lock:
+            s = self.state
+            if not s.get("rule"):
+                return {"linked": False}
+            try:
+                mt5 = self._terminal()
+                info = mt5.account_info()
+                if info is None:
+                    return {"linked": True, "connected": False}
+                positions = mt5.positions_get() or ()
+            except Exception as e:  # noqa: BLE001
+                self._mt5 = None
+                return {"linked": True, "connected": False, "error": str(e)}
+            st = check(
+                dict(s, warned={}), float(info.balance), float(info.equity), now
+            )  # a copy: saves nothing
+            phases = s.get("phases") or [s["rule"]["target_pct"]]
+            return {"linked": True, "connected": True, **st, "result": s.get("result"),
+                    "phase": s.get("phase", 1), "funded": s.get("phase", 1) > len(phases),
+                    "open_pnl": round(float(info.equity) - float(info.balance), 2),
+                    "profit_open": round(float(info.equity) - float(s.get("base", s["start_balance"])), 2),
+                    "positions": open_trades(positions),
+                    "resets_in": next_reset(now, s.get("tz", RESET_TZ)) - now}  # fmt: skip
+
+    def _enforce(self, st: dict, info: dict, positions, now: float, mt5) -> None:
+        """Breaking a rule closes everything; while a try is over, anything opened is closed at once."""
+        s = self.state
+        if not s.get("enforce", True):
+            return
+        rule = s["rule"]
+        why = None
+        if s.get("result") == "failed":
+            why = f"try {s.get('try', 1)} failed ({s.get('why')})"
+        elif s.get("result") == "passed":
+            why = f"phase {s.get('phase', 1)} passed: start the next phase to trade again"
+        elif rule.get("weekend") is False and weekend_close_due(now):
+            why = "no trades over the weekend in this challenge"
+        elif rule.get("news") is False and self.news and (e := news_window(self.news(), now)):
+            why = f"no trading {NEWS_MIN} min around {e.get('title', 'a big release')}"
+        if not why:
+            return
+        try:
+            orders = mt5.orders_get() if hasattr(mt5, "orders_get") else ()
+        except Exception:  # noqa: BLE001
+            orders = ()
+        if not positions and not orders:
+            return
+        if not is_safe_demo(info, s.get("login")):  # never close anything on another account
+            key = f"notdemo:{info.get('login')}"
+            if key not in self._said:
+                self._said.add(key)
+                self.notify(
+                    f"Challenge account: {why}, but this isn't the linked demo account, so APEX closed nothing."
+                )
+            return
+        closed, failed = close_all(mt5, positions, "APEX challenge rule")
+        cancelled = cancel_orders(mt5, orders)
+        text = f"Challenge account: {why}. Closed {closed} trade(s)" + (
+            f", cancelled {cancelled} order(s)" if cancelled else ""
+        )
+        if failed:
+            text += f". Could not close: {'; '.join(failed)}"
+        self.notify(text + ".")
+        s.setdefault("enforced", []).append({"at": int(now), "why": why, "closed": closed, "cancelled": cancelled,
+                                             "failed": failed})  # fmt: skip
+        del s["enforced"][:-50]
+        self.save()
+
+    def rules(self, st: dict, now: float) -> list[dict]:
+        """Each rule of the challenge with its live state, for the page: ok, warn, bad or info."""
+        s, rule = self.state, self.state["rule"]
+        lvl = lambda pct: "bad" if pct >= 100 else "warn" if pct >= 50 else "ok"  # noqa: E731
+        where = {
+            "Europe/Prague": "Prague time",
+            "Europe/Athens": "server time, GMT+2 or GMT+3 in summer",
+        }.get(s.get("tz", RESET_TZ), s.get("tz", RESET_TZ))
+        out = [
+            {"name": "Daily loss", "value": f"{rule['daily_loss_pct']:g}%", "state": lvl(st["daily"]["pct"]),
+             "live": f"{st['daily']['used']:,.2f} of {st['daily']['limit']:,.2f} used today",
+             "how": f"Counted on equity from the balance when the firm's day starts (midnight {where}), so a "
+                    "trade's open loss carries into the new day, as the firm counts it."},
+            {"name": "Max loss", "value": f"{rule['max_loss_pct']:g}%"
+             + {"eod": ", trails daily", True: ", trailing"}.get(rule.get("trailing"), ", static"),
+             "state": lvl(st["max"]["pct"]), "live": f"equity must stay above {st['max']['floor']:,.2f}",
+             "how": "Breaking it, even for a moment, closes everything and ends the try."},
+            {"name": "Profit target", "value": f"{rule['target_pct']:g}%" if rule["target_pct"] else "none",
+             "state": "ok" if st["target_pct_done"] >= 100 else "info",
+             "live": f"{st['profit']:+,.2f} of {st['target']:,.2f}, with every trade closed",
+             "how": "Counts only once the minimum trading days are met."},
+            {"name": "Minimum trading days", "value": str(rule.get("min_days") or 0),
+             "state": "ok" if st["days"] >= st["min_days"] else "info", "live": f"{st['days']} so far",
+             "how": "A day with a position opened (FTMO) or a trade closed with a profit or loss (FundedNext), "
+                    f"midnight to midnight ({where})."},
+        ]  # fmt: skip
+        if rule.get("consistency"):
+            share = best_day_share(s.get("results", {}), st["profit"])
+            out.append({"name": "Best day", "value": f"at most {rule['consistency']:g}% of the profit",
+                        "state": "info" if share is None else "ok" if share <= rule["consistency"] else "warn",
+                        "live": "no profit yet" if share is None else f"best day is {share:g}% of the profit",
+                        "how": "Doesn't end the try: the target only counts while it holds."})  # fmt: skip
+        if rule.get("inactivity_days"):
+            idle = (now - float(s.get("last_trade") or s.get("started") or now)) / 86_400
+            out.append({"name": "Inactivity", "value": f"{rule['inactivity_days']} days without a trade",
+                        "state": "warn" if idle > rule["inactivity_days"] * 0.8 else "ok",
+                        "live": f"last trade {idle:.0f} day(s) ago", "how": "Going past it ends the try."})  # fmt: skip
+        out.append({"name": "News trading", "value": "allowed" if rule.get("news", True) else f"not {NEWS_MIN} min around big news",
+                    "state": "info", "live": "", "how": "" if rule.get("news", True) else
+                    "APEX uses its News calendar's high-impact releases and closes trades in the window."})  # fmt: skip
+        out.append({"name": "Weekend holding", "value": "allowed" if rule.get("weekend", True) else "not allowed",
+                    "state": "info", "live": "", "how": "" if rule.get("weekend", True) else
+                    "APEX closes every trade from Friday 20:45 UTC."})  # fmt: skip
+        if rule.get("leverage"):
+            out.append(
+                {
+                    "name": "Leverage",
+                    "value": rule["leverage"],
+                    "state": "info",
+                    "live": "",
+                    "how": "Not enforced: APEX sizes the bot's trades by risk, not leverage.",
+                }
+            )
+        return out

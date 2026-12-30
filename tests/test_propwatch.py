@@ -78,9 +78,14 @@ class Broker(FakeMT5):
     ORDER_TYPE_BUY, ORDER_TYPE_SELL, TRADE_ACTION_DEAL, TRADE_RETCODE_DONE = 0, 1, 1, 10009
     ORDER_TIME_GTC, ORDER_FILLING_IOC, ORDER_FILLING_FOK, ORDER_FILLING_RETURN = 0, 1, 0, 2
 
+    TRADE_ACTION_REMOVE = 8
+
     def __init__(self):
         super().__init__()
-        self.sent = []
+        self.sent, self.deals, self.orders = [], [], ()
+
+    def orders_get(self):
+        return self.orders
 
     def symbols_get(self):
         return [NS(name="XAUUSD")]
@@ -98,14 +103,18 @@ class Broker(FakeMT5):
         return -abs(price - stop) * 100 * lots  # 100 oz a lot
 
     def history_deals_get(self, a, b):
-        return []
+        return self.deals
 
     def positions_get(self, **_):
         return self.pos
 
     def order_send(self, req):
         self.sent.append(req)
-        return NS(retcode=10009, order=55, price=req["price"])
+        if req.get("position"):  # the trade is closed
+            self.pos = tuple(x for x in self.pos if getattr(x, "ticket", None) != req["position"])
+        if req.get("action") == self.TRADE_ACTION_REMOVE:
+            self.orders = tuple(o for o in self.orders if o.ticket != req["order"])
+        return NS(retcode=10009, order=55, price=req.get("price"))
 
 
 def linked(tmp_path, fake):
@@ -154,49 +163,136 @@ def test_unlink_removes_the_account(tmp_path):
     assert live.prop_account() is None and w.status()["linked"] is False
 
 
-def test_phases_pass_then_funded_and_a_failed_try(tmp_path):
+T0, DAY = 1798560000, 86_400  # Tue 29 Dec 2026, 16:00 GMT
+
+
+def opened(t):  # a position opened at time t (FTMO counts the day)
+    return NS(time=t, type=0, entry=0, profit=0.0)
+
+
+def test_phases_pass_then_phase_two_at_the_challenge_size(tmp_path):
     fake = Broker()
     sent = []
     w = PropWatch(tmp_path, notify=sent.append, connect=lambda: fake)
     w.setup("ftmo-2step", 100_000)
-    day = 86_400
-    fake.pos = ("x",)  # a trade open on day 1 and day 2 (minimum days counts them)
-    w.status(now=1798560000)
-    w.status(now=1798560000 + day)
-    fake.pos, fake.balance, fake.equity = (), 110_500.0, 110_500.0
-    s = w.status(now=1798560000 + 3 * day)
-    assert s["phase"] == 1 and s["result"] is None  # 2 of 4 trading days: not passed yet
-    for d in (4, 5):
-        fake.pos = ("x",)
-        w.status(now=1798560000 + d * day)
-    fake.pos = ()
-    s = w.status(now=1798560000 + 6 * day)
+    w.state["started"] = T0 - 60
+    fake.deals = [opened(T0), opened(T0 + DAY)]
+    fake.balance = fake.equity = 110_500.0
+    s = w.status(now=T0 + 3 * DAY)
+    assert s["days"] == 2 and s["result"] is None  # target met but 2 of 4 days: not passed yet
+    fake.deals += [opened(T0 + 2 * DAY), opened(T0 + 3 * DAY)]
+    s = w.status(now=T0 + 4 * DAY)
     assert s["result"] == "passed" and any("passed" in m for m in sent)
     w.next_phase()
-    s = w.status(now=1798560000 + 7 * day)
-    assert s["phase"] == 2 and s["target"] == 110_500 * 0.05 and s["start_balance"] == 110_500
-    fake.equity = 99_000  # past the 10% max loss of the phase-2 start
-    s = w.status(now=1798560000 + 7 * day + 60)
+    fake.deals = []
+    s = w.status(now=T0 + 5 * DAY)
+    # phase 2 keeps the 100,000 size: target 5,000, floor 10,000 under the demo's balance at its start
+    assert s["phase"] == 2 and s["target"] == 5_000 and s["start_balance"] == 100_000 and s["profit"] == 0
+    assert s["max"]["floor"] == 100_500 and s["daily"]["limit"] == 5_000
+    fake.equity = 100_400  # past the max loss of phase 2
+    s = w.status(now=T0 + 5 * DAY + 60)
     assert s["result"] == "failed" and s["tries"][-1]["result"] == "failed"
     fake.balance = fake.equity = 100_000.0
     w.new_try()
-    s = w.status(now=1798560000 + 8 * day)
-    assert s["try"] == 2 and s["phase"] == 1 and s["result"] is None
+    s = w.status(now=T0 + 6 * DAY)
+    assert s["try"] == 2 and s["phase"] == 1 and s["result"] is None and s["target"] == 10_000
 
 
-def test_close_before_breach_is_off_unless_switched_on(tmp_path):
+def test_a_breach_closes_everything_and_locks_the_try(tmp_path):
     fake = Broker()
-    pos = NS(ticket=9, symbol="XAUUSD", type=0, volume=1.0, sl=0, price_current=3000.0)
+    sent = []
+    w = PropWatch(tmp_path, notify=sent.append, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    assert w.state["enforce"] is True  # on by default for the demo
+    mine = NS(ticket=9, symbol="XAUUSD", type=0, volume=1.0, sl=0, price_current=3000.0)
+    bots = NS(ticket=10, symbol="XAUUSD", type=1, volume=0.5, sl=0, price_current=3000.0)
+    fake.pos, fake.orders = (mine, bots), (NS(ticket=77),)
+    w.tick(now=T0)
+    fake.equity = 96_000.0
+    w.tick(now=T0 + 1)
+    assert fake.sent == []  # 80% used: nothing closed yet
+    fake.equity = 94_990.0  # the daily limit is broken, on equity
+    w.tick(now=T0 + 2)
+    assert {r.get("position") for r in fake.sent} >= {9, 10} and fake.pos == () and fake.orders == ()
+    assert all(r["type_filling"] in (0, 1, 2) for r in fake.sent if r.get("position"))
+    assert w.state["result"] == "failed" and any("Closed 2 trade" in m for m in sent)
+    fake.sent.clear()
+    fake.balance = fake.equity = 95_000.0
+    fake.pos = (
+        NS(ticket=11, symbol="XAUUSD", type=0, volume=0.1, sl=0, price_current=3000.0),
+    )  # opened after
+    w.tick(now=T0 + 5)
+    assert fake.sent and fake.sent[-1]["position"] == 11 and fake.pos == ()  # closed at once while locked
+    fake.balance = fake.equity = 100_000.0
+    w.new_try()
+    fake.sent.clear()
+    fake.pos = (NS(ticket=12, symbol="XAUUSD", type=0, volume=0.1, sl=0, price_current=3000.0),)
+    w.tick(now=T0 + 10)
+    assert fake.sent == [] and w.state["result"] is None  # a new try trades again
+
+
+def test_never_closes_on_another_account(tmp_path):
+    fake = Broker()
+    sent = []
+    w = PropWatch(tmp_path, notify=sent.append, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    fake.pos = (NS(ticket=9, symbol="XAUUSD", type=0, volume=1.0, sl=0, price_current=3000.0),)
+    fake.mode = 2  # signed in to a real account
+    fake.equity = 90_000.0
+    w.tick(now=T0)
+    assert fake.sent == [] and any("closed nothing" in m for m in sent)
+    fake.mode = None  # no trade mode at all: not a demo either
+    w.tick(now=T0 + 1)
+    assert fake.sent == []
+
+
+def test_switching_enforcing_off_only_watches(tmp_path):
+    fake = Broker()
     w = PropWatch(tmp_path, connect=lambda: fake)
     w.setup("ftmo-2step", 100_000)
-    w.status(now=1798560000)
-    fake.pos, fake.equity = (pos,), 95_200.0  # 96% of the daily limit used
-    w.status(now=1798560100)
-    assert fake.sent == []  # off by default: nothing closed
-    w.settings(auto_close=True)
-    fake.equity = 95_100.0  # 98%
-    w.status(now=1798560200)
-    assert fake.sent and fake.sent[-1]["position"] == 9
+    w.settings(enforce=False)
+    fake.pos, fake.equity = (
+        (NS(ticket=9, symbol="XAUUSD", type=0, volume=1.0, sl=0, price_current=3000.0),),
+        90_000.0,
+    )
+    w.status(now=T0)
+    assert fake.sent == [] and w.state["result"] == "failed"
+
+
+def test_consistency_and_day_counting_rules():
+    from apex.propwatch import best_day_share, trading_days
+
+    deals = [
+        NS(time=T0, type=0, entry=0, profit=0.0),
+        NS(time=T0 + 600, type=1, entry=1, profit=25.0),
+        NS(time=T0 + DAY, type=0, entry=0, profit=0.0),
+        NS(time=T0 + DAY + 60, type=2, entry=0, profit=0.0),
+    ]
+    assert len(trading_days(deals, T0 - 1, "Europe/Prague", "open")) == 2  # FTMO: days a position opened
+    assert len(trading_days(deals, T0 - 1, "Europe/Prague", "pnl")) == 1  # FundedNext: a trade with P&L
+    assert best_day_share({"a": 600.0, "b": 400.0}, 1000.0) == 60.0 and best_day_share({}, 0) is None
+
+
+def test_best_day_rule_holds_back_the_pass(tmp_path):
+    fake = Broker()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    fake.balance = fake.equity = 10_000.0
+    w.setup("ftmo-1step", 10_000)
+    w.state["results"] = {"2026-12-01": 900.0, "2026-12-02": 150.0}
+    fake.balance = fake.equity = 11_050.0
+    w._progress(check(w.state, 11_050.0, 11_050.0, T0), {}, (), T0, fake)
+    assert w.state["result"] is None  # 900 of 1,050 is 86%: over FTMO 1-step's 50%
+
+
+def test_weekend_and_news_windows():
+    import pandas as pd
+
+    from apex.propwatch import news_window, weekend_close_due
+
+    friday_late = 1796419800  # Fri 4 Dec 2026 21:30 GMT
+    assert weekend_close_due(friday_late) and not weekend_close_due(friday_late - 6 * 3600)
+    ev = [{"impact": "High", "title": "NFP", "time": pd.Timestamp(T0, unit="s", tz="UTC")}]
+    assert news_window(ev, T0 + 90) and not news_window(ev, T0 + 200)
 
 
 def test_bad_settings_are_refused(tmp_path):
@@ -210,8 +306,40 @@ def test_bad_settings_are_refused(tmp_path):
         w.setup("ftmo-2step", 10_000, custom={"daily_loss_pct": "lots"})
     w.setup("ftmo-2step", 10_000)
     with pytest.raises(ValueError):
-        w.settings(auto_close="false")
+        w.settings(enforce="false")
     with pytest.raises(ValueError):
         w.settings(safety_pct="x")
     w.settings(safety_pct=10)
-    assert w.state["safety_pct"] == 30 and w.state["auto_close"] is False
+    assert w.state["safety_pct"] == 30 and w.state["enforce"] is True
+
+
+def test_each_firm_resets_its_day_in_its_own_time_zone(tmp_path):
+    fake = Broker()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("fundednext-stellar-2", 100_000)
+    assert w.state["tz"] == "Europe/Athens"  # FundedNext: server time GMT+2, GMT+3 in summer
+    # 22:30 GMT in winter: already the next day in Athens (00:30), still the same day in Prague (23:30)
+    assert day_key(1798583400, "Europe/Athens") != day_key(1798583400, "Europe/Prague")
+    s = w.status(now=T0)
+    assert s["tz"] == "Europe/Athens" and s["room"] == min(s["daily"]["room"], s["max"]["room"])
+
+
+def test_an_open_loss_carries_into_the_new_day(tmp_path):
+    fake = Broker()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    fake.equity = 97_000.0  # a trade 3,000 down, held over midnight
+    w.tick(now=T0)
+    s = w.status(now=T0 + DAY)
+    assert s["daily"]["used"] == 3_000  # the new day counts from the balance, so the open loss still counts
+
+
+def test_live_view_with_the_bot_account_linked(tmp_path):
+    fake = Broker()
+    fake.pos = (NS(ticket=9, symbol="XAUUSD", type=0, volume=0.3, price_open=3000.0, price_current=2990.0,
+                   sl=2980.0, tp=3050.0, profit=-300.0, swap=0.0),)  # fmt: skip
+    live, w, a = linked(tmp_path, fake)
+    fake.equity = 99_700.0
+    v = w.live_view(now=T0)
+    assert v["connected"] and v["open_pnl"] == -300 and v["positions"][0]["side"] == "BUY"
+    assert v["daily"]["used"] == 300 and v["room"] == 4_700

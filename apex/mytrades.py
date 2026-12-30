@@ -266,17 +266,36 @@ def guard_check(trades: list[dict], rules: dict, now: float) -> list[dict]:
 
 # ---------------------------------------------------------------------- challenge mode (practice)
 
+# Each firm's published challenge rules (read on the firms' own pages on 2026-12-30: ftmo.com/en/trading-objectives,
+# ftmo.com/en/faq, fundednext.com/cfds/stellar-2-step, /stellar-1-step, /general-rules/cfds/trading-objectives).
+# day_rule: what counts as a trading day ("open": a position opened that day, FTMO; "pnl": a trade closed with a
+# profit or loss, FundedNext). consistency: the best day may be at most this % of the total profit.
+# trailing: False (static), True (follows the highest balance) or "eod" (follows the balance at each day's
+# start, up to the starting balance). news/weekend: False where the challenge forbids it. tz: where the firm's
+# trading day starts at midnight (FTMO: CE(S)T; FundedNext: server time GMT+2, GMT+3 in summer, help article 8394309).
 CHALLENGES = {
     "ftmo-2step": {"name": "FTMO 2-step (phase 1)", "target_pct": 10.0, "daily_loss_pct": 5.0, "max_loss_pct": 10.0,
-                   "min_days": 4, "trailing": False},
+                   "min_days": 4, "trailing": False, "day_rule": "open", "consistency": None, "inactivity_days": None,
+                   "news": True, "weekend": True, "leverage": "1:100", "tz": "Europe/Prague", "source": "ftmo.com/en/trading-objectives"},
     "ftmo-2step-p2": {"name": "FTMO 2-step (phase 2)", "target_pct": 5.0, "daily_loss_pct": 5.0,
-                      "max_loss_pct": 10.0, "min_days": 4, "trailing": False},
+                      "max_loss_pct": 10.0, "min_days": 4, "trailing": False, "day_rule": "open", "consistency": None,
+                      "inactivity_days": None, "news": True, "weekend": True, "leverage": "1:100",
+                      "tz": "Europe/Prague", "source": "ftmo.com/en/trading-objectives"},
+    "ftmo-1step": {"name": "FTMO 1-step", "target_pct": 10.0, "daily_loss_pct": 3.0, "max_loss_pct": 10.0,
+                   "min_days": 0, "trailing": "eod", "day_rule": "open", "consistency": 50.0, "inactivity_days": None,
+                   "news": True, "weekend": True, "leverage": "1:100", "tz": "Europe/Prague", "source": "ftmo.com/en/trading-objectives"},
     "fundednext-stellar-2": {"name": "FundedNext Stellar 2-step (phase 1)", "target_pct": 8.0, "daily_loss_pct": 5.0,
-                             "max_loss_pct": 10.0, "min_days": 5, "trailing": False},
+                             "max_loss_pct": 10.0, "min_days": 5, "trailing": False, "day_rule": "pnl",
+                             "consistency": None, "inactivity_days": 60, "news": True, "weekend": True,
+                             "leverage": "1:100 forex", "tz": "Europe/Athens", "source": "fundednext.com/cfds/stellar-2-step"},
     "fundednext-stellar-1": {"name": "FundedNext Stellar 1-step", "target_pct": 10.0, "daily_loss_pct": 3.0,
-                             "max_loss_pct": 6.0, "min_days": 2, "trailing": False},
+                             "max_loss_pct": 6.0, "min_days": 2, "trailing": False, "day_rule": "pnl",
+                             "consistency": None, "inactivity_days": 60, "news": True, "weekend": True,
+                             "leverage": "1:30 forex", "tz": "Europe/Athens", "source": "fundednext.com/cfds/stellar-1-step"},
     "one-step-trailing": {"name": "1-step with trailing loss", "target_pct": 10.0, "daily_loss_pct": 4.0,
-                          "max_loss_pct": 6.0, "min_days": 2, "trailing": True},
+                          "max_loss_pct": 6.0, "min_days": 2, "trailing": True, "day_rule": "open",
+                          "consistency": None, "inactivity_days": None, "news": True, "weekend": True,
+                          "leverage": None, "tz": "Europe/Prague", "source": None},
 }  # fmt: skip
 
 

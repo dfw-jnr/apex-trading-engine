@@ -91,6 +91,15 @@ class FakeMT5:
         self.closed = True
 
 
+@pytest.fixture(autouse=True)
+def no_dpapi(monkeypatch):
+    # Windows' DPAPI isn't on the Linux CI: a stand-in that still never stores the plain password.
+    import apex.live
+
+    monkeypatch.setattr(apex.live, "seal", lambda pw: "sealed:" + pw[::-1])
+    monkeypatch.setattr(apex.live, "unseal", lambda s: s.removeprefix("sealed:")[::-1])
+
+
 @pytest.fixture
 def setup(tmp_path):
     terms = {}

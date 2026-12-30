@@ -53,13 +53,6 @@
 .mine-menu.hidden { display: none; }
 .mine-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 12px; }
 .mine-menu button:hover { background: var(--surface-2); }
-.mine-news { padding: 9px 0; border-bottom: 1px solid var(--line); }
-.mine-news.done { opacity: .55; }
-.mine-news-head { display: grid; grid-template-columns: 38px 1fr; gap: 2px 8px; align-items: baseline; }
-.mine-news-head small { grid-column: 2; }
-.mine-news .cur { font-size: 11px; font-weight: 700; background: var(--surface-2); border-radius: 5px; padding: 2px 4px; text-align: center; }
-.mine-news.high .cur { background: color-mix(in srgb, var(--down) 22%, transparent); color: var(--down); }
-.mine-news p { margin: 4px 0 0 46px; font-size: 12.5px; line-height: 1.45; }
 
 /* 6 and 8 charts (panes.js): 3 x 2 and 4 x 2; on a narrow screen 2 across */
 .panes.multi[data-layout="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }

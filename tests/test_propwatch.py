@@ -433,3 +433,32 @@ def test_failing_closes_back_off_and_say_why_once(tmp_path):
     assert w.status(now=T0 + 12)["positions"][0]["close_error"].startswith(
         "MetaTrader said Invalid arguments"
     )
+
+
+def test_changing_the_firm_keeps_the_demo_and_its_settings(tmp_path):
+    fake = FakeMT5()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    w.settings(safety_pct=60, enforce=False)
+    w.change_firm("fundednext-stellar-2")  # nothing traded yet: still try 1
+    s = w.status()
+    assert s["preset"] == "fundednext-stellar-2" and s["phases"] == [8.0, 5.0] and s["min_days"] == 5
+    assert s["tz"] == "Europe/Athens" and s["try"] == 1 and s["tries"] == []
+    assert s["safety_pct"] == 60 and s["enforce"] is False and s["start_balance"] == 100_000
+    fake.balance = fake.equity = 99_000
+    w.change_firm("ftmo-1step")  # a traded try is listed as stopped, and the loss doesn't follow
+    s = w.status()
+    assert s["try"] == 2 and s["tries"][0]["result"] == "stopped" and s["tries"][0]["profit"] == -1000
+    assert s["profit"] == 0 and s["daily"]["limit"] == 3000
+
+
+def test_the_firm_cannot_change_with_a_trade_open_or_to_an_unknown_one(tmp_path):
+    fake = FakeMT5()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    fake.pos = (NS(symbol="XAUUSD"),)
+    with pytest.raises(RuntimeError, match="open trades"):
+        w.change_firm("ftmo-1step")
+    with pytest.raises(ValueError):
+        w.change_firm("nope")
+    assert w.state["preset"] == "ftmo-2step"

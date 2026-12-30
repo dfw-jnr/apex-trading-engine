@@ -376,7 +376,7 @@ async function showProp() {
   try { s = await read("/api/prop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
   if (s.linked) { // the account being traded comes first, the paper challenge below it
     page.prepend(box);
-    if (!page.querySelector(".prop-other")) box.insertAdjacentHTML("afterend", '<h3 class="prop-other">Practice challenge, from closed trades</h3>');
+    if (!page.querySelector(".prop-other")) box.insertAdjacentHTML("afterend", '<h3 class="prop-other">Practice challenge, from closed trades</h3><p class="muted">This one is separate from your demo above: it only counts closed trades. To change the demo\'s firm, tap <b>Change firm</b> next to its name.</p>');
   }
   if (!s.linked) {
     const opts = Object.entries(s.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
@@ -410,7 +410,8 @@ async function showProp() {
           <button class="primary" id="p-retry">Start try ${s.try + 1}</button></div>` : "";
     box.innerHTML = `<div class="prop-head"><div>
         <p class="muted">${s.funded ? "Funded stage" : `Phase ${s.phase} of ${phases.length}`}, try ${s.try}</p>
-        <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span></h3>
+        <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span> <button class="ghost prop-change" id="p-change" aria-expanded="false">Change firm</button></h3>
+        <div class="prop-pick hidden" id="p-pick"><select id="p-firm" aria-label="Firm and rules">${Object.entries(s.presets || {}).filter(([k]) => k !== "ftmo-2step-p2").map(([k, n]) => `<option value="${k}" ${k === s.preset ? "selected" : ""}>${esc(n.replace(/ \(phase \d\)/, ""))}</option>`).join("")}</select><button class="primary" id="p-firm-go">Use these rules</button></div>
         <p class="muted">${esc(s.company || "")} ${esc(String(s.login))}, ${s.demo ? "demo account" : "<b class='prop-bad'>not a demo account</b>"}. ${s.open ? `${s.open} open trade${s.open > 1 ? "s" : ""}.` : "No open trades."}</p></div>
         <ol class="prop-road">${road}</ol></div>
       <div data-live="algo">${propAlgo(s)}</div>${banner}<div data-live="left">${propLeft(s)}</div>
@@ -436,7 +437,7 @@ async function showProp() {
         <section><h4>Day by day</h4>
           ${s.results.length ? `<table class="prop-days"><tr><th>Day</th><th>Result</th></tr>${s.results.slice().reverse().map(([d, v]) => `<tr><td>${esc(d)}</td><td class="${cls(v)}">${money(v)}</td></tr>`).join("")}</table>` : `<p class="muted">The first day appears after the next check.</p>`}
           <h4>Tries</h4>
-          ${s.tries.length ? `<table class="prop-days"><tr><th>Try</th><th>Phase</th><th>Result</th></tr>${s.tries.slice().reverse().map((t) => `<tr><td>${t.try}</td><td>${t.phase}</td><td class="${t.result === "passed" ? "pos" : "neg"}">${t.result === "passed" ? "Passed" : "Failed"} · ${money(t.profit)}</td></tr>`).join("")}</table>` : `<p class="muted">No finished phases yet.</p>`}
+          ${s.tries.length ? `<table class="prop-days"><tr><th>Try</th><th>Phase</th><th>Result</th></tr>${s.tries.slice().reverse().map((t) => `<tr><td>${t.try}</td><td>${t.phase}</td><td class="${t.result === "passed" ? "pos" : t.result === "stopped" ? "" : "neg"}">${t.result === "passed" ? "Passed" : t.result === "stopped" ? "Stopped" : "Failed"} · ${money(t.profit)}</td></tr>`).join("")}</table>` : `<p class="muted">No finished phases yet.</p>`}
         </section>
       </div>
       <section class="prop-rulelist"><h4>The rules, live</h4>${(s.rules || []).map((r) => `<div class="pr ${r.state}"><b>${esc(r.name)}</b><span>${esc(r.value)}</span><span data-rule="${esc(r.name)}">${esc(r.live)}</span>${r.how ? `<small class="muted">How it works here: ${esc(r.how)}</small>` : ""}</div>`).join("")}
@@ -454,6 +455,13 @@ async function showProp() {
   box.querySelector("#p-retry")?.addEventListener("click", async () => {
     if (!confirm("Start a new try? Reset the demo account's balance in MetaTrader first (or open a new demo), so the try starts fresh.")) return;
     try { await A.api("/api/prop", { action: "new_try" }); showChallenge(); } catch (e) { A.toast(e.message); }
+  });
+  box.querySelector("#p-change")?.addEventListener("click", (e) => { const shut = box.querySelector("#p-pick").classList.toggle("hidden"); e.target.setAttribute("aria-expanded", !shut); });
+  box.querySelector("#p-firm-go")?.addEventListener("click", async () => {
+    const pick = box.querySelector("#p-firm");
+    if (pick.value === s.preset) return A.toast("The demo already uses these rules");
+    if (!confirm(`Switch the demo to ${pick.selectedOptions[0].text}? It starts again from phase 1 with today's balance. This doesn't change your copy or safety settings.`)) return;
+    try { await A.api("/api/prop", { action: "change_firm", preset: pick.value }); A.toast(`The demo now follows ${pick.selectedOptions[0].text}`); showChallenge(); } catch (err) { A.toast(err.message); }
   });
   box.querySelector("#p-safe")?.addEventListener("change", async (e) => { try { await A.api("/api/prop", { action: "settings", safety_pct: +e.target.value }); A.toast(`Safety stop at ${e.target.value}%`); } catch (err) { A.toast(err.message); } });
   box.querySelector("#p-enforce")?.addEventListener("change", async (e) => {

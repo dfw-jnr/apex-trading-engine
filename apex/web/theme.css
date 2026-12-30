@@ -812,3 +812,5 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .prop-closefail td { color: var(--bad); font-size: 12.5px; padding-top: 0; }
 #prop-strip.algo-off { border-color: color-mix(in srgb, var(--bad) 60%, transparent); }
 #prop-strip .neg { color: var(--bad); }
+.mine .prop-head h3 .prop-change { width: auto; margin: 0 0 0 8px; padding: 5px 11px; font-size: 13px; font-weight: 600; letter-spacing: 0; vertical-align: 4px; }
+.prop-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; } .prop-pick.hidden { display: none; } .mine .prop-pick select { width: auto; min-width: 230px; height: 40px; margin: 0; } .mine .prop-pick button { width: auto; margin: 0; padding: 0 16px; height: 40px; }

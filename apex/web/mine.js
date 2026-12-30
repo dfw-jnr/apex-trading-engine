@@ -248,6 +248,16 @@ async function showGuard() {
   });
 }
 
+// The practice challenge: which trades it counts is said on it, as it stands on the same page as the real demo's.
+const paperRun = (run) => `
+        <div class="mine-chal-head"><b>${esc(run.name)}</b><span class="badge">${run.status === "passed" ? "Passed ✓" : run.status === "failed" ? "Failed" : "Running"}</span></div>
+        <small class="muted mine-chal-who">Counts ${run.who === "bot" ? "the practice bot's closed trades" : "the closed trades of your main MetaTrader account"} since ${when(run.started)}. Your challenge demo is not part of it.</small>
+        ${run.why ? `<p class="neg">${esc(run.why)}</p>` : ""}
+        <div class="mine-progress" role="progressbar" aria-valuenow="${run.progress_pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${run.progress_pct}%"></span></div>
+        <small class="muted">${run.gain_pct}% of a ${run.target_pct}% target</small>
+        <div class="metrics four">${metric("Balance", A.fmt(run.balance, 2))}${metric("Trading days", `${run.days} / ${run.min_days}`)}
+          ${metric("Room to max loss", A.fmt(run.room_to_max_loss, 2), run.room_to_max_loss > 0 ? "pos" : "neg")}${metric("Worst day", money(run.worst_day), cls(run.worst_day))}
+          ${metric("Daily limit", A.fmt(run.daily_limit, 2))}${metric("Trades", run.trades)}</div>`;
 async function showChallenge() {
   const c = await read("/api/my/challenge");
   const run = c.running;
@@ -255,20 +265,26 @@ async function showChallenge() {
   $("mine-body").innerHTML = `
     <p class="muted">Practise a prop-firm challenge by its published rules before you pay for the real one. Measured on closed trades, GMT days. Practice only: the firm's own fine print can differ.</p>
     ${run ? `
-      <div class="mine-chal ${run.status}">
-        <div class="mine-chal-head"><b>${esc(run.name)}</b><span class="badge">${run.status === "passed" ? "Passed ✓" : run.status === "failed" ? "Failed" : "Running"}</span></div>
-        ${run.why ? `<p class="neg">${esc(run.why)}</p>` : ""}
-        <div class="mine-progress" role="progressbar" aria-valuenow="${run.progress_pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${run.progress_pct}%"></span></div>
-        <small class="muted">${run.gain_pct}% of a ${run.target_pct}% target</small>
-        <div class="metrics four">${metric("Balance", A.fmt(run.balance, 2))}${metric("Trading days", `${run.days} / ${run.min_days}`)}
-          ${metric("Room to max loss", A.fmt(run.room_to_max_loss, 2), run.room_to_max_loss > 0 ? "pos" : "neg")}${metric("Worst day", money(run.worst_day), cls(run.worst_day))}
-          ${metric("Daily limit", A.fmt(run.daily_limit, 2))}${metric("Trades", run.trades)}</div>
+      <div class="mine-chal ${run.status}"><div data-paper>${paperRun(run)}</div>
         <button class="ghost" id="c-stop">Stop this challenge</button>
       </div>` : `
       <label class="mine-field">Challenge<span><select id="c-preset">${opts}</select></span></label>
       <label class="mine-field">Account<span><select id="c-who"><option value="bot">Practice bot</option><option value="you">My Exness trades</option></select></span></label>
       <label class="mine-field">Starting balance<span><input id="c-bal" type="number" min="1" value="10000"/> $</span></label>
       <button class="primary" id="c-start">Start the challenge now</button>`}`;
+  const paper = $("mine-body").querySelector("[data-paper]");
+  if (paper) { // its numbers follow the trades while the page is open
+    const timer = setInterval(async () => {
+      if (!paper.isConnected) { clearInterval(timer); return; }
+      if (document.hidden) return;
+      try {
+        const now = (await A.api("/api/my/challenge", null, 1)).running;
+        if (!now) return;
+        paper.innerHTML = paperRun(now);
+        paper.parentElement.className = `mine-chal ${now.status}`;
+      } catch { /* the next look is seconds away */ }
+    }, 10_000);
+  }
   $("c-stop")?.addEventListener("click", async () => { await A.api("/api/my/challenge", { stop: true }); showChallenge(); });
   $("c-start")?.addEventListener("click", async () => {
     try { await A.api("/api/my/challenge", { preset: $("c-preset").value, who: $("c-who").value, start_balance: $("c-bal").value }); showChallenge(); } catch (e) { A.toast(e.message); }

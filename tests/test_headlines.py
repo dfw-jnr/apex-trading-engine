@@ -82,3 +82,21 @@ def test_a_failed_calendar_is_asked_again_soon(monkeypatch):
     g._at -= 61  # a minute later, not an hour
     g.events()
     assert len(calls) == 2
+
+
+def test_a_bing_story_names_and_links_its_own_publisher():
+    raw = (
+        b'<rss xmlns:News="https://www.bing.com/news/search"><channel><item><title>Dollar firms</title>'
+        b"<link>http://www.bing.com/news/apiclick.aspx?ref=x&amp;url=https%3a%2f%2fpub.test%2fa&amp;c=1</link>"
+        b"<pubDate>Wed, 30 Dec 2026 14:30:00 GMT</pubDate><News:Source>Reuters on MSN</News:Source>"
+        b"<News:Image>http://www.bing.com/th?id=1</News:Image></item></channel></rss>"
+    )
+    (s,) = headlines.parse(raw, "Bing News", "Forex", NOW)
+    assert s["url"] == "https://pub.test/a" and s["source"] == "Reuters on MSN"
+    assert s["image"] == "https://www.bing.com/th?id=1"
+
+
+def test_a_short_link_gets_its_site():
+    short = ("Yen up", " /news/a/1", *GOLD[2:])
+    (s,) = headlines.parse(feed(short), "X", "Forex", NOW, "https://x.test/rss/news")
+    assert s["url"] == "https://x.test/news/a/1"

@@ -10,6 +10,7 @@ import html
 import re
 import threading
 import time
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -23,9 +24,29 @@ FEEDS = [
     ("MarketWatch", "Stocks", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
     ("Wall Street Journal", "Stocks", "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain"),
     ("investingLive", "Forex", "https://investinglive.com/feed/news"),
+    ("Investing.com", "Forex", "https://www.investing.com/rss/news_1.rss"),
+    ("Investing.com", "Forex", "https://www.investing.com/rss/news_11.rss"),
+    ("Action Forex", "Forex", "https://www.actionforex.com/feed/"),
+    ("Myfxbook", "Forex", "https://www.myfxbook.com/rss/latest-forex-news"),
     ("Cointelegraph", "Crypto", "https://cointelegraph.com/rss"),
+    # Bing News searches: each story carries its own publisher's name and address
+    (
+        "Bing News",
+        "Forex",
+        "https://www.bing.com/news/search?q=Federal+Reserve+rates&format=rss&sortBy=Date&setmkt=en-US",
+    ),
+    (
+        "Bing News",
+        "Forex",
+        "https://www.bing.com/news/search?q=gold+oil+prices&format=rss&sortBy=Date&setmkt=en-US",
+    ),
+    (
+        "Bing News",
+        "Stocks",
+        "https://www.bing.com/news/search?q=stock+market&format=rss&sortBy=Date&setmkt=en-US",
+    ),
 ]
-KEEP, KEEP_DAYS = 120, 5
+KEEP, KEEP_DAYS = 160, 5
 MAX_BYTES = 3_000_000
 
 # What a story has to say for it to be about a market. Whole words; a tilde means capitals matter.
@@ -101,6 +122,15 @@ def _https(url: str | None) -> str | None:
     return url if re.match(r"https://[^\s\"'<>]+$", url) else None
 
 
+def _publisher(url: str | None) -> str | None:
+    """Bing wraps each address in its own click counter: this is the publisher's address inside it."""
+    url = html.unescape((url or "").strip())
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname in ("www.bing.com", "bing.com") and "apiclick" in parts.path:
+        url = (urllib.parse.parse_qs(parts.query).get("url") or [""])[0]
+    return _https(url)
+
+
 def _when(text: str | None) -> pd.Timestamp | None:
     try:
         t = pd.Timestamp(parsedate_to_datetime((text or "").strip()))
@@ -111,14 +141,17 @@ def _when(text: str | None) -> pd.Timestamp | None:
     return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
 
 
-def parse(raw: bytes, source: str, kind: str, now: pd.Timestamp) -> list[dict]:
+def parse(raw: bytes, source: str, kind: str, now: pd.Timestamp, base: str = "") -> list[dict]:
     """The stories in one RSS file. A file that declares its own entities is refused: feeds don't need them,
     and they are how a hostile XML file blows up a reader."""
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
         raise ValueError("unexpected document type")
     out = []
     for item in ET.fromstring(raw).iter("item"):  # noqa: S314 (entities refused above)
-        title, link = _plain(item.findtext("title"), 220), _https(item.findtext("link"))
+        title, link = (
+            _plain(item.findtext("title"), 220),
+            _publisher(urllib.parse.urljoin(base, (item.findtext("link") or "").strip())),
+        )
         at = _when(item.findtext("pubDate"))
         if (
             not title
@@ -128,13 +161,17 @@ def parse(raw: bytes, source: str, kind: str, now: pd.Timestamp) -> list[dict]:
         ):
             continue
         text = _plain(item.findtext("description"), 240)
-        picture = None
+        picture, by = None, source
         for el in item.iter():
             tag = el.tag.rsplit("}", 1)[-1]
+            if tag == "Source" and source == "Bing News" and el.text:
+                by = _plain(el.text, 40)
+            if tag == "Image" and source == "Bing News" and el.text:
+                picture = _https(re.sub(r"^http:", "https:", el.text.strip()))
             image = el.get("medium") == "image" or (el.get("type") or "").startswith("image/")
             if tag == "thumbnail" or (tag in ("content", "enclosure") and image):
                 picture = picture or _https(el.get("url"))
-        out.append({"title": title, "text": "" if text == title else text, "url": link, "source": source,
+        out.append({"title": title, "text": "" if text == title else text, "url": link, "source": by,
                     "kind": kind, "image": picture, "time": min(at, now).isoformat(),
                     "markets": markets_in(f"{title} {text}")})  # fmt: skip
     return out
@@ -159,7 +196,7 @@ class Headlines:
     def _read(self, feed) -> bool:
         source, kind, url = feed
         try:
-            self._by_feed[url] = parse(self.download(url), source, kind, pd.Timestamp.now(tz="UTC"))
+            self._by_feed[url] = parse(self.download(url), source, kind, pd.Timestamp.now(tz="UTC"), url)
             return True
         except Exception:  # noqa: BLE001 - a publisher being down must not empty the page
             return False

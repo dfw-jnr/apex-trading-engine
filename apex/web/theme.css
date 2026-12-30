@@ -815,3 +815,7 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 @media (min-width: 761px) { .indset.beside { left: auto; right: 24px; width: 440px; transform: translateY(-50%); } } /* the drawing stays in view */
 @media (max-width: 760px) { .indset.beside { max-height: 56dvh; } .indset.beside .ln:not(.pair) > .lb:first-child:first-child, .indset.beside .ln:not(.pair) > .ck:first-child:first-child:has(span):not(:only-child) { flex: 0 0 108px; min-width: 0; } .indset.beside select { padding-left: 7px; padding-right: 20px; background-position: right 6px center; }
   .indset .ln.pair { grid-template-columns: 20px minmax(0, 1fr) 34px 20px minmax(0, 1fr) 34px; gap: 8px; } }
+/* trade boxes: colour on a blended sheet under the lines and labels; no frame, because its left edge lay right on the newest candle's wick */
+.box-layer { --blend: screen; } [data-theme="light"] .box-layer { --blend: multiply; } .box-tint { mix-blend-mode: var(--blend); }
+.pbox.risk { display: block; padding: 0; border: 0; border-top: 1px solid color-mix(in srgb, var(--risk-ink) 45%, transparent); border-radius: 0; box-sizing: border-box; } .pbox.reward { box-sizing: border-box; border-left: 0; }
+.box-tint .pbox { border: 0; } .box-layer:not(.box-tint) .pbox.risk, .box-layer:not(.box-tint) .pbox.reward { background: none; }

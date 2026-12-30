@@ -384,5 +384,15 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
   renderMenu();
   phone.addEventListener("change", () => { if (started) changed(); });
   setInterval(() => { if (!document.hidden) for (const l of lights.values()) l.poll(); }, 3000);
-  return { start, changed, tick, look, fit };
+  // Another market beside the one being looked at: in the next panel, or in two panels when there is one.
+  function beside(symbol) {
+    if (phone.matches) return;
+    if (LAYOUTS[opt.layout].n === 1) opt.layout = "2h";
+    opt.max = false;
+    const i = (opt.active + 1) % LAYOUTS[opt.layout].n;
+    opt.list[i] = { symbol, min: current().min };
+    arrange();
+  }
+  const big = () => { opt.max = !opt.max; arrange(); };
+  return { start, changed, tick, look, fit, activate, beside, big, split: () => count() > 1, maxed: () => opt.max, symbolOf: (i) => market(i).symbol };
 }

@@ -1,7 +1,8 @@
-import { initDrawing } from "/static/draw.js?v=20261231x";
-import { initAlerts } from "/static/alerts.js?v=20261231v";
+import { initDrawing } from "/static/draw.js?v=20261231z";
+import { initAlerts } from "/static/alerts.js?v=20261231z";
+import { initContextMenu } from "/static/ctx.js?v=20261231z";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
-import { initPanes } from "/static/panes.js?v=20261230aa";
+import { initPanes } from "/static/panes.js?v=20261231z";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
 import { smartMoney } from "/static/smc.js?v=20261231h";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
@@ -107,7 +108,8 @@ function aggregate(candles, minutes) {
 const chartEl = $("chart");
 // The APEX mark in the chart's bottom-right corner (inside the price and time axes), so screenshots of the
 // screen and the camera button's pictures carry it. It never takes clicks.
-const APEX_LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>';
+const LOGO = [["M32 2 21.6 21.4 32 26.4z", "#e8ae38", 1], ["M32 2 42.4 21.4 32 26.4z", "#b77a14", 1], ["M19.2 25.9 32 32v9L22 60H1z", null, 1], ["M44.8 25.9 32 32v9l10 19h21z", null, .5]]; // path, its own colour, strength
+const APEX_LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true">${LOGO.map(([d, c, o]) => `<path d="${d}" fill="${c || "currentColor"}" opacity="${o}"/>`).join("")}</svg>`;
 const marked = [];
 function markChart(container, ch) {
   const el = document.createElement("div");
@@ -201,7 +203,7 @@ async function stampPicture(shot) {
   g.restore();
   await overlaysOnto(g, chartEl, pad, pad, k);
   // title line: market · timeframe · APEX   O H L C  change, in the candle colours
-  const bars = viewBars(), b = bars.at(-1), prev = bars.at(-2), so = candleSeries.options();
+  const bars = viewBars(), b = bars.at(-1), prev = bars.at(-2);
   g.save();
   g.fillStyle = bg; g.globalAlpha = 0.85; g.fillRect(pad, pad, Math.min(plotW, 560 * k), 30 * k); g.globalAlpha = 1;
   let x = pad + 10 * k;
@@ -210,7 +212,7 @@ async function stampPicture(shot) {
   put(`${marketName(state.symbol)} · ${tfLabel(state.displayMin).replace(/m$/, "")} · APEX`, ink, 700);
   if (b) {
     const d = decimals(b.close), ch = prev ? b.close - prev.close : 0;
-    const tone = b.close >= b.open ? (so.upColor || cssVar("--up")) : (so.downColor === "#4a5550" ? "#8f9b95" : so.downColor || cssVar("--down"));
+    const tone = cssVar(b.close >= b.open ? "--up" : "--down");
     for (const [l, v] of [["O", b.open], ["H", b.high], ["L", b.low], ["C", b.close]]) { put(l, muted); x -= 4 * k; put(fmt(v, d), tone); }
     put(`${ch >= 0 ? "+" : ""}${fmt(ch, d)} (${ch >= 0 ? "+" : ""}${prev ? ((100 * ch) / prev.close).toFixed(2) : "0.00"}%)`, tone);
   }
@@ -224,8 +226,9 @@ async function stampPicture(shot) {
   g.font = font(800, 32); g.fillStyle = ink; g.textAlign = "right";
   const right = out.width - pad;
   g.fillText("APEX", right, fy + 1 * k);
-  const w = g.measureText("APEX").width, s = 28 * k, lx = right - w - s - 10 * k;
-  g.beginPath(); g.moveTo(lx + s / 2, fy - s / 2); g.lineTo(lx + s, fy + s / 2); g.lineTo(lx, fy + s / 2); g.closePath(); g.fill();
+  const w = g.measureText("APEX").width, s = 34 * k, lx = right - w - s - 10 * k;
+  g.translate(lx, fy - s / 2); g.scale(s / 64, s / 64);
+  for (const [d, c, o] of LOGO) { g.fillStyle = c || ink; g.globalAlpha = o; g.fill(new Path2D(d)); }
   return out;
 }
 const smallScreen = matchMedia("(max-width: 700px)").matches; // a phone: more candles, less empty room beside them
@@ -2459,9 +2462,12 @@ chart.subscribeCrosshairMove((p) => {
 chart.subscribeClick((p) => {
   if (!pickingStart || p.time == null) return;
   stopSelectBar();
-  const idx = state.allCandles.findIndex((c) => c.time > p.time);
-  startReplayAt(idx < 0 ? state.allCandles.length - 1 : idx);
+  replayFrom(p.time);
 });
+function replayFrom(t) {
+  const idx = state.allCandles.findIndex((c) => c.time > t);
+  startReplayAt(idx < 0 ? state.allCandles.length - 1 : idx);
+}
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pickingStart) stopSelectBar(); });
 $("rb-select").addEventListener("click", startSelectBar);
 // The control bar can be dragged by its label.
@@ -2993,6 +2999,35 @@ import("/static/coach.js?v=20261230u").then((m) => {
   coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, note, pause: pauseReplay, stats: renderBtStats, renderAccount,
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
+// APEX's own right-click menu: what it holds depends on what is under the pointer. Trades are left out on
+// purpose: buying and selling stays on the BUY and SELL buttons, where the price and the risk are in view.
+initContextMenu((e) => {
+  const el = e.target, on = (id) => () => $(id).click(), bar = (k) => () => chartBar.querySelector(`[data-cb="${k}"]`).click();
+  const copy = (text) => () => navigator.clipboard?.writeText(text).then(() => toast("Copied"), () => toast("This browser didn't allow copying"));
+  if (el.closest("dialog")) return null; // a window is open: the page behind it waits
+  const full = document.fullscreenElement;
+  const page = [!full && ["ind", "Indicators", on("ind-btn")], !full && ["look", "Colours and look", on("theme")], ["full", full ? "Leave full screen" : "Full screen", bar("full")]];
+  const row = el.closest("[data-watch], [data-mkt]"), go = (s) => () => { $("symbol").value = s; $("symbol").dispatchEvent(new Event("change")); if (isPhone() || row.dataset.mkt) closePanel(); };
+  if (row) {
+    const s = row.dataset.watch || row.dataset.mkt, m = (watchView.last || home.watch)?.find((x) => x.symbol === s);
+    return { title: marketName(s), items: [["chart", "Open chart", go(s)], !isPhone() && s !== state.symbol && ["split", "Open beside this chart", () => { if (row.dataset.mkt) closePanel(); panes.beside(s); }], m?.price != null && ["copy", "Copy price", copy(String(m.price)), fmt(m.price, decimals(m.price))]] };
+  }
+  const small = el.closest(".pane-light");
+  if (small) { const i = +small.dataset.cell; return { title: marketName(panes.symbolOf(i)), items: [["chart", "Work on this chart", () => panes.activate(i)], ["full", "Make it big", () => { panes.activate(i); panes.big(); }]] }; }
+  const id = el.closest("[data-alert]")?.dataset.alert;
+  if (id) return { title: "Alert", items: [["pen", "Edit alert", () => chartAlerts.edit(id)], ["bin", "Delete alert", () => { removeAlert(id); toast("Alert removed"); }]] };
+  const drawn = drawing.menuAt(el);
+  if (drawn) return drawn;
+  if (!chartEl.contains(el) || !state.symbol) return { title: "APEX", items: [["search", "Find a market", on("market-btn")], "-", ...page] };
+  const r = chartEl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, pane = chart.panes()[0]?.getHeight() ?? r.height;
+  const p = y < pane ? candleSeries.coordinateToPrice(y) : null, t = chart.timeScale().coordinateToTime(x), text = p > 0 ? fmt(p, decimals(p)) : "", n = drawing.count(), live = !state.replay;
+  return { title: `${marketName(state.symbol)} · ${tfLabel(state.displayMin)}`, items: [
+    ...(p > 0 ? [live && ["bell", "Add alert", () => addAlert(state.symbol, +p.toFixed(decimals(p))), text], ["line", "Draw a line", () => drawing.level(p), text], ["long", "Long position here", () => drawing.place("long", t, p)], ["short", "Short position here", () => drawing.place("short", t, p)], ["copy", "Copy price", copy(text.replace(/,/g, "")), text]] : []), "-",
+    live && typeof t === "number" && window.apex.rememberSetup && ["star", "Remember this setup", () => window.apex.rememberSetup(t)],
+    live && typeof t === "number" && ["replay", "Replay from this candle", () => replayFrom(t), stamp(t)], "-",
+    ["fit", "Back to the latest candles", bar("fit")], panes.split() && ["split", panes.maxed() ? "Show all charts" : "Make it big", () => panes.big()], ...page, ["shot", "Save a picture", bar("shot")], "-",
+    n > 0 && ["bin", `Delete all drawings (${n})`, () => drawing.clear()]] };
+});
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, note, fmt, escapeHtml, replayTrade };
 watchElsewhere();
 // The challenge account and the news calendar, watched from here so a warning plays its sound.
@@ -3032,4 +3067,4 @@ function watchElsewhere() {
   setInterval(checkProp, 30_000);
   setInterval(checkNews, 60_000);
 }
-import("/static/mine.js?v=20261231n").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261231z").catch((e) => console.error("mine.js", e));

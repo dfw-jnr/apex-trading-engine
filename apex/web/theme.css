@@ -47,7 +47,7 @@
 /* top bar */
 .topbar { gap: 14px; padding: 0 16px 0 18px; }
 .brand { font-weight: 850; font-stretch: 125%; font-size: 15px; letter-spacing: .02em; gap: 9px; margin-right: 6px; }
-.brand svg { color: var(--accent); }
+.brand svg { color: inherit; }
 .topbar #symbol { font-size: 15px; font-weight: 650; border-color: transparent; background-color: var(--surface-2); }
 .quote b { font-size: 21px; font-weight: 700; letter-spacing: -.015em; }
 .quote span { font-size: 13px; }
@@ -878,3 +878,14 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .gb-list .row { display: grid; grid-template-columns: 1.4fr 1.4fr .6fr 1fr; gap: 6px; font-size: 12.5px; }
 .gb-bot label { display: inline-flex; gap: 6px; align-items: center; margin-right: 12px; font-size: 13px; }
 .gb-log div { font-size: 12px; margin: 3px 0; }
+
+/* APEX's own right-click menu (ctx.js) */
+.ctx-menu { position: fixed; z-index: 95; min-width: 224px; max-width: min(320px, calc(100vw - 12px)); max-height: calc(100vh - 12px); overflow: auto; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 12px 34px rgba(0, 0, 0, .22); user-select: none; }
+.ctx-menu.hidden { display: none; }
+.ctx-menu small { display: block; padding: 6px 10px 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.ctx-menu hr { height: 1px; margin: 5px 4px; border: 0; background: var(--line); }
+.ctx-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0 10px 0 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 13px; font-weight: 500; text-align: left; white-space: nowrap; }
+.ctx-menu button:hover, .ctx-menu button:focus-visible { background: var(--surface-2); outline: none; }
+.ctx-menu svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.ctx-menu em { margin-left: auto; padding-left: 18px; color: var(--muted); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
+@media (hover: none) { .ctx-menu button { min-height: 42px; } }

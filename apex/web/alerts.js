@@ -94,5 +94,5 @@ export function initAlerts({ chart, series, chartEl, layer, on }) {
   document.addEventListener("pointercancel", () => drop(false));
   /** An alert's line: the price at rest; market, pencil and bin while the pointer is on it. */
   const html = (x, y, width) => `<div class="palert${drag?.id === x.id ? " held" : ""}" data-alert="${x.id}" style="top:${y}px;width:${width}px"><span title="Drag to move, click to edit">${BELL}<em>${on.name()} crossing </em>${on.price(drag?.id === x.id && drag.price != null ? drag.price : x.price)}${x.note ? ` · ${esc(x.note)}` : ""}<i title="Edit">${PEN}</i><i data-off-alert title="Delete">${BIN}</i></span></div>`;
-  return { html, priceOf: (x) => (drag?.id === x.id && drag.price != null ? drag.price : x.price) };
+  return { html, edit: (id) => edit(id, series.priceToCoordinate(on.find(id)?.price ?? 0) ?? 40), priceOf: (x) => (drag?.id === x.id && drag.price != null ? drag.price : x.price) };
 }

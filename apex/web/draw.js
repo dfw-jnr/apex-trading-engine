@@ -860,14 +860,6 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (!opts.lock && !d.lock) { remember(); drag = { d, key: e.target.dataset.key || "all", last: pointAt(e, false), moved: false }; }
     render();
   });
-  // A right click opens the same "more" list.
-  svg.addEventListener("contextmenu", (e) => {
-    const d = drawings[+e.target.closest(".dg")?.dataset.idx];
-    if (!d || tool !== "cursor") return;
-    e.preventDefault(); e.stopPropagation();
-    closePop(); selected = d; render();
-    openPop("more", styleBar.querySelector('[data-do="more"]'));
-  });
   svg.addEventListener("dblclick", (e) => {
     const g = e.target.closest(".dg");
     const d = g && drawings[+g.dataset.idx];
@@ -923,5 +915,23 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   setTool("cursor");
   // A horizontal line at a price, from the "+" on the price scale.
   const level = (p) => { const t = bars().at(-1)?.time, was = tool; if (!t) return; tool = "hline"; const d = newDrawing({ t, p }); tool = was; change(() => { drawings.push(d); selected = d; }); };
-  return { load, render, undo, level };
+  // A long or short box of the usual size, entered at a price and time.
+  const place = (type, t, p) => { const last = bars().at(-1)?.time; if (!last) return; const was = tool; tool = type; const d = newDrawing({ t: Math.min(t ?? last, last), p }); tool = was; finish(d); };
+  const clear = () => { change(() => { drawings = []; selected = null; }); toast("Drawings deleted. Undo brings them back"); };
+  // The right-click list of the drawing under the pointer.
+  function menuAt(el) {
+    const d = drawings[+el.closest?.(".dg")?.dataset.idx];
+    if (!d || tool !== "cursor") return null;
+    closePop(); selected = d; render();
+    const list = spots(d), press = (k) => () => styleBar.querySelector(`[data-do="${k}"]`)?.click();
+    const front = (on) => () => change(() => { drawings = drawings.filter((x) => x !== d); if (on) drawings.push(d); else drawings.unshift(d); });
+    return { title: NAMES[d.type], items: [
+      ["gear", "Settings", press("set")],
+      list.length === 1 ? ["bell", "Add alert", () => onAlert?.(list[0][1]), fmtP(list[0][1])] : list.length && ["bell", "Add alert", press("bell")],
+      ["copy", "Duplicate", () => change(() => { selected = clone(d); drawings.push(selected); })],
+      ["lock", d.lock ? "Unlock" : "Lock in place", press("lock")], "-",
+      drawings.length > 1 && ["up", "Bring to front", front(true)], drawings.length > 1 && ["down", "Send to back", front(false)], "-",
+      ["bin", "Delete", () => drop(d), "Del"]] };
+  }
+  return { load, render, undo, level, place, clear, menuAt, count: () => drawings.length };
 }

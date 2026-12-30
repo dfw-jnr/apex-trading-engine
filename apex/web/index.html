@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="APEX" />
   <link rel="manifest" href="/static/app.webmanifest" crossorigin="use-credentials" />
-  <link rel="apple-touch-icon" href="/static/icon-180.png" />
+  <link rel="apple-touch-icon" href="/static/icon-180.png?v=2" />
   <script>
     // Ask for the first data right away, while the rest of the page is still on its way (used once, by api() in app.js).
     if (location.protocol !== "file:") try {
@@ -22,22 +22,23 @@
     } catch { /* no storage: app.js asks by itself */ }
   </script>
   <title>APEX · Signal terminal</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%23f2b705'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><style>.a{fill:%23131722}.b{fill:%238a8d95}@media(prefers-color-scheme:dark){.a{fill:%23f6f5f1}.b{fill:%239a9ca1}}</style><path fill='%23e8ae38' d='M32 2 21.6 21.4 32 26.4z'/><path fill='%23b77a14' d='M32 2 42.4 21.4 32 26.4z'/><path class='a' d='M19.2 25.9 32 32v9L22 60H1z'/><path class='b' d='M44.8 25.9 32 32v9l10 19h21z'/></svg>" />
   <link rel="preload" href="/static/vendor/archivo.woff2?v=20261230v" as="font" type="font/woff2" crossorigin />
   <!-- the same addresses as the imports in app.js, or they'd be downloaded twice -->
-  <link rel="modulepreload" href="/static/draw.js?v=20261231x" />
-  <link rel="modulepreload" href="/static/alerts.js?v=20261231v" />
+  <link rel="modulepreload" href="/static/draw.js?v=20261231z" />
+  <link rel="modulepreload" href="/static/alerts.js?v=20261231z" />
+  <link rel="modulepreload" href="/static/ctx.js?v=20261231z" />
   <link rel="modulepreload" href="/static/fib.js?v=20261231q" />
   <link rel="modulepreload" href="/static/market.js?v=20261230aa" />
-  <link rel="modulepreload" href="/static/panes.js?v=20261230aa" />
+  <link rel="modulepreload" href="/static/panes.js?v=20261231z" />
   <link rel="modulepreload" href="/static/tz.js?v=20261230w" />
   <link rel="modulepreload" href="/static/smc.js?v=20261231h" />
   <link rel="modulepreload" href="/static/kzp.js?v=20261231h" />
   <link rel="modulepreload" href="/static/fx4.js?v=20261231h" />
   <link rel="modulepreload" href="/static/indset.js?v=20261231q" />
-  <link rel="stylesheet" href="/static/style.css?v=20261230v" />
-  <link rel="stylesheet" href="/static/mine.css?v=20261231k" />
-  <link rel="stylesheet" href="/static/theme.css?v=20261231y" />
+  <link rel="stylesheet" href="/static/style.css?v=20261231z" />
+  <link rel="stylesheet" href="/static/mine.css?v=20261231z" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261231z" />
   <link rel="stylesheet" href="/static/mobile.css?v=20261230y" />
 </head>
 <body>
@@ -55,7 +56,7 @@
     }
   </script>
   <header class="topbar">
-    <div class="brand"><svg viewBox="0 0 32 32" width="20" height="20"><path d="M16 3 29 28H3z" fill="currentColor"/></svg>APEX</div>
+    <div class="brand"><svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><path fill="#e8ae38" d="M32 2 21.6 21.4 32 26.4z"/><path fill="#b77a14" d="M32 2 42.4 21.4 32 26.4z"/><path fill="currentColor" d="M19.2 25.9 32 32v9L22 60H1z"/><path fill="currentColor" opacity=".5" d="M44.8 25.9 32 32v9l10 19h21z"/></svg>APEX</div>
     <select id="symbol" aria-label="Market"></select>
     <div class="quote"><b id="q-price">-</b><span id="q-change"></span></div>
     <div class="tf" id="tf" role="group" aria-label="Chart timeframe">
@@ -261,7 +262,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js?v=20261230v"></script>
-  <script src="/static/app.js?v=20261231y" type="module"></script>
+  <script src="/static/app.js?v=20261231z" type="module"></script>
   <script src="/static/mobile.js?v=20261229h" type="module"></script>
 </body>
 </html>

@@ -73,6 +73,8 @@ const GROUPS = [
 const INK = "var(--text)"; // black on a light chart, white on a dark one
 const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
+// How strong a fill is until the slider is used: a picked colour has to be seen, or every dark one looks the same grey.
+const strength = (d, at, op) => d[op] ?? (isPos(d) ? 30 : d[at] ? 45 : 10);
 const ONE_POINT = new Set(["hline", "hray", "vline", "text", "arrowup", "arrowdown", "alert", "vwap"]);
 
 export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minutes, toast, decimals, onAlert, onSize, timeframes }) {
@@ -287,7 +289,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     paint(d, k) {
       const [title, at, op] = PAINT[k], now = d[at];
       return `<small>${title}</small><div class="autos"><button data-hue="" class="auto${now ? "" : " on"}">${k === "fib" ? "Each its own" : "Automatic"}</button>${k === "line" || k === "fib" ? `<button data-hue="${INK}" class="auto${now === INK ? " on" : ""}">Black / white</button>` : ""}</div><div class="pal">${PALETTE.map((c) => `<button data-hue="${c}" style="background:${c}" class="${now === c ? "on" : ""}" aria-label="${c}"></button>`).join("")}</div>`
-        + (op ? `<label class="slide"><span>Strength</span><input type="range" min="0" max="80" step="5" value="${d[op] ?? (isPos(d) ? 30 : 10)}" data-op="${op}"><b>${d[op] ?? (isPos(d) ? 30 : 10)}%</b></label>` : "");
+        + (op ? `<label class="slide"><span>Strength</span><input type="range" min="0" max="100" step="5" value="${strength(d, at, op)}" data-op="${op}"><b>${strength(d, at, op)}%</b></label>` : "");
     },
     wide: (d) => `<small>Thickness</small>${[1, 2, 3, 4].map((n) => row(`w:${n}`, `<i class="ln" style="border-top-width:${n}px"></i>${n}px`, (d.w || 2) === n)).join("")}`,
     line: (d) => `<small>Line style</small>${[["", "Solid", "solid"], ["dash", "Dashed", "dashed"], ["dot", "Dotted", "dotted"]].map(([k, name, css]) => row(`dash:${k}`, `<i class="ln" style="border-top-style:${css}"></i>${name}`, (d.dash === true ? "dash" : d.dash || "") === k)).join("")}`,
@@ -353,7 +355,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (!b || !d) return;
     if (b.dataset.hue != null) {
       const at = PAINT[pop.arg][1];
-      change(() => { if (b.dataset.hue) d[at] = b.dataset.hue; else delete d[at]; });
+      change(() => { if (b.dataset.hue) d[at] = b.dataset.hue; else { delete d[at]; delete d[PAINT[pop.arg][2]]; } });
       if (at === "color") { opts.color = d.color; saveOpts(); } // the next drawing starts in the same colour
       return fillPop();
     }
@@ -541,8 +543,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   function renderOne(d, isSel) {
     const g = el("g", { class: `dg ${isSel ? "sel" : ""}`, style: `--c:${d.color || COLORS[0]};--w:${d.w || 2}px;${d.dash ? `--dash:${d.dash === "dot" ? "1 5" : "6 4"}` : ""}` });
     // fills take their own colour and strength once picked
-    const tint = (color, op, base) => (color || op != null ? `;fill:color-mix(in srgb, ${color || base} ${op ?? (isPos(d) ? 30 : 10)}%, transparent)` : "");
-    const fill = (name, attrs, paint = tint(d.fill, d.fo, d.color || COLORS[0])) => el(name, { ...attrs, style: `--c:${d.color || COLORS[0]}${paint}` }, back);
+    const tint = (color, op, base) => (color || op != null ? `;fill:color-mix(in srgb, ${color || base} ${op ?? 30}%, transparent)` : "");
+    const fill = (name, attrs, paint = (d.fill || d.fo != null ? tint(d.fill, strength(d, "fill", "fo"), d.color || COLORS[0]) : "")) => el(name, { ...attrs, style: `--c:${d.color || COLORS[0]}${paint}` }, back);
     g.dataset.idx = drawings.indexOf(d);
     const W = ts.width(), H = +svg.getAttribute("height");
     const P = (pt) => [timeToX(pt.t), yOf(pt.p)];

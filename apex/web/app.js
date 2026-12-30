@@ -1,4 +1,4 @@
-import { initDrawing } from "/static/draw.js?v=20261231m";
+import { initDrawing } from "/static/draw.js?v=20261231n";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";

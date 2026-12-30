@@ -21,7 +21,7 @@ import pandas as pd
 
 from apex import indicators as ind
 from apex.data import resample
-from apex.files import put_in_place, read_json
+from apex.files import read_json, save_text
 from apex.hours import market_open
 
 log = logging.getLogger("apex.maps")
@@ -197,10 +197,7 @@ class MapBook:
             self.maps = self._load()
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.maps[-600:]))
-        put_in_place(tmp, self.path)
+        save_text(self.path, json.dumps(self.maps[-600:]))
 
     def latest(self, symbol: str | None = None, n: int = 40) -> list[dict]:
         with self.lock:

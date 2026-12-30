@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from apex.files import save_text
 from apex.mytrades import CHALLENGES
 
 log = logging.getLogger("apex.propwatch")
@@ -306,9 +307,7 @@ class PropWatch:
             live.prop_guard = self.guard
 
     def save(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        save_text(self.path, json.dumps(self.state, indent=1))
 
     def _account(self) -> dict | None:
         return self.live.prop_account() if self.live is not None else None

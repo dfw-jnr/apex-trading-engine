@@ -71,6 +71,9 @@ class Forecaster:
     move_atr: float = 0.5  # how far counts as a real move
     min_train: int = 1500  # bars needed before the first model is trusted
     _models: dict = field(default_factory=dict)
+    _answers: dict = field(
+        default_factory=dict
+    )  # model key -> (fingerprint of the candles it was asked about, answer)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # Where trained models are kept between restarts (set by `apex serve`). Without it every restart
     # trains every market's weekly models again, which kept the PC busy for ~10 minutes.
@@ -155,11 +158,22 @@ class Forecaster:
                     self._keep(key, model)
                 with self._lock:
                     self._models[key] = model
-            proba = model.predict_proba(X.loc[rows])
+            # Past weeks don't change, yet every new price used to ask every weekly model again: about
+            # ten models per market, all day long. The same candles get the answer they got before.
+            part = X.loc[rows]
+            seen = hashlib.blake2b(part.to_numpy(dtype=float).tobytes(), digest_size=16).digest()
+            with self._lock:
+                hit = self._answers.get(key)
+            if hit is not None and hit[0] == seen:
+                out.loc[rows] = hit[1]
+                continue
+            proba = model.predict_proba(part)
             classes = list(model.classes_)
             up = proba[:, classes.index(1)] if 1 in classes else 0.0
             down = proba[:, classes.index(-1)] if -1 in classes else 0.0
             out.loc[rows] = up - down
+            with self._lock:
+                self._answers[key] = (seen, out.loc[rows].to_numpy())
         self._prune()
         return out
 
@@ -168,6 +182,7 @@ class Forecaster:
             if len(self._models) > keep:
                 for k in sorted(self._models, key=lambda k: k[2])[: len(self._models) - keep]:
                     del self._models[k]
+                    self._answers.pop(k, None)
 
 
 FORECASTER = Forecaster()

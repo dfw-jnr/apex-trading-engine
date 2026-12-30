@@ -43,7 +43,7 @@ FRESH_SECONDS = 300
 # Daily loss limit: no new trades for the rest of the day (GMT) once the account is this % down today.
 DAILY_LOSS_PCT = 3.0
 from apex.checks import MAX_SPREAD_SHARE  # noqa: E402
-from apex.files import put_in_place, read_json  # noqa: E402
+from apex.files import put_in_place, read_json, save_text  # noqa: E402
 from apex.hours import is_crypto  # noqa: E402
 from apex.overview import results  # noqa: E402
 from apex.smart_money import NAME as CHECKLIST  # noqa: E402
@@ -138,10 +138,7 @@ class LiveAccount:
         return s
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
-        put_in_place(tmp, self.path)
+        save_text(self.path, json.dumps(self.state, indent=1))
 
     def reload(self) -> None:
         """Read the account file again (another laptop may have changed it while this one stood by)."""

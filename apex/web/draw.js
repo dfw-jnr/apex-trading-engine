@@ -918,7 +918,23 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
 
   ts.subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(render));
   new ResizeObserver(() => requestAnimationFrame(render)).observe(chartEl);
-  setInterval(() => { if (!document.hidden && !drag && !(draft && draft.type === "brush") && viewKey() !== drawnKey) render(); }, 250);
+  const check = () => { if (!document.hidden && !drag && !(draft && draft.type === "brush") && viewKey() !== drawnKey) render(); };
+  setInterval(check, 250);
+  // Dragging or wheeling the price scale moves no event: while a button is held on the chart, redraw on every frame that moved.
+  let held = false;
+  chartEl.addEventListener("pointerdown", () => { held = true; }, true);
+  let queued = false;
+  document.addEventListener("mousemove", () => { if (held && !queued) { queued = true; requestAnimationFrame(() => { queued = false; check(); }); } });
+  for (const k of ["pointerup", "pointercancel"]) document.addEventListener(k, () => { held = false; requestAnimationFrame(check); });
+  chartEl.addEventListener("wheel", () => requestAnimationFrame(check), { passive: true, capture: true });
+  chartEl.addEventListener("dblclick", () => requestAnimationFrame(check), true);
+  // A filled drawing lies over the chart and takes the pointer: carry the crosshair across it.
+  svg.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") return;
+    const o = svg.getBoundingClientRect(), t = ts.coordinateToTime(e.clientX - o.left) ?? bars().at(-1)?.time, p = series.coordinateToPrice(e.clientY - o.top);
+    if (t != null && p != null) chart.setCrosshairPosition(p, t, series);
+  });
+  svg.addEventListener("pointerleave", (e) => { if (!e.relatedTarget || !chartEl.contains(e.relatedTarget)) chart.clearCrosshairPosition(); });
   renderBar();
   setTool("cursor");
   // A horizontal line at a price, from the "+" on the price scale.

@@ -1,4 +1,4 @@
-import { initDrawing } from "/static/draw.js?v=20261231x";
+import { initDrawing } from "/static/draw.js?v=20261231z";
 import { initAlerts } from "/static/alerts.js?v=20261231v";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
@@ -1801,6 +1801,13 @@ chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame
 new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
 // The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.
 setInterval(() => { if (!document.hidden) drawBoxes(); }, 250);
+// While a button is held on the chart (dragging the price scale), on every frame that moved.
+let boxesHeld = false;
+chartEl.addEventListener("pointerdown", () => { boxesHeld = true; }, true);
+let boxesQueued = false;
+document.addEventListener("mousemove", () => { if (boxesHeld && !boxesQueued) { boxesQueued = true; requestAnimationFrame(() => { boxesQueued = false; drawBoxes(); }); } });
+for (const k of ["pointerup", "pointercancel"]) document.addEventListener(k, () => { boxesHeld = false; requestAnimationFrame(drawBoxes); });
+chartEl.addEventListener("wheel", () => requestAnimationFrame(drawBoxes), { passive: true, capture: true });
 
 const marketName = (symbol) => (symbol ? symbol.replace("DEMO:", "") : "?");
 

@@ -1,8 +1,8 @@
-import { initDrawing } from "/static/draw.js?v=20261231e";
+import { initDrawing } from "/static/draw.js?v=20261231f";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, stamp } from "/static/tz.js?v=20261230w";
-import { sessionLevels, smartMoney } from "/static/smc.js?v=20261231e";
+import { sessionLevels, smartMoney } from "/static/smc.js?v=20261231f";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);

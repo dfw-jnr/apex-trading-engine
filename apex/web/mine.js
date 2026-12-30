@@ -47,7 +47,7 @@ panel.insertAdjacentHTML("beforeend", `
     <div id="news-body"><div class="skeleton"></div></div>
   </div>`);
 
-const ui = { tab: "results", who: "you", days: 90, turn: 0 };
+const ui = { tab: "results", who: "you", days: 90, turn: 0, month: null, day: null };
 // Reads for one tab. An answer that lands after another tab was opened is dropped, or it would draw over that tab.
 const read = (path) => {
   const turn = ui.turn;
@@ -71,6 +71,7 @@ panel.querySelector(".mine-tabs").addEventListener("click", (e) => {
 function load(name) {
   if (name === "news") return loadNews();
   ui.turn += 1;
+  ui.day = null;
   const filtered = ["results", "journal", "report"].includes(ui.tab);
   panel.querySelector(".mine-filter").classList.toggle("hidden", !filtered);
   const fn = { results: showResults, journal: showJournal, report: showReport, guard: showGuard,
@@ -128,12 +129,51 @@ async function showResults() {
     </div>
     <div class="mine-cols"><div>
     ${s.leaks.length ? `<h3>Where it leaks</h3><ul class="mine-leaks">${s.leaks.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
+    ${s.habits ? `<h3>How you trade</h3>
+    <div class="mine-habits">${split("What came just before", s.habits.before)}${split("Session", s.habits.session)}${split("How long you held", s.habits.hold)}${split("Trade number of the day", s.habits.number)}</div>` : ""}
+    </div><div>
+    <div id="mine-turned"></div>
     <h3>By hour opened (GMT)</h3>${bars(s.by_hour, (x) => String(x.key).padStart(2, "0"))}
     <h3>By day</h3>${bars(s.by_day, (x) => x.key)}
-    </div><div>
     <h3>By market</h3>
     <div class="table mine-table">${s.by_symbol.map((x) => `<div class="row"><b class="with-mi">${marketIcon(x.key)}${esc(x.key)}</b><span>${x.trades} trades</span><span>${x.win_rate_pct}%</span><span class="${cls(x.result)}">${money(x.result)}</span></div>`).join("")}</div>
     </div></div>`;
+  if (!s.losses) return;
+  const t = await read(`/api/my/turned?who=${ui.who}&days=${ui.days}`).catch(() => null);
+  if (t?.seen && $("mine-turned")) $("mine-turned").innerHTML = `<h3>Losers that were winning first</h3>
+    <p class="mine-turned"><b>${t.turned} of ${t.seen}</b> ${t.turned ? `losing trades were once ahead by at least what they lost. They cost ${A.fmt(t.cost, 2)}. Moving the stop to your entry sooner may have saved some of it.` : "losing trades were ever ahead by as much as they lost. When they lost, they lost from the start."}</p>
+    ${t.seen < t.losers ? `<small class="muted">Checked ${t.seen} of ${t.losers} losing trades: prices this far back aren't kept for the rest.</small>` : ""}`;
+}
+
+// One way of splitting your trades: a line per group, wins to the right and losses to the left of the middle.
+function split(title, rows) {
+  if (!rows.length) return "";
+  const top = Math.max(...rows.map((r) => Math.abs(r.result))) || 1;
+  return `<table><caption>${title}</caption>${rows.map((r) => `<tr><th scope="row">${esc(r.key)}<small>${r.trades} trade${r.trades === 1 ? "" : "s"}, ${r.win_rate_pct}% won</small></th>
+    <td class="mh-bar" aria-hidden="true"><i class="${r.result >= 0 ? "up" : "down"}" style="width:${Math.max(1.5, (Math.abs(r.result) / top) * 50).toFixed(1)}%"></i></td><td class="${cls(r.result)}">${money(r.result)}</td></tr>`).join("")}</table>`;
+}
+
+// The month in days: what each one made or lost, by the day the trades closed, in your own time.
+const dayOf = (t) => new Date(t * 1000).toLocaleDateString("en-CA");
+function calendar(closes) {
+  const days = {};
+  for (const [t, pnl] of closes) { const d = (days[dayOf(t)] ??= { n: 0, sum: 0 }); d.n += 1; d.sum += pnl; }
+  const months = [...new Set(Object.keys(days).map((d) => d.slice(0, 7)))].sort();
+  if (!months.includes(ui.month)) ui.month = months.at(-1);
+  const [y, m] = ui.month.split("-").map(Number), at = months.indexOf(ui.month);
+  const mine = Object.entries(days).filter(([d]) => d.startsWith(ui.month)).map(([, d]) => d);
+  const sum = mine.reduce((s, d) => s + d.sum, 0), up = mine.filter((d) => d.sum > 0).length, down = mine.filter((d) => d.sum < 0).length;
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7, last = new Date(y, m, 0).getDate(), today = dayOf(Date.now() / 1000);
+  const short = (v) => `${v < 0 ? "−" : "+"}${Math.abs(v) >= 1000 ? `${(Math.abs(v) / 1000).toFixed(1)}k` : Math.abs(v).toFixed(Math.abs(v) < 10 ? 1 : 0)}`;
+  const cells = Array.from({ length: last }, (_, i) => {
+    const key = `${ui.month}-${String(i + 1).padStart(2, "0")}`, d = days[key], c = d ? (d.sum > 0 ? "win" : d.sum < 0 ? "loss" : "flat") : "";
+    return d ? `<button type="button" class="${c}${ui.day === key ? " on" : ""}${key === today ? " today" : ""}" data-day="${key}" aria-pressed="${ui.day === key}" aria-label="${i + 1}: ${money(d.sum)}, ${d.n} trades"><small>${i + 1}</small><b>${short(d.sum)}</b><i>${d.n} trade${d.n === 1 ? "" : "s"}</i></button>`
+      : `<span class="${key === today ? "today" : ""}"><small>${i + 1}</small></span>`;
+  }).join("");
+  return `<section class="mine-cal"><header><button type="button" data-month="${months[at - 1] ?? ""}" ${at > 0 ? "" : "disabled"} aria-label="Earlier month">‹</button>
+      <h3>${new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3><button type="button" data-month="${months[at + 1] ?? ""}" ${at < months.length - 1 ? "" : "disabled"} aria-label="Later month">›</button>
+      <p><b class="${cls(sum)}">${money(sum)}</b> <span class="muted">${up} green day${up === 1 ? "" : "s"}, ${down} red</span></p></header>
+    <div class="mc-grid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<em>${d}</em>`).join("")}${"<span class='out'></span>".repeat(lead)}${cells}</div></section>`;
 }
 
 const MOODS = ["calm", "confident", "rushed", "angry", "scared", "bored"];
@@ -142,8 +182,14 @@ const btTrades = () => JSON.parse(localStorage.getItem("apex-backtest-trades") |
 async function showJournal() {
   const r = ui.who === "backtest" ? { trades: btTrades() } : await read(`/api/my/results?who=${ui.who}&days=${ui.days}`);
   if (!r.trades.length) { $("mine-body").innerHTML = none(); return; }
-  $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or see it on the chart.</p>
-    <div class="mine-journal">${r.trades.map((t) => `
+  drawJournal(r.trades, r.summary?.closes ?? r.trades.filter((t) => t.close).map((t) => [t.close, t.pnl]));
+}
+
+function drawJournal(all, closes) {
+  const cal = closes.length ? calendar(closes) : "";
+  const trades = ui.day ? all.filter((t) => dayOf(t.close) === ui.day) : all;
+  $("mine-body").innerHTML = `${cal}<p class="muted mine-daybar">${ui.day ? `${new Date(`${ui.day}T12:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}${trades.length ? "" : ": these trades are older than the newest 300 listed here"} <button type="button" class="ghost" data-day="">Show all trades</button>` : "Tap a day to see its trades. Tap a trade to write how it went, or see it on the chart."}</p>
+    <div class="mine-journal">${trades.map((t) => `
       <details data-key="${esc(t.key)}">
         <summary><span class="side ${t.side === "BUY" ? "pos" : "neg"}">${t.side}</span><b class="with-mi">${marketIcon(t.symbol)}${esc(t.symbol)}</b>
           <small class="muted">${when(t.open)}<span class="long"> · </span><span>${t.minutes < 90 ? `${Math.round(t.minutes)} min` : `${(t.minutes / 60).toFixed(1)} h`}</span></small>
@@ -154,6 +200,10 @@ async function showJournal() {
           <div class="mine-actions"><button class="primary save">Save note</button><button class="ghost replay" data-symbol="${esc(t.symbol)}" data-open="${t.open}" data-close="${t.close}">Show on chart</button></div>
         </div>
       </details>`).join("")}</div>`;
+  $("mine-body").querySelectorAll("[data-month], [data-day]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.month != null) { ui.month = b.dataset.month; ui.day = null; } else ui.day = b.dataset.day === ui.day ? null : b.dataset.day || null;
+    drawJournal(all, closes);
+  }));
   $("mine-body").querySelectorAll("details").forEach((d) => {
     d.querySelector(".save").addEventListener("click", async () => {
       const mood = d.querySelector("input:checked")?.value || "";
@@ -161,6 +211,8 @@ async function showJournal() {
         const all = btTrades(), t = all.find((x) => x.key === d.dataset.key);
         if (t) { t.note = { text: d.querySelector("textarea").value, mood }; localStorage.setItem("apex-backtest-trades", JSON.stringify(all)); }
       } else await A.api("/api/my/note", { key: d.dataset.key, text: d.querySelector("textarea").value, mood });
+      const row = all.find((x) => x.key === d.dataset.key);
+      if (row) row.note = { text: d.querySelector("textarea").value, mood }; // kept when a day is picked and the list is drawn again
       A.toast("Note saved");
       if (!d.querySelector(".has-note")) d.querySelector("summary").insertAdjacentHTML("beforeend", '<i class="has-note">✎</i>');
     });

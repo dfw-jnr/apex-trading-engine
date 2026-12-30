@@ -27,8 +27,8 @@
   <link rel="modulepreload" href="/static/smc.js?v=20261224b" />
   <link rel="stylesheet" href="/static/style.css?v=20261229i" />
   <link rel="stylesheet" href="/static/mine.css?v=20261229h" />
-  <link rel="stylesheet" href="/static/theme.css?v=20261230s" />
-  <link rel="stylesheet" href="/static/mobile.css?v=20261230s" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261230t" />
+  <link rel="stylesheet" href="/static/mobile.css?v=20261230t" />
 </head>
 <body>
   <script>
@@ -120,11 +120,13 @@
         <div class="seg bt-tabs"><button type="button" data-bttab="manual" class="on">Trade it yourself</button><button type="button" data-bttab="auto">Test APEX's strategy</button></div>
         <div id="bt-manual">
           <p class="muted">Pick where to start, then trade the past candle by candle. Everything after your start stays hidden, and a separate practice balance is used: your real account and the bot are never touched.</p>
+          <label>Practise a prop firm challenge <select id="bt-rules"><option value="">No, just my strategy</option></select></label>
           <button id="bt-pick" class="primary">Select start on the chart (or ▶| on the chart toolbar)</button>
           <label>…or start on <input type="date" id="replay-date" /></label>
           <button id="replay-start" class="ghost">Start on this date</button>
           <p class="muted bt-keys">Drag the SL and TP lines to move them. Set your risk % at the bottom. Keys: → next candle · ← back · Space play/pause · B buy · S sell</p>
           <div id="replay-summary"></div>
+          <div id="bt-tries"></div>
           <div id="bt-history"></div>
         </div>
         <div id="bt-auto" class="hidden">
@@ -235,6 +237,7 @@
       <input id="risk" type="number" value="1" min="0.1" max="2" step="0.1" aria-label="Risk percent" />
       <span>%</span>
       <button id="risk-up" aria-label="More risk">+</button>
+      <button id="explain" class="explain-btn" aria-expanded="false" aria-label="What this trade means" title="What this trade means">?</button>
       <small class="muted">risk / trade</small>
       <span class="risk-chips" role="group" aria-label="Quick risk"><button data-risk="0.5">0.5%</button><button data-risk="1.0" class="on">1%</button><button data-risk="1.5">1.5%</button><button data-risk="2.0">2%</button></span>
     </div>
@@ -247,7 +250,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261230s" type="module"></script>
+  <script src="/static/app.js?v=20261230t" type="module"></script>
   <script src="/static/mobile.js?v=20261229h" type="module"></script>
 </body>
 </html>

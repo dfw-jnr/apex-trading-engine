@@ -609,3 +609,41 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 #prop-strip { background: var(--surface); border-radius: 8px; padding: 6px 13px; font-variant-numeric: tabular-nums; }
 #prop-strip u { background: color-mix(in srgb, var(--muted) 28%, var(--surface)); }
 #prop-strip u s, #prop-strip i:nth-of-type(1) u s { background: var(--text); } #prop-strip u s.warm { background: var(--near); } #prop-strip u s.hot { background: var(--bad); }
+
+/* ---- the journal's month, how you trade, what a trade means, and the rules on a replay ---- */
+.mine-cal { margin: 4px 0 22px; }
+.mine-cal header { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.mine .mine-cal h3 { margin: 0; min-width: 9.5em; text-align: center; font-size: 17px; font-weight: 700; }
+.mine-cal header button { width: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; } .mine-cal header button:disabled { opacity: .35; cursor: default; }
+.mine-cal header p { margin: 0 0 0 auto; font-size: 14px; } .mine-cal header p b { margin-right: 8px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.mc-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.mc-grid em { font-style: normal; font-size: 12.5px; color: var(--muted); padding: 0 2px 2px; }
+.mc-grid :is(span, button) { display: grid; grid-template-rows: auto 1fr auto; min-height: 66px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; }
+.mc-grid span.out { border-color: transparent; } .mc-grid small { font-size: 12.5px; color: var(--muted); }
+.mc-grid button { cursor: pointer; } .mc-grid button b { align-self: center; font-size: 16px; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; } .mc-grid button i { font-style: normal; font-size: 12px; color: var(--muted); }
+.mc-grid .win { background: color-mix(in srgb, var(--good) 13%, var(--surface)); border-color: color-mix(in srgb, var(--good) 34%, transparent); } .mc-grid .win b { color: var(--good); }
+.mc-grid .loss { background: color-mix(in srgb, var(--bad) 11%, var(--surface)); border-color: color-mix(in srgb, var(--bad) 32%, transparent); } .mc-grid .loss b { color: var(--bad); }
+.mc-grid .today small { color: var(--text); font-weight: 750; } .mc-grid button.on { outline: 2px solid var(--text); outline-offset: -1px; }
+.mine-daybar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .mine-daybar .ghost { width: auto; margin: 0; padding: 6px 12px; }
+.mine-habits { display: grid; gap: 20px; } .mine-habits table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mine-habits caption { padding-bottom: 4px; text-align: left; font-size: 13px; color: var(--muted); }
+.mine-habits :is(th, td) { padding: 8px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 500; } .mine-habits th small { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.mine-habits td:last-child { width: 88px; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; } .mine-habits .mh-bar { width: 34%; position: relative; background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat; }
+.mh-bar i { position: absolute; top: 50%; height: 8px; margin-top: -4px; border-radius: 2px; } .mh-bar i.up { left: 50%; background: var(--up); } .mh-bar i.down { right: 50%; background: var(--down); }
+.mine-turned { margin: 0 0 4px; font-size: 14px; line-height: 1.5; } .mine-turned b { font-size: 20px; font-weight: 750; margin-right: 4px; }
+.risk .explain-btn { width: 24px; height: 24px; min-width: 0; margin-left: 6px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--muted); font-size: 13px; font-weight: 700; } .risk .explain-btn:hover, .risk .explain-btn[aria-expanded="true"] { background: var(--text); border-color: var(--text); color: var(--surface); }
+.watch-only #explain { display: none; }
+.explain-box { position: fixed; z-index: 60; left: 50%; bottom: 84px; transform: translateX(-50%); width: min(400px, calc(100vw - 24px)); max-height: calc(100dvh - 180px); overflow: auto; padding: 16px 18px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 14px 44px rgba(0, 0, 0, .24); font-size: 14px; }
+.explain-box header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 16px; } .explain-box header button { width: 34px; height: 34px; margin: -6px -8px -6px 0; padding: 0; border: 0; background: none; color: var(--muted); font-size: 22px; cursor: pointer; }
+.explain-box .seg { display: flex; } .explain-box .seg button { flex: 1; }
+.explain-ends { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 12px 0; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; } .explain-ends div { display: grid; gap: 2px; padding: 10px 12px; background: var(--surface); } .explain-ends small { font-size: 13px; color: var(--muted); } .explain-ends b { font-size: 21px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .explain-ends .neg { color: var(--bad); } .explain-ends .pos { color: var(--good); }
+.explain-box ol { margin: 0; padding: 0 0 0 20px; line-height: 1.5; } .explain-box li { padding: 3px 0; } .explain-box p { margin: 10px 0 0; font-size: 13px; line-height: 1.45; }
+.explain-room { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); } .explain-room small { grid-column: 1 / -1; font-size: 13px; color: var(--muted); } .explain-room b { font-variant-numeric: tabular-nums; } .explain-room.bad :is(b, small) { color: var(--bad); }
+.replay-bar { flex-wrap: wrap; } .rb-rules { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rb-rules i { font-style: normal; display: inline-flex; align-items: center; gap: 6px; } .rb-rules u { display: inline-block; width: 44px; height: 5px; border-radius: 3px; overflow: hidden; text-decoration: none; background: color-mix(in srgb, var(--muted) 28%, var(--surface)); } .rb-rules s { display: block; height: 100%; background: var(--text); } .rb-rules s.warm { background: var(--near); } .rb-rules s.hot { background: var(--bad); }
+.rb-rules .failed { color: var(--bad); white-space: normal; } .rb-rules .passed { color: var(--good); font-weight: 700; } .rb-rules #rb-again { margin-left: auto; background: var(--text); color: var(--surface); }
+.chart-wrap:has(.replay-bar:not(.hidden)) #prop-strip { display: none; } /* a replay's rules, not the real try's */
+#bt-manual label { flex-wrap: wrap; } #bt-rules { width: 100%; min-width: 0; margin: 6px 0 4px; }
+#bt-manual label:has(#bt-rules) { display: block; } .bt-trades div:has(> span:nth-child(3)) { gap: 10px; }
+.replay-bar { z-index: 6; } .replay-bar:has(.rb-rules:not(.hidden)) { border-radius: 14px; }
+.mine-cal header p .pos { color: var(--good); } .mine-cal header p .neg { color: var(--bad); }

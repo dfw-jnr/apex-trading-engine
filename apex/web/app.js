@@ -1250,11 +1250,12 @@ const account = {
     const p = state.candles.at(-1)?.close;
     if (p && state.symbol && !state.replay) this.prices[state.symbol] = p;
   },
-  async trade(side, by = "you") {
-    if (watchOnly.has(state.symbol)) { toast(`${state.symbol} is for watching only. It can't be traded.`); return false; }
+  // The trade a tap would open right now: prices, size and money. trade() places exactly this, and
+  // "What this trade means" (coach.js) explains it.
+  async plan(side) {
     const bid = this.price();
     const sig = currentSignal();
-    if (!bid || !sig?.atr) { toast("Waiting for data..."); return false; }
+    if (!bid || !sig?.atr) return { error: "Waiting for data..." };
     const dir = side === "BUY" ? 1 : -1;
     const r = state.config.risk;
     // Like a real account: buy at the ask, sell at the bid. The spread comes from MetaTrader when
@@ -1267,9 +1268,18 @@ const account = {
     const stop = price - dir * stopDist;
     const target = price + dir * stopDist * mr.reward_risk_ratio;
     const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
+    const equity = this.equity();
+    const sized = await api("/api/risk/size", { symbol: state.symbol, equity, entry: price, stop, risk_pct: riskPct });
+    return { dir, price, stop, target, spread, riskPct, equity, sized };
+  },
+  async trade(side, by = "you") {
+    if (watchOnly.has(state.symbol)) { toast(`${state.symbol} is for watching only. It can't be traded.`); return false; }
+    if (state.replay && coach?.ended()) { toast("This challenge try has ended. Start the next one on the replay bar."); return false; }
     await this.pull(); // pick up trades made on your other device first
     this.sync();
-    const sized = await api("/api/risk/size", { symbol: state.symbol, equity: this.equity(), entry: price, stop, risk_pct: riskPct });
+    const p = await this.plan(side);
+    if (p.error) { toast(p.error); return false; }
+    const { dir, price, stop, target, spread, riskPct, sized } = p;
     if (sized.too_small) {
       toast(`Too small: even 0.01 lot risks ${fmt(sized.min_risk, 2)}, more than your ${riskPct}% (${fmt(sized.wanted_risk, 2)}). Raise the risk %.`);
       return false;
@@ -1798,6 +1808,7 @@ function updatePrices() {
 // ------------------------------------------------------------------ replay
 
 let liveAccount = null;
+let coach = null; // prop-firm rules on the replay, and what a trade means (coach.js)
 
 function setupReplayDates() {
   const input = $("replay-date");
@@ -1833,6 +1844,7 @@ function startReplayAt(startIdx, carryAcct = null) {
   renderSignalPanel();
   renderAccount();
   replayTime();
+  coach?.start(!!carryAcct);
   renderBtStats();
 }
 
@@ -1843,7 +1855,9 @@ function replayStep() {
   const bar = state.allCandles[r.cursor++];
   state.candles.push(bar);
   const before = account.closed.length;
+  coach?.candle(bar);
   account.onBar(bar);
+  coach?.after(bar);
   const hit = account.closed.slice(before).filter((t) => t.reason === "stop loss" || t.reason === "take profit");
   const shown = aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1);
   showBar(shown);
@@ -1869,6 +1883,7 @@ function replayBack() {
   const r = state.replay;
   if (!r) return;
   pauseReplay();
+  if (coach?.on()) return toast("No going back in a challenge: the real one can't either.");
   if (account.open.some((t) => t.symbol === state.symbol)) return toast("Close your open trade before going back.");
   if (state.candles.length <= 51) return;
   state.candles.pop(); r.cursor--;
@@ -1913,6 +1928,7 @@ function renderBtStats() {
   const s = btStats();
   $("rb-stats").textContent = s.n ? `${s.n} trades · ${Math.round((100 * s.wins) / s.n)}% won · ${s.pnl >= 0 ? "+" : "−"}${fmt(Math.abs(s.pnl), 2)}` : "No trades yet";
   $("rb-trade").classList.toggle("hidden", !account.open.some((x) => x.symbol === state.symbol));
+  coach?.check();
   finishReplay();
 }
 
@@ -1956,6 +1972,7 @@ function exitReplay(reload = true) {
   saveBacktest();
   renderBtHistory();
   state.replay = null;
+  coach?.end();
   if (liveAccount) Object.assign(account, liveAccount);
   liveAccount = null;
   $("replay-bar").classList.add("hidden");
@@ -2737,5 +2754,9 @@ async function replayTrade(symbol, openTime) {
   startReplayAt(Math.max(50, i - 40));
   closePanel();
 }
+import("/static/coach.js?v=20261230t").then((m) => {
+  coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, pause: pauseReplay, stats: renderBtStats, renderAccount,
+    save: () => { saveBacktest(); renderBtHistory(); } });
+}).catch((e) => console.error("coach.js", e));
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261230s").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261230t").catch((e) => console.error("mine.js", e));

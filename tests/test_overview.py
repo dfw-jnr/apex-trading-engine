@@ -1,3 +1,4 @@
+import gzip
 import urllib.error
 from types import SimpleNamespace as NS
 
@@ -102,6 +103,28 @@ def test_endpoints(tmp_path):
     c = app.test_client()
     d = c.get("/api/dashboard").json
     assert d["accounts"] == [] and "next_open" in d and "active" in d
+
+
+def test_home_never_waits_for_the_broker(tmp_path, monkeypatch):
+    def slow(self):
+        raise AssertionError("Home doesn't show the account, so it must not be read")
+
+    c = create_app(Settings(data_dir=str(tmp_path))).test_client()
+    monkeypatch.setattr(LiveAccount, "overview", slow)
+    d = c.get("/api/dashboard?accounts=0").json
+    assert d["accounts"] == [] and "system" in d
+
+
+def test_page_files_are_compressed_once_and_right(tmp_path):
+    c = create_app(Settings(data_dir=str(tmp_path))).test_client()
+    plain = c.get("/static/app.js?v=1").data
+    for _ in range(2):
+        r = c.get("/static/app.js?v=1", headers={"Accept-Encoding": "gzip"})
+        assert r.headers["Content-Encoding"] == "gzip" and gzip.decompress(r.data) == plain
+    part = c.get("/static/style.css?v=1", headers={"Accept-Encoding": "gzip", "Range": "bytes=0-4999"})
+    assert len(gzip.decompress(part.data)) == 5000  # a piece of a file is never kept as the whole file
+    whole = c.get("/static/style.css?v=1", headers={"Accept-Encoding": "gzip"})
+    assert gzip.decompress(whole.data) == c.get("/static/style.css?v=1").data
 
 
 def test_heartbeat_slows_down_when_refused(tmp_path):

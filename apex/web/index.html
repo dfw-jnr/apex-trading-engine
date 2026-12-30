@@ -15,19 +15,23 @@
       const paths = ["/api/config", "/api/symbols", `/api/candles?symbol=${s}&limit=6000`];
       if (localStorage.getItem("apex-tf") === "5") paths.push(`/api/candles?symbol=${s}&timeframe=5min&limit=3000`);
       for (const p of paths) (ask[p] = fetch(p)).catch(() => {});
+      // The signal too, alongside the candles instead of after them.
+      const body = JSON.stringify({ symbol: localStorage.getItem("apex-symbol") || "XAUUSD" });
+      (ask["/api/analyze" + body] = fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body })).catch(() => {});
+      setTimeout(() => { window.apexEarly = {}; }, 60000); // an answer nobody used is too old by then
     } catch { /* no storage: app.js asks by itself */ }
   </script>
   <title>APEX · Signal terminal</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3 29 28H3z' fill='%23f2b705'/></svg>" />
-  <link rel="preload" href="/static/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/static/vendor/archivo.woff2?v=20261230v" as="font" type="font/woff2" crossorigin />
   <!-- the same addresses as the imports in app.js, or they'd be downloaded twice -->
-  <link rel="modulepreload" href="/static/draw.js" />
-  <link rel="modulepreload" href="/static/market.js" />
+  <link rel="modulepreload" href="/static/draw.js?v=20261230v" />
+  <link rel="modulepreload" href="/static/market.js?v=20261230v" />
   <link rel="modulepreload" href="/static/panes.js?v=20261229f" />
   <link rel="modulepreload" href="/static/smc.js?v=20261224b" />
-  <link rel="stylesheet" href="/static/style.css?v=20261229i" />
+  <link rel="stylesheet" href="/static/style.css?v=20261230v" />
   <link rel="stylesheet" href="/static/mine.css?v=20261229h" />
-  <link rel="stylesheet" href="/static/theme.css?v=20261230u" />
+  <link rel="stylesheet" href="/static/theme.css?v=20261230v" />
   <link rel="stylesheet" href="/static/mobile.css?v=20261230u" />
 </head>
 <body>
@@ -249,8 +253,8 @@
     <a class="muted attribution" href="https://www.tradingview.com/" target="_blank" rel="noopener">Charts by TradingView</a>
   </footer>
 
-  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/static/app.js?v=20261230u" type="module"></script>
+  <script src="/static/vendor/lightweight-charts.standalone.production.js?v=20261230v"></script>
+  <script src="/static/app.js?v=20261230v" type="module"></script>
   <script src="/static/mobile.js?v=20261229h" type="module"></script>
 </body>
 </html>

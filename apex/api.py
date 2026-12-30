@@ -191,6 +191,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     # Candles and signals are big JSON (hundreds of KB); compressed they are about a sixth of that,
     # which is what makes the phone over ngrok load quickly.
+    packed: dict[tuple, bytes] = {}  # the page's own files, compressed once instead of on every visit
+
     @app.after_request
     def _compress(resp):
         if (resp.status_code < 200 or resp.status_code >= 300
@@ -201,7 +203,15 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         data = resp.get_data()
         if len(data) < 1024:
             return resp
-        resp.set_data(gzip.compress(data, compresslevel=5))
+        if request.endpoint == "static_files" and resp.status_code == 200:
+            key = (request.path, resp.headers.get("ETag"))
+            if key not in packed:
+                for old in [k for k in list(packed) if k[0] == request.path]:
+                    packed.pop(old, None)
+                packed[key] = gzip.compress(data, compresslevel=9)
+            resp.set_data(packed[key])
+        else:
+            resp.set_data(gzip.compress(data, compresslevel=5))
         resp.headers["Content-Encoding"] = "gzip"
         resp.headers["Vary"] = "Accept-Encoding"
         resp.headers.pop("ETag", None)
@@ -354,7 +364,12 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def _analysis(symbol, df, engine, plain: bool = True) -> dict:
         sigs, info = _strategy(symbol, df, engine)
         series = [
-            {"time": int(t.timestamp()), "score": _clean(sc), "signal": sg, "atr": _clean(at)}
+            {
+                "time": int(t.timestamp()),
+                "score": _clean(round(sc, 4)),
+                "signal": sg,
+                "atr": _clean(float(f"{at:.7g}")),
+            }
             for t, sc, sg, at in zip(
                 sigs.index, sigs["score"].tolist(), sigs["signal"].tolist(), sigs["atr"].tolist(), strict=True
             )
@@ -606,7 +621,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             return no
         opens = next_open()
         return {
-            "accounts": live.overview(),
+            # Reading a broker account's whole history takes a while and holds MetaTrader up: only if asked.
+            "accounts": [] if request.args.get("accounts") == "0" else live.overview(),
             "active": active.status(),
             "next_open": int(opens.timestamp()) if opens is not None else None,
             "system": SYSTEM.status(),
@@ -748,6 +764,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         bots.start()
         maps.start()
         practice.start()
+
+        watchlist.get()  # Home's boxes are filled right after a start, before anyone opens it
 
         def warm_up():
             # The first look at a market takes 15-30 s (its approaches are tested and its learning

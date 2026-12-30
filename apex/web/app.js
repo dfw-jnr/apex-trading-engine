@@ -316,7 +316,7 @@ function renderSignals() {
   const out = [];
   let prev = "HOLD", named = 0; // arrows close together share one word, so the words never pile up
   const word = (time, text) => (time - named < 8 * state.displayMin * 60 ? "" : ((named = time), text));
-  for (const s of sigs) {
+  if (indOn.has("signals")) for (const s of sigs) { // off until asked for: they buried the candles
     if (s.signal !== prev && s.signal !== "HOLD") {
       const time = barStart(s.time, bars);
       if (time != null && out.at(-1)?.time !== time) {
@@ -511,6 +511,7 @@ const IND = {
   kzp: { name: "KZP [TFO]: ICT killzones and pivots", group: "From TradingView", smc: true, set: true },
   fx4: { name: "FX4°: day, accumulation and Asian ranges", group: "From TradingView", smc: true, set: true },
   volume: { name: "Volume", group: "Below the chart", color: "#787b86" },
+  signals: { name: "Past BUY and SELL signals: arrows", group: "APEX", smc: true },
   smc_bos: { name: "BOS / CHoCH", group: "Smart money (drawn for you)", color: "#7c9cff", smc: true },
   smc_liq: { name: "Liquidity: EQH/EQL, PDH/PDL, Asia, sweeps", group: "Smart money (drawn for you)", color: "#f5a623", smc: true },
   smc_fvg: { name: "Fair value gaps and IFVGs", group: "Smart money (drawn for you)", color: "#26a69a", smc: true },
@@ -518,7 +519,7 @@ const IND = {
 };
 // Colours chosen in the Indicators menu (swatches are colour pickers), kept on this device.
 const SMC_COLORS = {
-  kzp: [], fx4: [],
+  kzp: [], fx4: [], signals: [],
   smc_bos: [["bull", "Up", "#26a69a"], ["bear", "Down", "#ef5350"]],
   smc_liq: [["liq", "Lines", "#f5a623"]],
   smc_fvg: [["fbull", "Bullish", "#26a69a"], ["fbear", "Bearish", "#ef5350"]],
@@ -532,7 +533,13 @@ function applySmcColors() {
   root.setProperty("--smc-alpha", `${indColors["smc:alpha"] ?? 16}%`);
 }
 const indOn = new Set(JSON.parse(localStorage.getItem("apex-indicators") || '["volume"]'));
-if (indOn.delete("smc_ses")) indOn.add("kzp"); // the session lines grew into the full killzones indicator
+if (!localStorage.getItem("apex-clean-chart")) { // once: these two name the same highs and lows as the killzones, on top of them
+  localStorage.setItem("apex-clean-chart", "1");
+  if (indOn.delete("smc_liq")) indOn.add("kzp");
+  if (indOn.delete("smc_ses")) indOn.add("kzp");
+  indOn.delete("smc_bos");
+  localStorage.setItem("apex-indicators", JSON.stringify([...indOn]));
+}
 const indSeries = {}; // id -> [series...]
 const ema = (v, n) => { const k = 2 / (n + 1); const out = []; let e; v.forEach((x, i) => { e = i === 0 ? x : x * k + e * (1 - k); out.push(i >= n - 1 ? e : null); }); return out; };
 const sma = (v, n) => { const out = []; let s = 0; v.forEach((x, i) => { s += x; if (i >= n) s -= v[i - n]; out.push(i >= n - 1 ? s / n : null); }); return out; };
@@ -651,6 +658,7 @@ indMenu.addEventListener("change", (e) => {
   if (e.target.checked) indOn.add(id); else indOn.delete(id);
   localStorage.setItem("apex-indicators", JSON.stringify([...indOn]));
   renderIndicators();
+  if (id === "signals") renderSignals();
   drawBoxes();
 });
 $("ind-btn").addEventListener("click", (e) => {
@@ -1556,10 +1564,11 @@ function drawSmartMoney(html, xOf, yOf, W, vb) {
   }
   for (const ln of s.lines) {
     if (!on(ln.cls)) continue;
+    const roomy = (from, to) => to - from > ln.label.length * 5.5 + 6; // a short line keeps its shape and drops its name
     const x0 = x(ln.t0), x1 = x(ln.t1), y = yOf(ln.price);
     if (x0 == null || x1 == null || y == null || x0 >= W || x1 <= 0) continue;
     const left = Math.max(0, x0);
-    html.push(`<div class="smc-line ${ln.cls}" style="left:${left}px;top:${y}px;width:${Math.max(4, x1 - left)}px">${x1 >= W - 1 ? label(y - 10, ln.label) : `<span>${ln.label}</span>`}</div>`);
+    html.push(`<div class="smc-line ${ln.cls}" style="left:${left}px;top:${y}px;width:${Math.max(4, x1 - left)}px">${x1 >= W - 1 ? label(y - 10, ln.label) : roomy(left, x1) ? `<span>${ln.label}</span>` : ""}</div>`);
   }
   if (indOn.has("smc_liq")) for (const m of s.marks) {
     const mx = xOf(m.t), my = yOf(m.price);

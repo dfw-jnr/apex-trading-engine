@@ -169,7 +169,15 @@ class TelegramSignals:
         self.state["markets"] = symbols
 
     def _save(self) -> None:
-        save_text(self.path, json.dumps(self.state))
+        # The record sits in OneDrive, which can hold the file for longer than save_text waits. The message is
+        # already out by then, and the record stays in memory: say so and save it next time, instead of the
+        # caller logging the signal as failed.
+        try:
+            save_text(self.path, json.dumps(self.state))
+        except OSError as e:
+            log.warning(
+                "telegram: record not saved this time (%s); it is kept and saved on the next change", e
+            )
 
     def chat(self) -> str | None:
         if os.getenv("APEX_TELEGRAM_CHAT"):

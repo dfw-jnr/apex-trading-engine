@@ -294,6 +294,18 @@ function propCurve(s) {
 }
 
 const propTargetLine = (s) => `${money(s.profit_open ?? s.profit)} with open trades · target ${A.fmt(s.target, 0)}`;
+// The profit is there but the phase isn't passed yet: say what the firm still waits for.
+const propLeft = (s) => {
+  if (s.result || !s.target || s.profit < s.target) return "";
+  const days = Math.max(0, (s.min_days || 0) - s.days), open = s.positions?.length ?? s.open ?? 0, many = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const todo = [
+    days && `Open at least one trade on ${many(days, "more day")}; a small one is enough.`,
+    open && `Close your ${many(open, "open trade")}: a phase is passed with nothing open.`,
+    !days && !open && s.rule.consistency && `The firm's best-day rule still waits: no single day may make more than ${s.rule.consistency}% of the profit.`,
+  ].filter(Boolean);
+  const keep = s.profit - s.target;
+  return `<div class="prop-banner"><b>Target reached${days ? `, ${many(days, "more trading day")} to go` : ""}</b><span>${todo.join(" ")} You are ${A.fmt(keep, 2)} above the target: stay there to pass.</span></div>`;
+};
 const propDailyLine = (s) => { const h = Math.floor(s.resets_in / 3600), m = Math.floor((s.resets_in % 3600) / 60); return `of ${A.fmt(s.daily.limit, 0)}. New day in ${h} h ${m} min`; };
 const propEquityLine = (s) => `equity ${A.fmt(s.equity, 2)} · open ${money(s.open_pnl ?? 0)}`;
 const propTrades = (list) => (list && list.length
@@ -319,7 +331,7 @@ function propLive(box, first) {
       set('[data-card="target"] b', money(s.profit)); set('[data-card="target"] span', propTargetLine(s)); bar("target", s.target_pct_done);
       set('[data-card="daily"] b', A.fmt(s.daily.room, 2)); set('[data-card="daily"] span', propDailyLine(s)); bar("daily", s.daily.pct, heat(s.daily));
       set('[data-card="max"] b', A.fmt(s.max.room, 2)); bar("max", s.max.pct, heat(s.max));
-      set('[data-live="room"]', A.fmt(s.room, 2));
+      set('[data-live="room"]', A.fmt(s.room, 2)); set('[data-live="left"]', propLeft(s));
       set('[data-live="equity"]', propEquityLine(s)); set('[data-live="trades"]', propTrades(s.positions));
       set('[data-rule="Daily loss"]', `${A.fmt(s.daily.used, 2)} of ${A.fmt(s.daily.limit, 2)} used today`);
       set('[data-rule="Profit target"]', `${money(s.profit)} of ${A.fmt(s.target, 2)}, with every trade closed`);
@@ -375,7 +387,7 @@ async function showProp() {
         <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span></h3>
         <p class="muted">${esc(s.company || "")} ${esc(String(s.login))}, ${s.demo ? "demo account" : "<b class='prop-bad'>not a demo account</b>"}. ${s.open ? `${s.open} open trade${s.open > 1 ? "s" : ""}.` : "No open trades."}</p></div>
         <ol class="prop-road">${road}</ol></div>
-      ${banner}
+      ${banner}<div data-live="left">${propLeft(s)}</div>
       <p class="prop-room ${s.room < s.daily.limit * 0.2 ? "neg" : ""}"><small>Room before a limit</small><b data-live="room">${A.fmt(s.room, 2)}</b></p>
       <p class="prop-enforce ${s.enforce ? "on" : ""}">${s.enforce ? "<b>Enforced like a prop firm on this demo:</b> breaking a rule closes everything and ends the try." : "<b>Watching only:</b> enforcing is switched off, so APEX warns but closes nothing."}</p>
       <div class="prop-cards">

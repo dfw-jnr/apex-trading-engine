@@ -575,7 +575,7 @@ div.prop-curve { display: grid; place-items: center; font-size: 12px; }
 .prop-road li.on { border-color: var(--accent); background: none; color: var(--text); }
 .prop-road li.done { border-color: var(--good); color: var(--text); }
 .prop-road li.done b::after { content: " \2713"; color: var(--good); }
-.prop-banner { margin: 20px 0 0; padding: 14px 16px; font-size: 15px; }
+.prop-banner { margin: 20px 0 0; padding: 14px 16px; font-size: 15px; border: 1px solid var(--line); background: var(--surface-2); }
 .prop-banner span { flex: 1 1 220px; font-size: 14px; line-height: 1.45; }
 .prop-banner.good { background: color-mix(in srgb, var(--good) 11%, var(--surface)); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
 .prop-banner.bad { background: color-mix(in srgb, var(--bad) 9%, var(--surface)); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }

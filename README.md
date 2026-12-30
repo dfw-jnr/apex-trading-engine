@@ -182,6 +182,8 @@ This is an educational and portfolio project, not financial advice. The demo mar
 
 Charts by [TradingView Lightweight Charts™](https://www.tradingview.com/lightweight-charts/) (Apache 2.0, see `apex/web/vendor/LIGHTWEIGHT-CHARTS-LICENSE`).
 
+The killzones indicator in `apex/web/kzp.js` is a translation of [ICT Killzones & Pivots [TFO]](https://www.tradingview.com/) © tradeforopp and stays under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). Everything else here is MIT.
+
 ## Learning model, market mood, news guard and the always-on bot
 
 - **Market mood** (`apex/regime.py`): labels every candle trending, sideways or very volatile (ADX, efficiency ratio, ATR rank). The optional mood filter sits out everything but trends.

@@ -2,6 +2,7 @@
 // notes, trade planning, alerts, plus magnet, lock, hide, undo and delete.
 // Drawings are kept per market in this browser and follow the chart as it moves and zooms.
 
+import { PALETTE } from "/static/indset.js?v=20261231h";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -244,13 +245,6 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const lookOf = (d) => Object.fromEntries(LOOK.filter((k) => d[k] != null).map((k) => [k, d[k]]));
   const wear = (d, look) => { for (const k of LOOK) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(look))); };
   const kind = (d) => (isPos(d) ? "position" : d.type);
-  const PALETTE = [
-    "#ffffff #d1d4dc #b2b5be #9598a1 #787b86 #5d606b #434651 #2a2e39 #131722 #000000",
-    "#f23645 #ff9800 #ffeb3b #4caf50 #089981 #00bcd4 #2962ff #673ab7 #9c27b0 #e91e63",
-    "#fccbcd #ffe0b2 #fff9c4 #c8e6c9 #ace5dc #b2ebf2 #bbd9fb #d1c4e9 #e1bee7 #f8bbd0",
-    "#f77c80 #ffb74d #fff176 #81c784 #42bda8 #4dd0e1 #5b9cf6 #9575cd #ba68c8 #f06292",
-    "#b22833 #f57c00 #fbc02d #388e3c #056656 #0097a7 #1848cc #512da8 #7b1fa2 #c2185b",
-  ].join(" ").split(" ");
   const row = (k, name, on, extra = "") => `<button class="row${on ? " on" : ""}" data-pop="${k}" ${extra}><span>${name}</span></button>`;
   const chips = (list) => `<div class="chips">${list.map(([k, name, on]) => `<button data-pop="${k}" class="${on ? "on" : ""}">${name}</button>`).join("")}</div>`;
   const field = (k, name, v) => `<label class="fld"><span>${name}</span><input data-price="${k}" type="text" inputmode="decimal" value="${(+v).toFixed(decimals(v))}"></label>`;
@@ -612,30 +606,30 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const [x1, ye] = P(d.a), x2 = timeToX(d.b.t), ys = yOf(d.b.p), yt = yOf(d.tp);
       if ([x1, ye, x2, ys, yt].some((v) => v == null)) return;
       const L = Math.min(x1, x2), w = Math.max(4, Math.abs(x2 - x1)), R = L + w;
-      const box = (ya, yb, cls, xa = L, xb = R) => fill("rect", { x: xa, y: Math.min(ya, yb), width: Math.max(1, xb - xa), height: Math.abs(yb - ya), class: cls }, cls === "pos-reward" ? tint(d.win, d.wo, "var(--reward-ink)") : tint(d.loss, d.lo, "var(--risk-ink)"));
+      const box = (ya, yb, cls, xa = L, xb = R) => fill("rect", { x: xa, y: Math.min(ya, yb), width: Math.max(1, xb - xa), height: Math.abs(yb - ya), class: cls }, cls.startsWith("pos-reward") ? tint(d.win, d.wo, "var(--reward-ink)") : tint(d.loss, d.lo, "var(--risk-ink)"));
       box(ye, ys, "pos-risk"); box(ye, yt, "pos-reward");
       // The part of the trade that has played out is darker, with a dashed line from the fill to where it stands.
       const done = played(d);
       if (done) {
         const xa = Math.max(L, timeToX(done.t0)), xb = Math.min(R, Math.max(timeToX(done.t1), xa + 2)), yn = yOf(done.price);
         if (yn != null) {
-          box(ye, yn, done.r >= 0 ? "pos-reward" : "pos-risk", xa, xb);
+          box(ye, yn, done.r >= 0 ? "pos-reward done" : "pos-risk done", xa, xb);
           el("line", { x1: xa, y1: ye, x2: xb, y2: yn, class: "pos-path" }, g);
         }
       }
       el("rect", { x: L, y: Math.min(ys, yt), width: w, height: Math.abs(yt - ys), class: "invisible hit-fill" }, g);
       for (const [y, cls] of [[ys, "edge risk"], [yt, "edge reward"], [ye, "edge"]]) el("line", { x1: L, y1: y, x2: R, y2: y, class: `pos-${cls}` }, g);
       const risk = Math.abs(d.a.p - d.b.p), r = risk ? Math.abs(d.tp - d.a.p) / risk : 0;
-      const pct = (v) => `${((Math.abs(v - d.a.p) / d.a.p) * 100).toFixed(2)}%`;
-      const z = sizeOf(d, isSel), cash = (v) => (z ? ` · ${v < 0 ? "−" : "+"}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "");
-      const state = !done ? "waiting for the entry" : `${{ open: "now", target: "target hit", stop: "stopped", end: "at the end" }[done.state]} ${done.r < 0 ? "−" : "+"}${Math.abs(done.r).toFixed(2)}R`;
+      const dd = decimals(d.a.p), away = (v) => `${Math.abs(v - d.a.p).toLocaleString(undefined, { minimumFractionDigits: dd, maximumFractionDigits: dd })} (${((Math.abs(v - d.a.p) / d.a.p) * 100).toFixed(2)}%)`;
+      const z = sizeOf(d, isSel), cash = (v) => (z ? `, ${v < 0 ? "−" : "+"}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "");
+      const state = !done ? "Waiting for the entry" : `${done.state === "open" ? "Open" : "Closed"} P/L: ${z ? cash(z.cash * done.r).slice(2) : `${done.r < 0 ? "−" : "+"}${Math.abs(done.r).toFixed(2)}R`}`;
       // The figures show on hover, when picked, or always with Labels on; otherwise the chart stays clean.
       const st = el("g", { class: `stats${d.pin || d === draft ? " pin" : ""}` }, g), mid = (L + R) / 2;
-      const out = (y, away) => y + (y < away ? -14 : 14); // outside the box, on the side away from the entry
-      pill(mid, out(yt, ye), [`Target ${fmtP(d.tp)} · ${pct(d.tp)}${cash(z?.cash * r)}`], "reward", st, W, H, d.win, d.tc);
-      pill(mid, out(ys, ye), [`Stop ${fmtP(d.b.p)} · ${pct(d.b.p)}${cash(-z?.cash)}`], "risk", st, W, H, d.loss, d.tc);
-      // a narrow box keeps the middle free for its handles and candles
-      pill(mid, w > 270 ? ye : out(ys, ye) + (ys < ye ? -30 : 30), [`${d.type === "long" ? "Long" : "Short"} ${fmtP(d.a.p)} · ${r.toFixed(2)}R${z ? ` · ${z.lots} lots` : ""}`, state], "entry", st, W, H);
+      const out = (y, from) => y + (y < from ? -14 : 14); // outside the box, on the side away from the entry
+      pill(mid, out(yt, ye), [`Target: ${away(d.tp)}${cash(z?.cash * r)}`], "reward", st, W, H, d.win, d.tc);
+      pill(mid, out(ys, ye), [`Stop: ${away(d.b.p)}${cash(-z?.cash)}`], "risk", st, W, H, d.loss, d.tc);
+      // just inside the target side, so the entry line and its handles stay free
+      pill(mid, ye + (yt < ye ? -28 : 28), [`${state}${z ? `, Lots: ${z.lots}` : ""}`, `Risk/reward ratio: ${r.toFixed(2)}`], !done || done.r >= 0 ? "reward" : "risk", st, W, H, !done || done.r >= 0 ? d.win : d.loss, d.tc);
       handles.push(["a", L, ye], ["w", R, ye], ["tp", L, yt, "sq"], ["sl", L, ys, "sq"]);
     } else if (d.type === "range" || d.type === "prange" || d.type === "drange") {
       const p = two(); if (!p) return;

@@ -1,8 +1,11 @@
-import { initDrawing } from "/static/draw.js?v=20261231f";
+import { initDrawing } from "/static/draw.js?v=20261231h";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
-import { createChart, initZone, stamp } from "/static/tz.js?v=20261230w";
-import { sessionLevels, smartMoney } from "/static/smc.js?v=20261231f";
+import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
+import { smartMoney } from "/static/smc.js?v=20261231h";
+import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
+import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
+import { SHOWS, openSettings } from "/static/indset.js?v=20261231h";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -124,6 +127,7 @@ async function overlaysOnto(g, root, ox, oy, k) {
   const X = (v) => ox + (v - base.left) * k, Y = (v) => oy + (v - base.top) * k;
   for (const el of root.querySelectorAll(".box-layer *")) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const lw = parseFloat(cs.borderLeftWidth) || 0;
     if (!r.width || !r.height || cs.display === "none" || cs.visibility === "hidden") continue;
     g.globalAlpha = Number(cs.opacity) || 1;
     const bg = cs.backgroundColor, bw = parseFloat(cs.borderTopWidth) || 0;
@@ -134,6 +138,11 @@ async function overlaysOnto(g, root, ox, oy, k) {
       g.setLineDash(cs.borderTopStyle === "dashed" ? [4 * k, 3 * k] : cs.borderTopStyle === "dotted" ? [1.5 * k, 2.5 * k] : []);
       g.strokeRect(X(r.left) + (bw * k) / 2, Y(r.top) + (bw * k) / 2, r.width * k - bw * k, r.height * k - bw * k);
       g.setLineDash([]);
+    }
+    if (lw && !bw && cs.borderLeftStyle !== "none") {
+      g.strokeStyle = cs.borderLeftColor; g.lineWidth = lw * k;
+      g.setLineDash(cs.borderLeftStyle === "dashed" ? [4 * k, 3 * k] : cs.borderLeftStyle === "dotted" ? [1.5 * k, 2.5 * k] : []);
+      g.beginPath(); g.moveTo(X(r.left) + (lw * k) / 2, Y(r.top)); g.lineTo(X(r.left) + (lw * k) / 2, Y(r.bottom)); g.stroke(); g.setLineDash([]);
     }
     for (const n of el.childNodes) {
       if (n.nodeType !== 3 || !n.textContent.trim()) continue;
@@ -499,15 +508,17 @@ const IND = {
   macd: { name: "MACD (12, 26, 9)", group: "Below the chart", color: "#2962ff", pane: true },
   stoch: { name: "Stochastic (14, 3)", group: "Below the chart", color: "#00897b", pane: true },
   atr: { name: "ATR 14", group: "Below the chart", color: "#ff6d00", pane: true },
+  kzp: { name: "KZP [TFO]: ICT killzones and pivots", group: "From TradingView", smc: true, set: true },
+  fx4: { name: "FX4°: day, accumulation and Asian ranges", group: "From TradingView", smc: true, set: true },
   volume: { name: "Volume", group: "Below the chart", color: "#787b86" },
   smc_bos: { name: "BOS / CHoCH", group: "Smart money (drawn for you)", color: "#7c9cff", smc: true },
   smc_liq: { name: "Liquidity: EQH/EQL, PDH/PDL, Asia, sweeps", group: "Smart money (drawn for you)", color: "#f5a623", smc: true },
   smc_fvg: { name: "Fair value gaps and IFVGs", group: "Smart money (drawn for you)", color: "#26a69a", smc: true },
-  smc_ses: { name: "Session highs and lows: Asia, London, New York, previous day", group: "Smart money (drawn for you)", color: "#50535e", smc: true },
   smc_ob: { name: "Order blocks", group: "Smart money (drawn for you)", color: "#ab47bc", smc: true },
 };
 // Colours chosen in the Indicators menu (swatches are colour pickers), kept on this device.
 const SMC_COLORS = {
+  kzp: [], fx4: [],
   smc_bos: [["bull", "Up", "#26a69a"], ["bear", "Down", "#ef5350"]],
   smc_liq: [["liq", "Lines", "#f5a623"]],
   smc_fvg: [["fbull", "Bullish", "#26a69a"], ["fbear", "Bearish", "#ef5350"]],
@@ -521,6 +532,7 @@ function applySmcColors() {
   root.setProperty("--smc-alpha", `${indColors["smc:alpha"] ?? 16}%`);
 }
 const indOn = new Set(JSON.parse(localStorage.getItem("apex-indicators") || '["volume"]'));
+if (indOn.delete("smc_ses")) indOn.add("kzp"); // the session lines grew into the full killzones indicator
 const indSeries = {}; // id -> [series...]
 const ema = (v, n) => { const k = 2 / (n + 1); const out = []; let e; v.forEach((x, i) => { e = i === 0 ? x : x * k + e * (1 - k); out.push(i >= n - 1 ? e : null); }); return out; };
 const sma = (v, n) => { const out = []; let s = 0; v.forEach((x, i) => { s += x; if (i >= n) s -= v[i - n]; out.push(i >= n - 1 ? s / n : null); }); return out; };
@@ -600,6 +612,7 @@ function renderIndicators() {
   }
   volumeSeries.applyOptions({ visible: indOn.has("volume") });
 }
+const GEAR = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.2 3.5h7.6L17.5 10l-3.7 6.5H6.2L2.5 10z"/><circle cx="10" cy="10" r="2.6"/></svg>';
 const indMenu = document.createElement("div");
 indMenu.className = "look-menu ind-menu hidden";
 document.body.appendChild(indMenu);
@@ -608,13 +621,15 @@ function renderIndMenu() {
   for (const [id, s] of Object.entries(IND)) (groups[s.group] ??= []).push([id, s]);
   indMenu.innerHTML = `<div class="lm-row"><b>Indicators</b><button class="lm-x" data-act="close" aria-label="Close">✕</button></div>` +
     Object.entries(groups).map(([g, list]) => `<h4>${g}</h4>${list.map(([id, s]) => `<div class="ind-row"><label><input type="checkbox" data-ind="${id}" ${indOn.has(id) ? "checked" : ""}>${s.name}</label><span class="ind-colors">${
-      (SMC_COLORS[id] || [[null, "Colour", indColor(id)]]).map(([k, name, def]) => `<input type="color" title="${name}: tap to change" aria-label="${s.name} ${name} colour" data-color="${k ? `smc:${k}` : id}" value="${k ? indColors[`smc:${k}`] || def : indColor(id)}">`).join("")}</span></div>`).join("")}`).join("") +
+      (SMC_COLORS[id] || [[null, "Colour", indColor(id)]]).map(([k, name, def]) => `<input type="color" title="${name}: tap to change" aria-label="${s.name} ${name} colour" data-color="${k ? `smc:${k}` : id}" value="${k ? indColors[`smc:${k}`] || def : indColor(id)}">`).join("")}${s.set ? `<button class="ind-gear" data-gear="${id}" title="Settings" aria-label="${s.name}: settings">${GEAR}</button>` : ""}</span></div>`).join("")}`).join("") +
     `<h4>Smart money boxes</h4><label class="ind-row">Fill <input type="range" min="5" max="45" step="1" data-alpha value="${indColors["smc:alpha"] ?? 16}"></label>` +
     `<button class="ghost ind-reset" data-act="reset-colors">Reset colours</button>`;
 }
 indMenu.addEventListener("click", (e) => {
   e.stopPropagation();
   if (e.target.closest("[data-act=close]")) indMenu.classList.add("hidden");
+  const gear = e.target.closest("[data-gear]")?.dataset.gear;
+  if (gear) { indMenu.classList.add("hidden"); indSettings(gear); }
   if (e.target.closest("[data-act=reset-colors]")) { for (const k of Object.keys(indColors)) delete indColors[k]; saveColors(); renderIndMenu(); }
 });
 function saveColors(id) {
@@ -1515,16 +1530,15 @@ function drawPositionLines() {
 }
 
 // Smart-money drawings (smc.js): worked out again only when the candles change, drawn on every frame.
-const SMC_OF = { ses: "smc_ses", bos: "smc_bos", liq: "smc_liq", level: "smc_liq", fvg: "smc_fvg", ifvg: "smc_fvg", ob: "smc_ob" };
+const SMC_OF = { bos: "smc_bos", liq: "smc_liq", level: "smc_liq", fvg: "smc_fvg", ifvg: "smc_fvg", ob: "smc_ob" };
 let smcCache = { key: "", shapes: null };
 let smcFault = null;
 function drawSmartMoney(html, xOf, yOf, W, vb) {
   if (state.replay && !vb.length) return;
-  if (!["smc_bos", "smc_liq", "smc_fvg", "smc_ob", "smc_ses"].some((id) => indOn.has(id)) || vb.length < 30) return;
-  const key = `${state.symbol}|${state.displayMin}|${vb.length}|${vb.at(-1).time}|${vb.at(-1).close}|${indOn.has("smc_ses")}`;
+  if (!["smc_bos", "smc_liq", "smc_fvg", "smc_ob"].some((id) => indOn.has(id)) || vb.length < 30) return;
+  const key = `${state.symbol}|${state.displayMin}|${vb.length}|${vb.at(-1).time}|${vb.at(-1).close}`;
   if (smcCache.key !== key) {
-    try { smcCache = { key, shapes: smartMoney(vb) };
-      if (indOn.has("smc_ses") && smcCache.shapes && state.displayMin <= 60) smcCache.shapes.lines.push(...sessionLevels(vb)); } catch (e) { console.warn("smart-money drawings", e); smcCache = { key, shapes: null }; }
+    try { smcCache = { key, shapes: smartMoney(vb) }; } catch (e) { console.warn("smart-money drawings", e); smcCache = { key, shapes: null }; }
   }
   const s = smcCache.shapes;
   if (!s) return;
@@ -1552,6 +1566,100 @@ function drawSmartMoney(html, xOf, yOf, W, vb) {
     if (mx == null || my == null || mx < 0 || mx >= W) continue;
     html.push(`<div class="smc-mark ${m.dir > 0 ? "bull" : "bear"}" style="left:${mx}px;top:${my}px">${m.label}</div>`);
   }
+}
+
+// Indicators with a settings window (kzp.js, fx4.js): worked out when the candles or settings change, drawn on every frame.
+const TFS = [[5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [240, "4 hours"]];
+const OVER = {
+  kzp: { title: "KZP [TFO]", form: KZP_FORM, start: KZP_START, presets: [["Your starting settings", KZP_START], ["Original settings", KZP_ORIGINAL]], problems: kzpProblems, run: (b, v, m, how) => kzp(b, v, m, how) },
+  fx4: { title: "FX4°", form: FX4_FORM, start: FX4_START, presets: [["Your starting settings", FX4_START]], run: (b, v, m, how) => fx4(b, v, m, how) },
+};
+const overSets = JSON.parse(localStorage.getItem("apex-ind-set") || "{}"), overCache = {}, overTold = new Set();
+const overSet = (id) => ({ v: { ...OVER[id].start, ...overSets[id]?.v }, show: { ...Object.fromEntries(SHOWS.map(([k]) => [k, true])), ...overSets[id]?.show }, tfs: overSets[id]?.tfs || TFS.map(([m]) => m) });
+let overRev = 0;
+function indSettings(id) {
+  if (!indOn.has(id)) { indOn.add(id); localStorage.setItem("apex-indicators", JSON.stringify([...indOn])); } // settings of a hidden one would change nothing you can see
+  const o = OVER[id];
+  openSettings({ title: o.title, form: o.form, set: overSet(id), presets: o.presets, timeframes: TFS, problems: o.problems, change: (s) => {
+    overSets[id] = JSON.parse(JSON.stringify(s)); overRev++;
+    localStorage.setItem("apex-ind-set", JSON.stringify(overSets));
+    drawBoxes();
+  } });
+  drawBoxes();
+}
+// How this market keeps time: one that trades on Saturdays never closes, currencies open at 17:00 New York, the rest at 18:00.
+function marketDay(vb) {
+  const always = /BTC|ETH|SOL|XRP|CRASH|BOOM/.test(state.symbol) || vb.some((c) => new Date(c.time * 1000).getUTCDay() === 6 && c.time % 86400 >= 43200);
+  const fx = /^(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY){2}$/.test(marketName(state.symbol));
+  return { always, opens: always ? 24 + offset(vb.at(-1).time, "America/New_York") / 3600 : fx ? 17 : 18, fmt: (p) => fmt(p, decimals(state.candles.at(-1)?.close ?? p)) };
+}
+const LABEL_PX = { Tiny: 9.5, Small: 11, Normal: 13, Large: 16, Huge: 20 };
+function drawOver(id, html, xOf, yOf, W, H, vb) {
+  const { v, show, tfs } = overSet(id);
+  if (!vb.length || !tfs.includes(state.displayMin)) return;
+  const last = vb.at(-1), key = `${state.symbol}|${state.displayMin}|${vb.length}|${last.time}|${last.close}|${last.high}|${last.low}|${overRev}|${overCache[id]?.s.table?.live ? Math.floor(Date.now() / 1000) : ""}`;
+  if (overCache[id]?.key !== key) {
+    overCache[id] = { key, s: OVER[id].run(vb, v, state.displayMin, { ...marketDay(vb), now: state.replay ? last.time + state.displayMin * 60 : Date.now() / 1000 }) };
+    for (const a of overCache[id].s.alerts) {
+      const k = `${id}|${state.symbol}|${a}|${last.time}`;
+      if (!overTold.has(k) && !state.replay) toast(`🔔 ${marketName(state.symbol)} broke the ${a}`);
+      overTold.add(k);
+    }
+  }
+  const s = overCache[id].s, x = (t) => (t == null ? W : xOf(t)), ink = (c) => c || "var(--text)";
+  const border = (l) => `${l.width}px ${l.style.toLowerCase()} ${ink(l.color)}`;
+  if (show.boxes) for (const q of s.boxes) {
+    const a = x(q.t0), z = x(q.t1), y1 = yOf(q.top), y2 = yOf(q.bot);
+    if (a == null || z == null || y1 == null || y2 == null || a >= W || z <= 0) continue;
+    const left = Math.max(0, a), half = chart.timeScale().options().barSpacing / 2;
+    html.push(`<div class="ov-box" style="left:${left}px;top:${y1}px;width:${Math.max(2, Math.min(W, z + half) - left)}px;height:${Math.max(1, y2 - y1)}px;background:color-mix(in srgb, ${ink(q.color)} ${q.alpha}%, transparent)"></div>`);
+  }
+  if (show.lines) {
+    for (const q of s.lines) {
+      const a = x(q.t0), z = x(q.t1), y = yOf(q.price);
+      if (a == null || z == null || y == null || a >= W || z <= 0) continue;
+      const left = Math.max(0, a);
+      html.push(`<div class="ov-line" style="left:${left}px;top:${y - q.width / 2}px;width:${Math.max(1, Math.min(W, z) - left)}px;border-top:${border(q)}"></div>`);
+    }
+    for (const q of s.vlines) { const a = xOf(q.t); if (a != null && a >= 0 && a < W) html.push(`<div class="ov-vline" style="left:${a}px;height:${H}px;border-left:${border(q)}"></div>`); }
+  }
+  if (show.labels) {
+    const used = (html.used ||= []); // shared, so the two indicators' names don't cover each other
+    for (const q of s.labels) {
+      const a = x(q.t), y = yOf(q.price), px = LABEL_PX[q.size] || 10, w = q.text.length * px * 0.58 + 6;
+      if (a == null || y == null || a > W || a < 0) continue;
+      let left = q.side === "right" ? a + 4 : a - w / 2;
+      const top = q.side === "right" ? y - px * 0.65 : q.side === "up" ? y - px * 1.35 : y + 2;
+      for (const u of used) if (Math.abs(u.top - top) < px && left < u.left + u.w && left + w > u.left) left = u.left + u.w; // beside the one already there
+      if (left + w > W) left = Math.max(0, W - w); // no room on the right: over the line's end
+      used.push({ left, top, w });
+      html.push(`<div class="ov-label" title="${escapeHtml(q.tip)}" style="left:${left}px;top:${top}px;font-size:${px}px;color:${ink(q.color)}">${escapeHtml(q.text)}</div>`);
+    }
+    for (const q of s.days) { const a = xOf(q.t); if (a != null && a >= 0 && a < W) html.push(`<div class="ov-label" style="left:${a + 3}px;${q.top ? "top:4px" : "bottom:4px"};font-size:10px;color:var(--text)">${q.text}</div>`); }
+  }
+  if (show.tables && s.table) {
+    const [vert, side] = s.table.at.toLowerCase().split(" ");
+    html.push(`<table class="ov-table ${vert} ${side}" style="font-size:${LABEL_PX[s.table.size]}px">${s.table.rows.map((r) => `<tr>${r.map((c) => `<td ${c.span ? `colspan="${c.span}"` : ""} title="${escapeHtml(c.tip || "")}" style="${c.bg != null ? `background:color-mix(in srgb, ${ink(c.bg)} ${c.head || c.span ? 34 : 22}%, transparent);` : ""}${c.ink ? `color:${c.ink}` : ""}">${escapeHtml(c.t)}</td>`).join("")}</tr>`).join("")}</table>`);
+  }
+}
+// Their names under the market's, each with settings and off.
+const overNames = document.createElement("div");
+overNames.className = "ov-names";
+chartEl.parentElement.appendChild(overNames);
+overNames.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  e.stopPropagation();
+  if (b.dataset.gear) indSettings(b.dataset.gear);
+  else { indOn.delete(b.dataset.off); localStorage.setItem("apex-indicators", JSON.stringify([...indOn])); drawBoxes(); }
+});
+function nameOver() {
+  const html = Object.keys(OVER).filter((id) => indOn.has(id)).map((id) => {
+    const { v, show } = overSet(id);
+    if (!show.inputs) return "";
+    const line = OVER[id].form.flatMap(([, ...rows]) => rows.flat()).filter((c) => ["num", "text", "times", "pick"].includes(c.type)).map((c) => v[c.k]).join(" ");
+    return `<div><b>${OVER[id].title}</b><span>${escapeHtml(line)}</span><button data-gear="${id}" title="Settings" aria-label="${OVER[id].title} settings">${GEAR}</button><button data-off="${id}" title="Take it off the chart" aria-label="Remove ${OVER[id].title}">✕</button></div>`;
+  }).join("");
+  if (html !== nameOver.shown) { overNames.innerHTML = html; nameOver.shown = html; }
 }
 
 const boxLayer = document.createElement("div");
@@ -1582,9 +1690,13 @@ function drawBoxes() {
     html.push(`<div class="pbox ${cls} ${far}${h < 34 ? " slim" : ""}" style="left:${left}px;top:${top}px;width:${W - left}px;height:${h}px">${label ? `<span>${label}</span>` : ""}</div>`);
   };
   // A fault in the smart-money drawings must not stop the trade boxes, or repeat four times a second.
-  try { drawSmartMoney(html, xOf, yOf, W, vb); smcFault = null; } catch (e) {
+  try { drawSmartMoney(html, xOf, yOf, W, vb); } catch (e) {
     if (smcFault !== String(e)) { smcFault = String(e); pageError(e); }
   }
+  for (const id of Object.keys(OVER)) if (indOn.has(id)) {
+    try { drawOver(id, html, xOf, yOf, W, H, vb); } catch (e) { if (smcFault !== String(e)) { smcFault = String(e); pageError(e); } }
+  }
+  nameOver();
   // the latest map's zone
   const m = mapState.items[0];
   if (m && !state.replay && m.symbol === state.symbol) {

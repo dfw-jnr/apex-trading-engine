@@ -48,6 +48,16 @@ panel.insertAdjacentHTML("beforeend", `
   </div>`);
 
 const ui = { tab: "results", who: "you", days: 90, turn: 0, month: null, day: null };
+// Signed in as someone other than the owner: a space of their own, built on their practice account. The owner's
+// broker, guardrails and saved setups aren't theirs (the server refuses them too), so they aren't shown.
+(async function guestMe() {
+  for (let i = 0; i < 50 && !A.state.config; i++) await new Promise((r) => setTimeout(r, 200));
+  if (!A.state.config?.guest) return;
+  const me = panel.querySelector('[data-panel="me"]');
+  me.querySelector("p.muted").textContent = "Your own space: your practice trades, journal and challenge. Nobody else's account is shown here.";
+  for (const k of ["guard", "setups"]) me.querySelector(`.mine-tabs [data-tab="${k}"]`)?.remove();
+  for (const k of ["apex"]) me.querySelector(`#mine-who [data-who="${k}"]`)?.remove();
+})();
 // Reads for one tab. An answer that lands after another tab was opened is dropped, or it would draw over that tab.
 const read = (path) => {
   const turn = ui.turn;
@@ -269,7 +279,7 @@ async function showChallenge() {
         <button class="ghost" id="c-stop">Stop this challenge</button>
       </div>` : `
       <label class="mine-field">Challenge<span><select id="c-preset">${opts}</select></span></label>
-      <label class="mine-field">Account<span><select id="c-who"><option value="bot">Practice bot</option><option value="you">My Exness trades</option></select></span></label>
+      <label class="mine-field">Account<span><select id="c-who"><option value="bot">Practice bot</option><option value="you">${A.state.config?.guest ? "My practice trades" : "My Exness trades"}</option></select></span></label>
       <label class="mine-field">Starting balance<span><input id="c-bal" type="number" min="1" value="10000"/> $</span></label>
       <button class="primary" id="c-start">Start the challenge now</button>`}`;
   const paper = $("mine-body").querySelector("[data-paper]");
@@ -358,6 +368,7 @@ function propLive(box, first) {
 }
 
 async function showProp() {
+  if (A.state.config?.guest) return; // the challenge demo link is the owner's alone
   const box = document.createElement("section");
   box.className = "mine-prop";
   const page = $("mine-body");
@@ -575,7 +586,7 @@ function showTrade(symbol, open, close) {
 
 // A slim strip on the chart while a challenge account is linked: phase, target and the two loss limits.
 async function propStrip() {
-  if (document.hidden) return;
+  if (document.hidden || A.state.config?.guest) return;
   let s;
   try { s = await A.api("/api/prop/live"); } catch { return; }
   let el = document.getElementById("prop-strip");

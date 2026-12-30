@@ -343,3 +343,41 @@ def test_live_view_with_the_bot_account_linked(tmp_path):
     v = w.live_view(now=T0)
     assert v["connected"] and v["open_pnl"] == -300 and v["positions"][0]["side"] == "BUY"
     assert v["daily"]["used"] == 300 and v["room"] == 4_700
+
+
+def test_target_met_early_then_lost_is_not_a_pass(tmp_path):
+    fake = Broker()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("ftmo-2step", 10_000)
+    fake.balance = fake.equity = 10_000.0
+    w.setup("ftmo-2step", 10_000)
+    w.state["started"] = T0 - 60
+    fake.deals = [opened(T0)]
+    fake.balance = fake.equity = 11_147.0  # 1 of 4 days, target already met
+    s = w.status(now=T0 + 60)
+    assert (
+        s["result"] is None and s["daily"]["limit"] == 500 and s["max"]["floor"] == 9_000
+    )  # limits still apply
+    fake.deals += [opened(T0 + DAY), opened(T0 + 2 * DAY), opened(T0 + 3 * DAY)]
+    fake.balance = fake.equity = 10_900.0  # below the 1,000 target by day 4
+    s = w.status(now=T0 + 3 * DAY + 60)
+    assert s["days"] == 4 and s["result"] is None
+    fake.balance = fake.equity = 11_050.0
+    assert w.status(now=T0 + 3 * DAY + 120)["result"] == "passed"
+
+
+def test_market_closed_and_terminal_gone_during_a_breach(tmp_path):
+    fake = Broker()
+    sent = []
+    w = PropWatch(tmp_path, notify=sent.append, connect=lambda: fake)
+    w.setup("ftmo-2step", 100_000)
+    fake.pos = (NS(ticket=7, symbol="XAUUSD", type=0, volume=1.0, price_open=3000.0, price_current=2900.0,
+                   sl=0.0, tp=0.0, profit=-6_000.0, swap=0.0),)  # fmt: skip
+    fake.order_send = lambda req: NS(retcode=10018, comment="Market closed")  # every close refused
+    fake.equity = 94_000.0
+    w.tick(now=T0)
+    assert w.state["result"] == "failed"
+    assert w.state["enforced"][-1]["failed"] and any("Could not close" in m for m in sent)  # told, not hidden
+    fake.account_info = lambda: None  # MetaTrader closed or signed out
+    w.tick(now=T0 + 2)  # no crash; nothing more is done
+    assert w.status(now=T0 + 4)["connected"] is False

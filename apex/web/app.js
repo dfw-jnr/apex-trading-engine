@@ -2415,6 +2415,7 @@ $("map-now").addEventListener("click", async () => {
   const symbolsSoon = api("/api/symbols"); // both at once, not one after the other
   symbolsSoon.catch(() => {});
   state.config = await api("/api/config");
+  document.body.classList.toggle("guest", !!state.config.guest); // someone other than the owner: their own space
   BASE_MIN = Math.round(parseTf(state.config.timeframes[0]));
   if (BASE_MIN < 15 && !document.querySelector(`#tf button[data-tf="${BASE_MIN}"]`)) {
     $("tf").insertAdjacentHTML("afterbegin", `<button data-tf="${BASE_MIN}">${BASE_MIN}m</button>`);
@@ -2807,4 +2808,4 @@ import("/static/coach.js?v=20261230u").then((m) => {
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261230aa").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261231b").catch((e) => console.error("mine.js", e));

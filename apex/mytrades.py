@@ -347,6 +347,28 @@ def bot_trades(closed: list[dict]) -> list[dict]:
     return sorted(out, key=lambda t: t["close"])
 
 
+def practice_trades(closed: list[dict]) -> list[dict]:
+    """A practice (paper) account's closed trades in the same shape as the broker's: a guest's own results."""
+    out = []
+    for t in closed:
+        try:
+            o, c = float(t["time"]), float(t.get("exitTime") or t["time"])
+            o, c = (
+                (o / 1000 if o > 1e11 else o),
+                (c / 1000 if c > 1e11 else c),
+            )  # seconds, also from older pages
+            side = t.get("side") or ("BUY" if float(t.get("dir", 1)) > 0 else "SELL")
+        except (KeyError, TypeError, ValueError):
+            continue  # an odd record is left out, not a reason to fail
+        if t.get("voided"):
+            continue
+        out.append({"id": t.get("id"), "symbol": t.get("symbol"), "side": str(side).upper(), "open": int(o),
+                    "close": int(c), "entry": t.get("entry"), "exit": t.get("exit"), "volume": t.get("volume"),
+                    "pnl": round(float(t.get("pnl") or 0), 2), "by": "bot" if t.get("by") == "bot" else "you",
+                    "strategy": t.get("strategy"), "minutes": round((c - o) / 60, 1)})  # fmt: skip
+    return sorted(out, key=lambda t: t["close"])
+
+
 def weekly_report(trades: list[dict], now: float, days: int = 7) -> dict:
     """The last week in plain words: what worked, what didn't, one thing to do next week."""
     recent = [t for t in trades if (t["close"] or 0) >= now - days * 86400]

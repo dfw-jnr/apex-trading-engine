@@ -186,7 +186,7 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
         const { candles, meta } = await this.ask(3);
         if (this.gone || this.symbol !== symbol || this.min !== min) return;
         this.source = meta?.source;
-        if (this.source !== "mt5") this.next = Date.now() + 30_000; // web prices are kept for 30 s on the server
+        if (!["mt5", "deriv"].includes(this.source)) this.next = Date.now() + 30_000; // web prices are kept for 30 s on the server
         if (candles.length && candles[0].time > this.rows.at(-1).time) { this.busy = false; this.load(); return; } // the page was asleep: fetch what was missed
         for (const c of candles) {
           const last = this.rows.at(-1);

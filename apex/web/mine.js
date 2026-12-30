@@ -2,7 +2,7 @@
 // challenge mode, remembered setups and the pre-trade checklist, in a "Me" panel; big news in plain
 // words in a "News" panel. Everything here reads and warns: it never places or closes a broker trade.
 
-import { flagIcon, marketIcon } from "/static/market.js?v=20261230v";
+import { flagIcon, marketIcon } from "/static/market.js?v=20261230aa";
 
 const A = window.apex;
 const $ = (id) => document.getElementById(id);

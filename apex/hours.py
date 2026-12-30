@@ -32,6 +32,8 @@ STOCKS = {
     "JPM": "JPMorgan Chase",
     "DIS": "Disney",
 }
+# Indices a computer makes at Deriv: they run day and night, every day. There to watch, never traded.
+SYNTHETIC = {"CRASH1000"}
 NEW_YORK = "America/New_York"
 FRIDAY_CLOSE_HOUR = 21  # GMT
 SUNDAY_OPEN_HOUR = 22  # GMT
@@ -48,6 +50,15 @@ def is_crypto(symbol: str) -> bool:
 
 def is_stock(symbol: str) -> bool:
     return symbol.upper() in STOCKS
+
+
+def is_synthetic(symbol: str) -> bool:
+    return symbol.upper() in SYNTHETIC
+
+
+def never_closes(symbol: str) -> bool:
+    """Crypto, Deriv's computer-made indices and the demo markets."""
+    return is_crypto(symbol) or is_synthetic(symbol) or symbol.startswith("DEMO:")
 
 
 def _stock_session(now: pd.Timestamp) -> bool:
@@ -87,7 +98,7 @@ def note_tick(symbol: str, broker_time: float | None) -> None:
 
 def holiday_closed(symbol: str) -> bool:
     """True when the broker has stopped pricing this market while others still tick: a holiday or early close."""
-    if is_crypto(symbol) or symbol.startswith("DEMO:"):
+    if never_closes(symbol):
         return False
     t = _last_tick.get(symbol.upper())
     if not t:
@@ -98,7 +109,7 @@ def holiday_closed(symbol: str) -> bool:
 
 def closed_reason(symbol: str, now: pd.Timestamp | None = None) -> str | None:
     """Why a market can't be traded right now, in plain words, or None when it's open."""
-    if is_crypto(symbol) or symbol.startswith("DEMO:"):
+    if never_closes(symbol):
         return None
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     if weekend(now):
@@ -112,7 +123,7 @@ def closed_reason(symbol: str, now: pd.Timestamp | None = None) -> str | None:
 
 
 def market_open(symbol: str, now: pd.Timestamp | None = None) -> bool:
-    if is_crypto(symbol) or symbol.startswith("DEMO:"):  # synthetic demo markets never close
+    if never_closes(symbol):
         return True
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     if is_stock(symbol) and not _stock_session(now):

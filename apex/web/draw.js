@@ -32,7 +32,14 @@ const I = {
   magnet: '<path d="M5 3v7a5 5 0 0 0 10 0V3"/><path d="M5 6h3M12 6h3"/>',
   lock: '<rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6a3 3 0 0 1 6 0v3"/>',
   eye: '<path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"/><circle cx="10" cy="10" r="2.3"/>',
-  copy: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 4.5V4a1.5 1.5 0 0 0-1.5-1.5H4.5A1.5 1.5 0 0 0 3 4v7a1.5 1.5 0 0 0 1.5 1.5H5"/>',
+  grip: '<g fill="currentColor" stroke="none"><circle cx="7.5" cy="4.5" r="1.2"/><circle cx="12.5" cy="4.5" r="1.2"/><circle cx="7.5" cy="10" r="1.2"/><circle cx="12.5" cy="10" r="1.2"/><circle cx="7.5" cy="15.5" r="1.2"/><circle cx="12.5" cy="15.5" r="1.2"/></g>',
+  pen: '<path d="M4 13.5L13 4.5l2.5 2.5-9 9H4z"/>',
+  bookmark: '<path d="M5 3h10v14l-5-4-5 4z"/>',
+  bucket: '<path d="M9 3l6.5 6.5-5.5 5a1.5 1.5 0 0 1-2 0L4 10.5a1.5 1.5 0 0 1 0-2z"/><path d="M4 9.8h11"/><path d="M17 12.5c1 1.3 1 2.5 0 2.5s-1-1.2 0-2.5z"/>',
+  gear: '<path d="M6.2 3.5h7.6L17.5 10l-3.7 6.5H6.2L2.5 10z"/><circle cx="10" cy="10" r="2.6"/>',
+  bell: '<circle cx="9.5" cy="10.5" r="6"/><path d="M9.5 7v3.7l2.3 1.3M3 5l2.5-2M13.5 3L16 5M15.5 14v5M13 16.5h5"/>',
+  unlock: '<rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6a3 3 0 0 1 5.8-1"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g>',
   undo: '<path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 0 1 0 10h-2"/>',
   trash: '<path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/>',
 };
@@ -62,8 +69,10 @@ const GROUPS = [
   ["alert"],
 ];
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618];
+const ALL_FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.705, 0.786, 1, 1.272, 1.618, 2, 2.618];
+const levelsOf = (d) => d.lv || FIB;
 const INK = "var(--text)"; // black on a light chart, white on a dark one
-const COLORS = ["#2962ff", INK, "#089981", "#f23645", "#ff9800", "#9c27b0", "#787b86"];
+const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
 const ONE_POINT = new Set(["hline", "hray", "vline", "text", "arrowup", "arrowdown", "alert", "vwap"]);
 
@@ -162,46 +171,226 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     render();
   }
 
-  // ---------------------------------------------------------------- style bar for the selected drawing
+  // ---------------------------------------------------------------- floating bar for the selected drawing
+  // Laid out like the bars on the big chart platforms: grip, saved looks, colours, line, settings, alert,
+  // lock, delete and more. The grip moves it; a double tap on the grip puts it back.
   const styleBar = document.createElement("div");
   styleBar.className = "draw-style hidden";
-  wrap.appendChild(styleBar);
+  const pop = document.createElement("div");
+  pop.className = "draw-pop hidden";
+  wrap.append(styleBar, pop);
+  const isRange = (d) => /range$/.test(d.type);
+  const filled = (d) => ["rect", "ellipse", "channel", "fib"].includes(d.type);
+  const lined = (d) => !isPos(d) && !isRange(d) && !["text", "arrowup", "arrowdown"].includes(d.type);
+  const canLabel = (d) => (lined(d) && !["brush", "fib", "vwap"].includes(d.type));
+  // The colours a drawing can have: what it is called, where it is kept, and what it is before you pick one.
+  const PAINT = {
+    text: ["Text colour", "tc", null, () => "var(--text)"],
+    win: ["Target colour", "win", "wo", () => "var(--reward-ink)"],
+    loss: ["Stop colour", "loss", "lo", () => "var(--risk-ink)"],
+    line: ["Colour", "color", null, () => COLORS[0]],
+    fill: ["Fill colour", "fill", "fo", (d) => d.color || COLORS[0]],
+  };
+  const paints = (d) => (isPos(d) ? ["text", "win", "loss"] : isRange(d) ? [] : filled(d) ? ["line", "fill"] : ["line"]);
+  const icon = (id) => `<svg viewBox="0 0 20 20">${I[id]}</svg>`;
   function renderStyleBar() {
+    if (pop.d && pop.d !== selected) closePop();
     if (!selected || opts.hide) { styleBar.classList.add("hidden"); return; }
-    const d = selected, txt = (k, name, title, on = false) => `<button data-do="${k}" class="txt${on ? " on" : ""}" title="${title}">${name}</button>`;
-    const rr = isPos(d) ? Math.abs(d.tp - d.a.p) / Math.abs(d.a.p - d.b.p) : 0;
-    const lined = !["text", "arrowup", "arrowdown", "range", "prange", "drange"].includes(d.type);
-    const html = (isPos(d)
-      ? `<span class="seg">${[1, 2, 3, 4].map((n) => txt(`rr${n}`, `${n}R`, `Put the target at ${n} times the risk`, Math.abs(rr - n) < 0.01)).join("")}</span>`
-        + txt("flip", "Flip", "Turn the long into a short, or back") + txt("pin", "Labels", "Always show the figures", d.pin)
-      : (/range$/.test(d.type) ? "" : COLORS.map((c) => `<button data-color="${c}" style="background:${c}" class="${(d.color || COLORS[0]) === c ? "on" : ""}" aria-label="Color"></button>`).join(""))
-        + (lined ? `<span class="seg">${[1, 2, 3].map((n) => `<button data-do="w${n}" class="ln${(d.w || 1.5) === [1, 1.5, 3][n - 1] ? " on" : ""}" title="${["Thin", "Normal", "Thick"][n - 1]} line"><i style="height:${n}px"></i></button>`).join("")}<button data-do="dash" class="ln${d.dash ? " on" : ""}" title="Dashed line"><i class="dash"></i></button></span>` : "")
-        + (d.type === "text" ? txt("edit", "Edit", "Change the note") : ""))
-      + `<span class="seg">${[["copy", "Copy", I.copy], ["del", "Delete", I.trash]].map(([k, name, icon]) => `<button data-do="${k}" class="ln" title="${name}" aria-label="${name}"><svg viewBox="0 0 20 20">${icon}</svg></button>`).join("")}</span>`;
+    const d = selected, b = (k, id, title, on = false) => `<button data-do="${k}" class="${on ? "on" : ""}" title="${title}" aria-label="${title}">${icon(id)}</button>`;
+    const html = `<span class="grip" title="Drag to move this bar; double-click to put it back">${icon("grip")}</span>`
+      + b("looks", "bookmark", "Saved looks") + "<hr>"
+      + paints(d).map((k) => {
+        const [title, at, , base] = PAINT[k];
+        return `<button data-do="paint" data-paint="${k}" class="paint" title="${title}" aria-label="${title}">${icon(k === "text" || d.type === "text" ? "text" : k === "line" ? "pen" : "bucket")}<i class="${k === "fill" ? "thin" : ""}" style="--s:${d[at] || base(d)}"></i></button>`;
+      }).join("")
+      + (canLabel(d) ? b("label", "text", "Text on the drawing") : "")
+      + (lined(d) ? `<button data-do="wide" class="pick" title="Thickness" aria-label="Thickness"><i style="border-top-width:${d.w || 2}px"></i><span>${d.w || 2}px</span></button><button data-do="line" class="pick" title="Line style" aria-label="Line style"><i style="border-top-style:${{ dot: "dotted", dash: "dashed", true: "dashed" }[d.dash] || "solid"}"></i></button>` : "")
+      + "<hr>"
+      + b("set", "gear", "Settings") + b("bell", "bell", "Add an alert") + b("lock", d.lock ? "lock" : "unlock", d.lock ? "Unlock" : "Lock in place", d.lock) + b("del", "trash", "Delete") + b("more", "more", "More");
     if (html !== styleBar.shown) { styleBar.innerHTML = html; styleBar.shown = html; } // not under a finger four times a second
     styleBar.classList.remove("hidden");
+    placeBar();
+  }
+  function placeBar() {
+    const at = opts.barAt;
+    const x = at && Math.max(4, Math.min(at[0], wrap.clientWidth - styleBar.offsetWidth - 4)), y = at && Math.max(4, Math.min(at[1], wrap.clientHeight - styleBar.offsetHeight - 4));
+    Object.assign(styleBar.style, at ? { left: `${x}px`, top: `${y}px`, transform: "none" } : { left: "", top: "", transform: "" });
+  }
+  let grip = null, grip0 = 0;
+  styleBar.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".grip")) return;
+    e.preventDefault(); closePop();
+    if (e.timeStamp - (grip0 || -1e4) < 350) { grip0 = 0; setTimeout(() => { delete opts.barAt; saveOpts(); placeBar(); }, 250); return; } // a double tap, moved once the finger is up
+    grip0 = e.timeStamp;
+    const r = styleBar.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    grip = { x: e.clientX - r.left + w.left, y: e.clientY - r.top + w.top };
+    styleBar.setPointerCapture(e.pointerId);
+  });
+  styleBar.addEventListener("pointermove", (e) => { if (grip) { opts.barAt = [e.clientX - grip.x, e.clientY - grip.y]; placeBar(); } });
+  for (const k of ["pointerup", "pointercancel"]) styleBar.addEventListener(k, () => { if (grip) { grip = null; saveOpts(); } });
+
+  // One change to a drawing: can be undone, and is saved.
+  const change = (fn) => { remember(); fn(); save(); render(); };
+  const clone = (d, dt = 6 * step()) => {
+    const n = JSON.parse(JSON.stringify(d));
+    n.id = Math.random().toString(36).slice(2, 8); delete n.lock;
+    for (const q of [n.a, n.b, ...(n.points || [])]) if (q) q.t += dt;
+    return n;
+  };
+  const drop = (d) => change(() => { drawings = drawings.filter((x) => x !== d); selected = null; });
+
+  // What makes up a drawing's look, for saved looks and for "use for new ones".
+  const LOOK = ["color", "w", "dash", "fill", "fo", "win", "wo", "loss", "lo", "tc", "size", "pin", "lv"];
+  const lookOf = (d) => Object.fromEntries(LOOK.filter((k) => d[k] != null).map((k) => [k, d[k]]));
+  const wear = (d, look) => { for (const k of LOOK) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(look))); };
+  const kind = (d) => (isPos(d) ? "position" : d.type);
+  const PALETTE = [
+    "#ffffff #d1d4dc #b2b5be #9598a1 #787b86 #5d606b #434651 #2a2e39 #131722 #000000",
+    "#f23645 #ff9800 #ffeb3b #4caf50 #089981 #00bcd4 #2962ff #673ab7 #9c27b0 #e91e63",
+    "#fccbcd #ffe0b2 #fff9c4 #c8e6c9 #ace5dc #b2ebf2 #bbd9fb #d1c4e9 #e1bee7 #f8bbd0",
+    "#f77c80 #ffb74d #fff176 #81c784 #42bda8 #4dd0e1 #5b9cf6 #9575cd #ba68c8 #f06292",
+    "#b22833 #f57c00 #fbc02d #388e3c #056656 #0097a7 #1848cc #512da8 #7b1fa2 #c2185b",
+  ].join(" ").split(" ");
+  const row = (k, name, on, extra = "") => `<button class="row${on ? " on" : ""}" data-pop="${k}" ${extra}><span>${name}</span></button>`;
+  const chips = (list) => `<div class="chips">${list.map(([k, name, on]) => `<button data-pop="${k}" class="${on ? "on" : ""}">${name}</button>`).join("")}</div>`;
+  const field = (k, name, v) => `<label class="fld"><span>${name}</span><input data-price="${k}" type="text" inputmode="decimal" value="${(+v).toFixed(decimals(v))}"></label>`;
+  // The prices of a drawing that can have an alert.
+  const spots = (d) => {
+    if (isPos(d)) return [["Entry", d.a.p], ["Target", d.tp], ["Stop", d.b.p]];
+    if (d.type === "vwap") return [["VWAP now", vwap(d).at(-1)?.[1]]].filter(([, p]) => p);
+    if (d.type === "fib") return levelsOf(d).filter((f) => f <= 1).map((f) => [`${f}`, d.b.p - (d.b.p - d.a.p) * f]);
+    if (d.type === "brush" || d.type === "drange" || d.type === "vline") return [];
+    if (!d.b || ["hline", "hray", "text", "arrowup", "arrowdown"].includes(d.type)) return [["This price", d.a.p]];
+    if (["trend", "ray", "extended", "channel"].includes(d.type) && d.b.t !== d.a.t) {
+      const now = bars().at(-1)?.time, slope = (d.b.p - d.a.p) / (d.b.t - d.a.t), lo = Math.min(d.a.t, d.b.t), hi = Math.max(d.a.t, d.b.t);
+      const reaches = d.type === "extended" || (d.type === "ray" ? (now - d.a.t) * (d.b.t - d.a.t) >= 0 : now >= lo && now <= hi);
+      if (now && reaches) return [["Where the line is now", d.a.p + slope * (now - d.a.t)]];
+    }
+    return [["Top", Math.max(d.a.p, d.b.p)], ["Bottom", Math.min(d.a.p, d.b.p)]];
+  };
+  const PANELS = {
+    paint(d, k) {
+      const [title, at, op] = PAINT[k], now = d[at];
+      return `<small>${title}</small><div class="autos"><button data-hue="" class="auto${now ? "" : " on"}">Automatic</button>${k === "line" ? `<button data-hue="${INK}" class="auto${now === INK ? " on" : ""}">Black / white</button>` : ""}</div><div class="pal">${PALETTE.map((c) => `<button data-hue="${c}" style="background:${c}" class="${now === c ? "on" : ""}" aria-label="${c}"></button>`).join("")}</div>`
+        + (op ? `<label class="slide"><span>Strength</span><input type="range" min="0" max="80" step="5" value="${d[op] ?? (isPos(d) ? 30 : 10)}" data-op="${op}"><b>${d[op] ?? (isPos(d) ? 30 : 10)}%</b></label>` : "");
+    },
+    wide: (d) => `<small>Thickness</small>${[1, 2, 3, 4].map((n) => row(`w:${n}`, `<i class="ln" style="border-top-width:${n}px"></i>${n}px`, (d.w || 2) === n)).join("")}`,
+    line: (d) => `<small>Line style</small>${[["", "Solid", "solid"], ["dash", "Dashed", "dashed"], ["dot", "Dotted", "dotted"]].map(([k, name, css]) => row(`dash:${k}`, `<i class="ln" style="border-top-style:${css}"></i>${name}`, (d.dash === true ? "dash" : d.dash || "") === k)).join("")}`,
+    looks(d) {
+      const mine = opts.looks?.[kind(d)] || [];
+      return `<small>Saved looks</small>${mine.map((l, i) => `<div class="look">${row(`wear:${i}`, `<i style="background:${l.win || l.color || COLORS[0]}"></i>${escapeText(l.name)}`)}<button data-pop="forget:${i}" title="Remove this look" aria-label="Remove this look">×</button></div>`).join("") || `<p>Style a drawing, then save it here to use it again.</p>`}
+        <hr>${row("keep", "Save this look")}${row("default", "Use for every new one")}${row("plain", "Back to the normal look")}`;
+    },
+    set(d) {
+      let out = "";
+      if (isPos(d)) {
+        const rr = Math.abs(d.tp - d.a.p) / Math.abs(d.a.p - d.b.p);
+        out = `<small>${d.type === "long" ? "Long" : "Short"} position</small>${field("tp", "Target", d.tp)}${field("a", "Entry", d.a.p)}${field("sl", "Stop", d.b.p)}
+          ${chips([1, 2, 3, 4].map((n) => [`rr:${n}`, `${n}R`, Math.abs(rr - n) < 0.01]))}${row("pin", "Always show the figures", d.pin, 'role="switch"')}${row("flip", d.type === "long" ? "Turn into a short" : "Turn into a long")}`;
+      } else if (d.type === "text") {
+        out = `<small>Note</small><label class="fld"><input data-note type="text" maxlength="120" value="${escapeText(d.text)}"></label>${chips([[12, "Small"], [14, "Medium"], [19, "Large"]].map(([n, name]) => [`size:${n}`, name, (d.size || 14) === n]))}`;
+      } else if (d.type === "fib") {
+        out = `<small>Levels</small>${chips(ALL_FIB.map((f) => [`lv:${f}`, f, levelsOf(d).includes(f)]))}${field("a", "From", d.a.p)}${field("b", "To", d.b.p)}`;
+      } else if (d.type !== "brush" && d.type !== "vline" && d.type !== "drange" && d.type !== "vwap") {
+        out = `<small>${NAMES[d.type]}</small>${field("a", d.b && !ONE_POINT.has(d.type) ? "First price" : "Price", d.a.p)}${d.b && !ONE_POINT.has(d.type) ? field("b", "Second price", d.b.p) : ""}`;
+      } else out = `<small>${NAMES[d.type]}</small>`;
+      return `${out}<hr>${row("tf", "Only show on this timeframe", d.tf, 'role="switch"')}`;
+    },
+    bell(d) {
+      const list = spots(d);
+      return `<small>Alert me when price reaches</small>${list.map(([name, p]) => row(`ring:${p}`, `${name}<em>${fmtP(p)}</em>`)).join("") || "<p>This drawing has no price to watch.</p>"}`;
+    },
+    more(d) {
+      const same = drawings.filter((x) => x.type === d.type).length;
+      return `${row("copy", `Copy${matchMedia("(pointer: fine)").matches ? "<em>Ctrl + drag</em>" : ""}`)}${row("front", "Bring to front")}${row("back", "Send to back")}<hr>${row("same", `Delete every ${NAMES[d.type].toLowerCase()} (${same})`)}`;
+    },
+  };
+  const escapeText = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  function closePop() { pop.classList.add("hidden"); pop.d = null; styleBar.querySelectorAll(".open").forEach((x) => x.classList.remove("open")); }
+  function fillPop() { pop.innerHTML = PANELS[pop.k](pop.d, pop.arg); }
+  function openPop(k, btnEl, arg) {
+    const same = pop.d && pop.k === k && pop.arg === arg;
+    closePop();
+    if (same) return; // a second tap closes it
+    Object.assign(pop, { k, arg, d: selected });
+    fillPop();
+    pop.classList.remove("hidden");
+    btnEl.classList.add("open");
+    const w = wrap.getBoundingClientRect(), r = btnEl.getBoundingClientRect(), s = styleBar.getBoundingClientRect();
+    const below = s.bottom - w.top + 6, h = pop.offsetHeight;
+    pop.style.left = `${Math.max(6, Math.min(r.left - w.left - 6, w.width - pop.offsetWidth - 6))}px`;
+    pop.style.top = `${Math.max(6, below + h < w.height - 6 ? below : s.top - w.top - h - 6)}px`;
   }
   styleBar.addEventListener("click", (e) => {
-    const b = e.target.closest("button");
-    if (!b || !selected) return;
-    remember();
-    const d = selected, k = b.dataset.do;
-    if (b.dataset.color) { d.color = b.dataset.color; opts.color = d.color; saveOpts(); } // the next drawing starts in the same colour
-    else if (k === "del") { drawings = drawings.filter((x) => x !== d); selected = null; }
-    else if (k === "edit") { history.pop(); editNote(d); return; }
-    else if (k === "pin") d.pin = !d.pin;
-    else if (k === "dash") d.dash = !d.dash;
-    else if (/^w\d/.test(k)) d.w = [1, 1.5, 3][+k[1] - 1];
-    else if (/^rr/.test(k)) d.tp = d.a.p + (d.a.p - d.b.p) * +k[2];
-    else if (k === "flip") { d.type = d.type === "long" ? "short" : "long"; d.b.p = 2 * d.a.p - d.b.p; d.tp = 2 * d.a.p - d.tp; }
-    else if (k === "copy") {
-      const n = JSON.parse(JSON.stringify(d)), dt = 6 * step();
-      n.id = Math.random().toString(36).slice(2, 8);
-      for (const q of [n.a, n.b, ...(n.points || [])]) if (q) q.t += dt;
-      drawings.push(n); selected = n;
-    }
-    save(); render();
+    const b = e.target.closest("button"), d = selected;
+    if (!b || !d) return;
+    const k = b.dataset.do;
+    if (k === "del") drop(d);
+    else if (k === "lock") { closePop(); change(() => { if (d.lock) delete d.lock; else d.lock = true; }); toast(d.lock ? "Locked in place" : "Unlocked"); }
+    else if (k === "label") {
+      closePop();
+      const r = svg.querySelector(".dg.sel .hit, .dg.sel .hit-fill")?.getBoundingClientRect(), o = chartEl.getBoundingClientRect();
+      const x = r ? Math.max(0, r.left - o.left) / 2 + Math.min(o.width, r.right - o.left) / 2 : 80, y = r ? Math.max(o.top, r.top) / 2 + Math.min(o.bottom, r.bottom) / 2 - o.top : 80;
+      writeNote(x - 60, y, d.label || "", d.color, (t) => change(() => { if (t) d.label = t; else delete d.label; }), true);
+    } else openPop(k, b, b.dataset.paint);
   });
+  pop.addEventListener("click", (e) => {
+    const b = e.target.closest("button"), d = pop.d;
+    if (!b || !d) return;
+    if (b.dataset.hue != null) {
+      const at = PAINT[pop.arg][1];
+      change(() => { if (b.dataset.hue) d[at] = b.dataset.hue; else delete d[at]; });
+      if (at === "color") { opts.color = d.color; saveOpts(); } // the next drawing starts in the same colour
+      return fillPop();
+    }
+    const [k, v] = (b.dataset.pop || "").split(":");
+    if (!k) return;
+    const looks = ((opts.looks ||= {})[kind(d)] ||= []);
+    if (k === "w") change(() => { d.w = +v; });
+    else if (k === "dash") change(() => { if (v) d.dash = v; else delete d.dash; });
+    else if (k === "size") change(() => { d.size = +v; });
+    else if (k === "rr") change(() => { d.tp = d.a.p + (d.a.p - d.b.p) * +v; });
+    else if (k === "pin") change(() => { d.pin = !d.pin; });
+    else if (k === "tf") change(() => { if (d.tf) delete d.tf; else d.tf = minutes(); });
+    else if (k === "flip") change(() => { d.type = d.type === "long" ? "short" : "long"; d.b.p = 2 * d.a.p - d.b.p; d.tp = 2 * d.a.p - d.tp; });
+    else if (k === "lv") {
+      const on = levelsOf(d), next = on.includes(+v) ? on.filter((f) => f !== +v) : [...on, +v].sort((m, n) => m - n);
+      if (next.length) change(() => { d.lv = next; });
+    } else if (k === "keep") { looks.push({ name: `Look ${looks.length + 1}`, ...lookOf(d) }); if (looks.length > 8) looks.shift(); saveOpts(); toast("Look saved"); }
+    else if (k === "forget") { looks.splice(+v, 1); saveOpts(); }
+    else if (k === "wear") change(() => { const { name, ...look } = looks[+v]; wear(d, look); });
+    else if (k === "default") { (opts.def ||= {})[kind(d)] = lookOf(d); saveOpts(); toast("New ones will look like this"); }
+    else if (k === "plain") { if (opts.def) delete opts.def[kind(d)]; delete opts.color; saveOpts(); change(() => wear(d, {})); }
+    else if (k === "ring") { onAlert?.(+v); return closePop(); }
+    else if (k === "copy") { closePop(); return change(() => { selected = clone(d); drawings.push(selected); }); }
+    else if (k === "front" || k === "back") { closePop(); return change(() => { drawings = drawings.filter((x) => x !== d); if (k === "front") drawings.push(d); else drawings.unshift(d); }); }
+    else if (k === "same") { closePop(); return change(() => { drawings = drawings.filter((x) => x.type !== d.type); selected = null; }); }
+    fillPop();
+  });
+  // Typed prices and notes, and the strength slider.
+  pop.addEventListener("change", (e) => {
+    const t = e.target, d = pop.d;
+    if (!d) return;
+    if (t.dataset.op) { save(); return; }
+    if ("note" in t.dataset) { const s = t.value.trim(); if (s) change(() => { d.text = s; }); return; }
+    const k = t.dataset.price, p = parseFloat(t.value.replace(/[^\d.-]/g, ""));
+    if (!k) return;
+    if (!(p > 0)) return fillPop();
+    if (isPos(d)) {
+      const dir = d.type === "long" ? 1 : -1, at = { tp: d.tp, a: d.a.p, sl: d.b.p, [k]: p };
+      if (!((at.tp - at.a) * dir > 0 && (at.a - at.sl) * dir > 0)) { toast(dir > 0 ? "A long needs its target above the entry and its stop below" : "A short needs its target below the entry and its stop above"); return fillPop(); }
+      change(() => { d.tp = at.tp; d.a.p = at.a; d.b.p = at.sl; });
+    } else change(() => { d[k].p = p; });
+    fillPop();
+  });
+  pop.addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+  pop.addEventListener("pointerdown", (e) => { if (e.target.dataset.op) remember(); });
+  pop.addEventListener("input", (e) => {
+    if (!e.target.dataset.op) return;
+    pop.d[e.target.dataset.op] = +e.target.value; e.target.nextElementSibling.textContent = `${e.target.value}%`;
+    render();
+  });
+  document.addEventListener("pointerdown", (e) => { if (pop.d && !pop.contains(e.target) && !styleBar.contains(e.target)) closePop(); });
 
   // ---------------------------------------------------------------- layers
   // The colour fills lie on their own sheet, blended with the chart so the candles stay sharp through them.
@@ -275,14 +464,14 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const fmtSize = (v, p) => { const n = decimals(p); return Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: n, maximumFractionDigits: n }); };
   // A small tag with one or two lines of text, kept inside the chart.
   const pen = document.createElement("canvas").getContext("2d");
-  const pill = (x, y, lines, cls, parent, W, H, color) => {
+  const pill = (x, y, lines, cls, parent, W, H, color, ink) => {
     pen.font = `600 11px ${getComputedStyle(chartEl).fontFamily}`;
     const w = Math.max(...lines.map((t) => pen.measureText(t).width)) + 16, h = 6 + 14 * lines.length;
     x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(h / 2 + 2, Math.min(H - h / 2 - 2, y));
     const p = el("g", { class: `pill ${cls}` }, parent);
     el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 5, style: color && color !== INK ? `fill:${color}` : null }, p);
     if (color && color !== INK) p.classList.add("tinted");
-    lines.forEach((t, i) => { el("text", { x, y: y - h / 2 + 14 + i * 14, "text-anchor": "middle" }, p).textContent = t; });
+    lines.forEach((t, i) => { el("text", { x, y: y - h / 2 + 14 + i * 14, "text-anchor": "middle", style: ink ? `fill:${ink}` : null }, p).textContent = t; });
   };
   const arrow = (x1, y1, x2, y2, cls, parent, s = 6) => {
     const a = Math.atan2(y2 - y1, x2 - x1), at = (o) => `${x2 - s * Math.cos(a + o)},${y2 - s * Math.sin(a + o)}`;
@@ -339,8 +528,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     return [both ? x1 - dx * far : x1, both ? y1 - dy * far : y1, x2 + dx * far, y2 + dy * far];
   };
   function renderOne(d, isSel) {
-    const g = el("g", { class: `dg ${isSel ? "sel" : ""}`, style: `--c:${d.color || COLORS[0]};--w:${d.w || 1.5}px;${d.dash ? "--dash:6 4" : ""}` });
-    const fill = (name, attrs) => el(name, { ...attrs, style: `--c:${d.color || COLORS[0]}` }, back);
+    const g = el("g", { class: `dg ${isSel ? "sel" : ""}`, style: `--c:${d.color || COLORS[0]};--w:${d.w || 2}px;${d.dash ? `--dash:${d.dash === "dot" ? "1 5" : "6 4"}` : ""}` });
+    // fills take their own colour and strength once picked
+    const tint = (color, op, base) => (color || op != null ? `;fill:color-mix(in srgb, ${color || base} ${op ?? (isPos(d) ? 30 : 10)}%, transparent)` : "");
+    const fill = (name, attrs, paint = tint(d.fill, d.fo, d.color || COLORS[0])) => el(name, { ...attrs, style: `--c:${d.color || COLORS[0]}${paint}` }, back);
     g.dataset.idx = drawings.indexOf(d);
     const W = ts.width(), H = +svg.getAttribute("height");
     const P = (pt) => [timeToX(pt.t), yOf(pt.p)];
@@ -352,7 +543,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const p = two(); if (!p) return;
       const [x1, y1, x2, y2] = p;
       if (d.type === "arrow") { el("line", { x1, y1, x2, y2, class: "hit" }, g); 
-        const q = Math.atan2(y2 - y1, x2 - x1), s = 9 + 2 * (d.w || 1.5), at = (o, k = s) => `${x2 - k * Math.cos(q + o)},${y2 - k * Math.sin(q + o)}`;
+        const q = Math.atan2(y2 - y1, x2 - x1), s = 9 + 2 * (d.w || 2), at = (o, k = s) => `${x2 - k * Math.cos(q + o)},${y2 - k * Math.sin(q + o)}`;
         const [ex, ey] = at(0, s * 0.8).split(",");
         el("line", { x1, y1, x2: ex, y2: ey, class: "stroke" }, g);
         el("path", { d: `M${x2},${y2}L${at(0.42)}L${at(0, s * 0.78)}L${at(-0.42)}Z`, class: "arrowfill hit-fill" }, g);
@@ -389,10 +580,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const [x1, y1, x2, y2] = p;
       const L = Math.min(x1, x2), R = Math.max(x1, x2, L + 40);
       const roomy = L > 110; // no space on the left: the figures go inside
-      const levels = FIB.map((f) => [f, d.b.p - (d.b.p - d.a.p) * f]);
+      const FIBS = levelsOf(d), levels = FIBS.map((f) => [f, d.b.p - (d.b.p - d.a.p) * f]);
       for (let i = 0; i < levels.length - 1; i++) {
         const ya = yOf(levels[i][1]), yb = yOf(levels[i + 1][1]);
-        if (ya != null && yb != null) fill("rect", { x: L, y: Math.min(ya, yb), width: R - L, height: Math.abs(yb - ya), class: `fibband ${FIB[i] === 0.5 ? "key" : FIB[i] >= 1 ? "beyond" : ""}` });
+        if (ya != null && yb != null) fill("rect", { x: L, y: Math.min(ya, yb), width: R - L, height: Math.abs(yb - ya), class: `fibband ${FIBS[i] >= 0.5 && FIBS[i + 1] <= 0.618 ? "key" : FIBS[i] >= 1 ? "beyond" : ""}` });
       }
       for (const [f, price] of levels) {
         const y = yOf(price); if (y == null) continue;
@@ -421,7 +612,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const [x1, ye] = P(d.a), x2 = timeToX(d.b.t), ys = yOf(d.b.p), yt = yOf(d.tp);
       if ([x1, ye, x2, ys, yt].some((v) => v == null)) return;
       const L = Math.min(x1, x2), w = Math.max(4, Math.abs(x2 - x1)), R = L + w;
-      const box = (ya, yb, cls, xa = L, xb = R) => fill("rect", { x: xa, y: Math.min(ya, yb), width: Math.max(1, xb - xa), height: Math.abs(yb - ya), class: cls });
+      const box = (ya, yb, cls, xa = L, xb = R) => fill("rect", { x: xa, y: Math.min(ya, yb), width: Math.max(1, xb - xa), height: Math.abs(yb - ya), class: cls }, cls === "pos-reward" ? tint(d.win, d.wo, "var(--reward-ink)") : tint(d.loss, d.lo, "var(--risk-ink)"));
       box(ye, ys, "pos-risk"); box(ye, yt, "pos-reward");
       // The part of the trade that has played out is darker, with a dashed line from the fill to where it stands.
       const done = played(d);
@@ -441,8 +632,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       // The figures show on hover, when picked, or always with Labels on; otherwise the chart stays clean.
       const st = el("g", { class: `stats${d.pin || d === draft ? " pin" : ""}` }, g), mid = (L + R) / 2;
       const out = (y, away) => y + (y < away ? -14 : 14); // outside the box, on the side away from the entry
-      pill(mid, out(yt, ye), [`Target ${fmtP(d.tp)} · ${pct(d.tp)}${cash(z?.cash * r)}`], "reward", st, W, H);
-      pill(mid, out(ys, ye), [`Stop ${fmtP(d.b.p)} · ${pct(d.b.p)}${cash(-z?.cash)}`], "risk", st, W, H);
+      pill(mid, out(yt, ye), [`Target ${fmtP(d.tp)} · ${pct(d.tp)}${cash(z?.cash * r)}`], "reward", st, W, H, d.win, d.tc);
+      pill(mid, out(ys, ye), [`Stop ${fmtP(d.b.p)} · ${pct(d.b.p)}${cash(-z?.cash)}`], "risk", st, W, H, d.loss, d.tc);
       // a narrow box keeps the middle free for its handles and candles
       pill(mid, w > 270 ? ye : out(ys, ye) + (ys < ye ? -30 : 30), [`${d.type === "long" ? "Long" : "Short"} ${fmtP(d.a.p)} · ${r.toFixed(2)}R${z ? ` · ${z.lots} lots` : ""}`, state], "entry", st, W, H);
       handles.push(["a", L, ye], ["w", R, ye], ["tp", L, yt, "sq"], ["sl", L, ys, "sq"]);
@@ -476,6 +667,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const [x, y] = P(d.a);
       if (x == null || y == null) return;
       const t = label(x, y, d.text, "note hit-fill", "start", g, c);
+      if (d.size) t.style.fontSize = `${d.size}px`;
       t.dataset.dbl = "1";
       handles.push(["a", x, y]);
     } else if (d.type === "arrowup" || d.type === "arrowdown") {
@@ -485,7 +677,17 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       el("path", { d: `M${x},${y} l-8,${12 * s} h5 v${10 * s} h6 v${-10 * s} h5 z`, class: "arrowfill hit-fill" }, g);
       handles.push(["a", x, y]);
     }
-    if (isSel && !opts.lock) for (const [k, x, y, sq] of handles) {
+    if (d.label && handles.length) { // words on a line follow its slope
+      const [, ax, ay] = handles[0], [, bx, by] = handles.length > 1 ? handles[1] : handles[0];
+      const flat = d.type === "rect" || d.type === "ellipse" || handles.length < 2;
+      let x = (ax + bx) / 2, y = (ay + by) / 2, turn = flat ? 0 : (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+      if (turn > 90) turn -= 180; else if (turn < -90) turn += 180;
+      if (d.type === "hray") x = Math.min(W - 80, ax + 60);
+      if (d.type === "vline") { x += 8; turn = 0; }
+      const t = label(x, flat && handles.length > 1 ? y + 5 : y - 7, d.label, "note", d.type === "vline" ? "start" : "middle", g, c);
+      if (turn) t.setAttribute("transform", `rotate(${turn.toFixed(1)} ${x} ${y})`);
+    }
+    if (isSel && !opts.lock && !d.lock) for (const [k, x, y, sq] of handles) {
       const h = d.type === "arrow" && k === "b" ? el("circle", { cx: x, cy: y, r: 11, class: "handle ring" }, g) : sq ? el("rect", { x: x - 5, y: y - 5, width: 10, height: 10, rx: 2.5, class: "handle" }, g) : el("circle", { cx: x, cy: y, r: 5.5, class: "handle" }, g);
       const grab = el("circle", { cx: x, cy: y, r: 14, class: "grab" }, g); // room for a finger
       h.dataset.key = grab.dataset.key = k;
@@ -495,7 +697,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   let tags = [];
   function axisTags() {
     const d = selected && isPos(selected) && !opts.hide ? selected : draft && isPos(draft) ? draft : null;
-    const css = getComputedStyle(chartEl), want = d ? [[d.tp, css.getPropertyValue("--reward-ink")], [d.a.p, css.getPropertyValue("--muted")], [d.b.p, css.getPropertyValue("--risk-ink")]] : [];
+    const css = getComputedStyle(chartEl), want = d ? [[d.tp, d.win || css.getPropertyValue("--reward-ink")], [d.a.p, css.getPropertyValue("--muted")], [d.b.p, d.loss || css.getPropertyValue("--risk-ink")]] : [];
     if (tags.length !== want.length) { tags.forEach((l) => series.removePriceLine(l)); tags = want.map(([price]) => series.createPriceLine({ price, lineVisible: false, axisLabelVisible: true, title: "" })); }
     const k = JSON.stringify(want);
     if (k !== axisTags.k) want.forEach(([price, color], i) => tags[i].applyOptions({ price, axisLabelColor: solid(color), color: solid(color) }));
@@ -503,19 +705,21 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   }
   const solid = (c) => { const x = c.trim(); if (/^#/.test(x)) return x; pen.fillStyle = "#787b86"; pen.fillStyle = getComputedStyle(Object.assign(probe, { style: `color:${x}` })).color; return pen.fillStyle; };
   const probe = wrap.appendChild(Object.assign(document.createElement("i"), { hidden: true }));
+  const here = (d) => !d.tf || d.tf === minutes();
   function render() {
+    if (selected && !here(selected)) selected = null;
     axisTags();
     svg.replaceChildren(); back.replaceChildren();
     const pane = chart.panes()[0];
     for (const x of [svg, back]) { x.setAttribute("width", ts.width()); x.setAttribute("height", pane?.getHeight() ?? chartEl.clientHeight); }
-    if (!opts.hide) for (const d of drawings) renderOne(d, d === selected);
+    if (!opts.hide) for (const d of drawings) if (here(d)) renderOne(d, d === selected);
     if (draft) renderOne(draft, false);
     renderStyleBar();
   }
 
   // ---------------------------------------------------------------- making drawings
   const newDrawing = (pt) => {
-    const base = { id: Math.random().toString(36).slice(2, 8), type: tool, color: opts.color };
+    const base = { id: Math.random().toString(36).slice(2, 8), type: tool, color: opts.color, ...JSON.parse(JSON.stringify(opts.def?.[tool === "long" || tool === "short" ? "position" : tool] || {})) };
     if (tool === "long" || tool === "short") return { ...base, a: { t: pt.t, p: pt.p }, b: { t: pt.t + 20 * step(), p: pt.p }, tp: pt.p };
     if (tool === "brush") return { ...base, points: [{ t: pt.t, p: pt.p }] };
     return { ...base, a: { t: pt.t, p: pt.p }, b: { t: pt.t, p: pt.p } };
@@ -549,12 +753,12 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   };
 
   // Notes are typed right on the chart: Enter or a tap elsewhere keeps them, Escape drops them.
-  function writeNote(x, y, text, color, done) {
+  function writeNote(x, y, text, color, done, empty = false) {
     const box = Object.assign(document.createElement("input"), { className: "draw-note", value: text, maxLength: 120, placeholder: "Type a note", enterKeyHint: "done" });
     box.style.cssText = `left:${Math.max(4, Math.min(x, chartEl.clientWidth - 236))}px;top:${Math.max(4, y - 20)}px;color:${color || COLORS[0]}`;
     chartEl.appendChild(box);
     let open = true;
-    const close = (keep) => { if (!open) return; open = false; const t = box.value.trim(); box.remove(); if (keep && t) done(t); };
+    const close = (keep) => { if (!open) return; open = false; const t = box.value.trim(); box.remove(); if (keep && (t || empty)) done(t); };
     box.addEventListener("blur", () => close(true));
     box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") close(true); else if (e.key === "Escape") close(false); });
     for (const k of ["pointerdown", "mousedown", "touchstart", "click"]) box.addEventListener(k, (e) => e.stopPropagation());
@@ -611,14 +815,25 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     e.preventDefault();
     const d = drawings[+g.dataset.idx];
     if (!d) return;
+    if (e.button) return;
     selected = d;
-    if (!opts.lock) { remember(); drag = { d, key: e.target.dataset.key || "all", last: pointAt(e, false), moved: false }; }
+    if ((e.ctrlKey || e.metaKey) && !opts.lock) { remember(); selected = clone(d, 0); drawings.push(selected); drag = { d: selected, key: "all", last: pointAt(e, false), moved: true }; }
+    else if (!opts.lock && !d.lock) { remember(); drag = { d, key: e.target.dataset.key || "all", last: pointAt(e, false), moved: false }; }
     render();
+  });
+  // A right click opens the same "more" list.
+  svg.addEventListener("contextmenu", (e) => {
+    const d = drawings[+e.target.closest(".dg")?.dataset.idx];
+    if (!d || tool !== "cursor") return;
+    e.preventDefault(); e.stopPropagation();
+    closePop(); selected = d; render();
+    openPop("more", styleBar.querySelector('[data-do="more"]'));
   });
   svg.addEventListener("dblclick", (e) => {
     const g = e.target.closest(".dg");
     const d = g && drawings[+g.dataset.idx];
     if (d?.type === "text") editNote(d);
+    else if (d) { closePop(); selected = d; render(); openPop("set", styleBar.querySelector('[data-do="set"]')); }
   });
   document.addEventListener("pointermove", (e) => {
     if (!drag) return;
@@ -651,9 +866,12 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     save();
   });
   chart.subscribeClick(() => { if (tool === "cursor" && selected && !drag) { selected = null; render(); } });
+  let clip = null;
   document.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selected && !String(getSelection())) { clip = clone(selected, 0); toast("Copied: Ctrl+V to paste"); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && clip) { clip = clone(clip); change(() => { selected = clone(clip, 0); drawings.push(selected); }); return; }
     if ((e.key === "Delete" || e.key === "Backspace") && selected) { remember(); drawings = drawings.filter((d) => d !== selected); selected = null; save(); render(); }
     if (e.key === "Escape") { draft = null; selected = null; setTool("cursor"); }
   });

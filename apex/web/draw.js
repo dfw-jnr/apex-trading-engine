@@ -2,6 +2,8 @@
 // notes, trade planning, alerts, plus magnet, lock, hide, undo and delete.
 // Drawings are kept per market in this browser and follow the chart as it moves and zooms.
 
+import { stamp } from "/static/tz.js?v=20261230w";
+
 const SVGNS = "http://www.w3.org/2000/svg";
 const I = {
   cursor: '<path d="M5 3l12 7-5 1.5L9.5 17z"/>',
@@ -271,7 +273,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     } else if (d.type === "vline") {
       const x = timeToX(d.a.t); if (x == null) return;
       line(x, 0, x, H);
-      label(x + 4, 14, new Date(d.a.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }), "", "start", g, c);
+      label(x + 4, 14, stamp(d.a.t), "", "start", g, c);
       handles.push(["a", x, H / 2]);
     } else if (d.type === "channel") {
       const p = two(); if (!p) return;

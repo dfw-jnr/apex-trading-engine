@@ -47,7 +47,12 @@ panel.insertAdjacentHTML("beforeend", `
     <div id="news-body"><div class="skeleton"></div></div>
   </div>`);
 
-const ui = { tab: "results", who: "you", days: 90 };
+const ui = { tab: "results", who: "you", days: 90, turn: 0 };
+// Reads for one tab. An answer that lands after another tab was opened is dropped, or it would draw over that tab.
+const read = (path) => {
+  const turn = ui.turn;
+  return new Promise((ok, no) => A.api(path).then((r) => turn === ui.turn && ok(r), (e) => turn === ui.turn && no(e)));
+};
 const seg = (id, key, attr) => $(id).addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
   $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
@@ -65,6 +70,7 @@ panel.querySelector(".mine-tabs").addEventListener("click", (e) => {
 
 function load(name) {
   if (name === "news") return loadNews();
+  ui.turn += 1;
   const filtered = ["results", "journal", "report"].includes(ui.tab);
   panel.querySelector(".mine-filter").classList.toggle("hidden", !filtered);
   const fn = { results: showResults, journal: showJournal, report: showReport, guard: showGuard,
@@ -106,7 +112,7 @@ function bars(rows, label) {
 }
 
 async function showResults() {
-  const r = await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
+  const r = await read(`/api/my/results?who=${ui.who}&days=${ui.days}`);
   const s = r.summary;
   if (!s.trades) { $("mine-body").innerHTML = none(); return; }
   $("mine-body").innerHTML = `
@@ -134,7 +140,7 @@ const MOODS = ["calm", "confident", "rushed", "angry", "scared", "bored"];
 // Backtest trades live on this device (saved by the Backtest panel), with their notes.
 const btTrades = () => JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
 async function showJournal() {
-  const r = ui.who === "backtest" ? { trades: btTrades() } : await A.api(`/api/my/results?who=${ui.who}&days=${ui.days}`);
+  const r = ui.who === "backtest" ? { trades: btTrades() } : await read(`/api/my/results?who=${ui.who}&days=${ui.days}`);
   if (!r.trades.length) { $("mine-body").innerHTML = none(); return; }
   $("mine-body").innerHTML = `<p class="muted">Tap a trade to write how it went, or see it on the chart.</p>
     <div class="mine-journal">${r.trades.map((t) => `
@@ -164,14 +170,14 @@ async function showJournal() {
 
 async function showReport() {
   const days = ui.days || 7;
-  const r = await A.api(`/api/my/report?who=${ui.who}&days=${days}`);
+  const r = await read(`/api/my/report?who=${ui.who}&days=${days}`);
   $("mine-body").innerHTML = `<h3>The last ${days} days</h3>
     <ul class="mine-leaks report">${r.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
     ${r.trades ? `<div class="metrics four">${metric("Result", money(r.result), cls(r.result))}${metric("Win rate", `${r.win_rate_pct}%`)}${metric("Best market", esc(r.best_market ?? "-"))}${metric("Worst losing run", r.worst_losing_streak)}</div>${curve(r.curve)}` : ""}`;
 }
 
 async function showGuard() {
-  const g = await A.api("/api/my/guard");
+  const g = await read("/api/my/guard");
   const r = g.rules;
   const field = (k, label, unit, step = 1) => `<label class="mine-field">${label}<span><input type="number" min="0" step="${step}" data-k="${k}" value="${r[k]}"/> ${unit}</span></label>`;
   $("mine-body").innerHTML = `
@@ -191,7 +197,7 @@ async function showGuard() {
 }
 
 async function showChallenge() {
-  const c = await A.api("/api/my/challenge");
+  const c = await read("/api/my/challenge");
   const run = c.running;
   const opts = Object.entries(c.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
   $("mine-body").innerHTML = `
@@ -223,23 +229,29 @@ async function showChallenge() {
 function propCurve(s) {
   const pts = s.curve || [];
   if (pts.length < 2) return `<div class="prop-curve muted">The balance line fills in as the challenge runs.</div>`;
-  const W = 640, H = 150, top = s.start_balance + (s.target || 0), lo = Math.min(s.max.floor, ...pts.map((p) => p[2])), hi = Math.max(top, ...pts.map((p) => p[1]));
-  const y = (v) => H - 10 - ((v - lo) / (hi - lo || 1)) * (H - 30), x = (k) => (k / (pts.length - 1)) * W;
-  const line = (k) => pts.map((p, n) => `${n ? "L" : "M"}${x(n).toFixed(1)},${y(p[k]).toFixed(1)}`).join("");
-  return `<svg class="prop-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Balance through the phase">
-    ${s.target ? `<line x1="0" x2="${W}" y1="${y(top)}" y2="${y(top)}" class="t"/><text x="4" y="${y(top) - 4}">Target ${A.fmt(top, 0)}</text>` : ""}
-    <line x1="0" x2="${W}" y1="${y(s.max.floor)}" y2="${y(s.max.floor)}" class="f"/><text x="4" y="${y(s.max.floor) - 4}">Max loss ${A.fmt(s.max.floor, 0)}</text>
-    <path d="${line(2)}" class="eq"/><path d="${line(1)}" class="bal"/></svg>`;
+  const top = s.start_balance + (s.target || 0), lo = Math.min(s.max.floor, ...pts.map((p) => p[2])), hi = Math.max(top, ...pts.map((p) => p[1]));
+  const y = (v) => 94 - ((v - lo) / (hi - lo || 1)) * 88, x = (k) => (k / (pts.length - 1)) * 100;
+  const line = (k) => pts.map((p, n) => `${n ? "L" : "M"}${x(n).toFixed(2)},${y(p[k]).toFixed(2)}`).join("");
+  // The words sit beside the drawing, not in it: stretched text can't be read.
+  const mark = (v, cls, label) => `<span class="pc-mark ${cls}" style="top:calc(var(--h) * ${(y(v) / 100).toFixed(4)})">${label} <b>${A.fmt(v, 0)}</b></span>`;
+  return `<figure class="prop-curve"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Balance through the phase">
+    ${s.target ? `<path class="t" d="M0,${y(top)}H100"/>` : ""}<path class="f" d="M0,${y(s.max.floor)}H100"/>
+    <path d="${line(2)}" class="eq"/><path d="${line(1)}" class="bal"/></svg>
+    ${s.target ? mark(top, "t", "Target") : ""}${mark(s.max.floor, "f", "Max loss")}
+    <figcaption><span><i class="bal"></i>Balance</span><span><i class="eq"></i>With open trades</span></figcaption></figure>`;
 }
 
 async function showProp() {
   const box = document.createElement("section");
   box.className = "mine-prop";
-  $("mine-body").appendChild(box);
+  const page = $("mine-body");
+  page.appendChild(box);
   let s;
-  try { s = await A.api("/api/prop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
-  const bar = (x, label) => `<div class="prop-rule"><div><b>${label}</b><span>${A.fmt(x.used, 2)} of ${A.fmt(x.limit, 2)} used · <b class="${x.pct >= 80 ? "neg" : ""}">${A.fmt(x.room, 2)} left</b></span></div>
-    <div class="mine-progress ${x.pct >= 80 ? "hot" : x.pct >= 50 ? "warm" : ""}"><span style="width:${Math.min(100, x.pct)}%"></span></div></div>`;
+  try { s = await read("/api/prop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  if (s.linked) { // the account being traded comes first, the paper challenge below it
+    page.prepend(box);
+    if (!page.querySelector(".prop-other")) box.insertAdjacentHTML("afterend", '<h3 class="prop-other">Practice challenge, from closed trades</h3>');
+  }
   if (!s.linked) {
     const opts = Object.entries(s.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
     box.innerHTML = `<h3>Challenge account on MetaTrader 5</h3>
@@ -271,15 +283,17 @@ async function showProp() {
       : s.result === "failed"
       ? `<div class="prop-banner bad"><b>Try ${s.try} failed</b><span>${esc(s.why || "")}. At the firm this try would be over. The bot no longer copies onto it.</span>
           <button class="primary" id="p-retry">Start try ${s.try + 1}</button></div>` : "";
-    box.innerHTML = `<div class="prop-head"><div><h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} · ${A.fmt(s.start_balance, 0)}</h3>
-        <p class="muted">${s.funded ? "Funded stage" : `Phase ${s.phase} of ${phases.length}`} · try ${s.try} · ${esc(s.company || "")} ${esc(String(s.login))} · ${s.demo ? "demo" : "<b class='neg'>not a demo</b>"} · ${s.open} open</p></div>
+    box.innerHTML = `<div class="prop-head"><div>
+        <p class="muted">${s.funded ? "Funded stage" : `Phase ${s.phase} of ${phases.length}`}, try ${s.try}</p>
+        <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span></h3>
+        <p class="muted">${esc(s.company || "")} ${esc(String(s.login))}, ${s.demo ? "demo account" : "<b class='prop-bad'>not a demo account</b>"}. ${s.open ? `${s.open} open trade${s.open > 1 ? "s" : ""}.` : "No open trades."}</p></div>
         <ol class="prop-road">${road}</ol></div>
       ${banner}
       <div class="prop-cards">
-        ${card("Profit target", s.target ? `${money(s.profit)} of ${A.fmt(s.target, 0)}` : "No target", s.target ? `balance ${A.fmt(s.start_balance + s.target, 0)} with every trade closed` : "keep inside the limits", s.target ? s.target_pct_done : 0, s.target_pct_done >= 100 ? "good" : "")}
-        ${card("Trading days", `${s.days} of ${s.min_days}`, "days with a trade open", s.min_days ? (100 * s.days) / s.min_days : 100, s.days >= s.min_days ? "good" : "")}
-        ${card("Daily loss", `${A.fmt(s.daily.room, 2)} left`, `of ${A.fmt(s.daily.limit, 0)} · resets in ${hrs}h ${mins}m (midnight Prague)`, s.daily.pct, lvl(s.daily))}
-        ${card(s.rule.trailing ? "Max loss (trailing)" : "Max loss", `${A.fmt(s.max.room, 2)} left`, `equity must stay above ${A.fmt(s.max.floor, 2)}`, s.max.pct, lvl(s.max))}
+        ${card("Profit target", s.target ? money(s.profit) : "No target", s.target ? `of ${A.fmt(s.target, 0)}, with every trade closed` : "keep inside the limits", s.target ? s.target_pct_done : 0, s.target_pct_done >= 100 ? "good" : "")}
+        ${card("Trading days", s.min_days ? `${s.days} of ${s.min_days}` : s.days, s.min_days ? "days with a trade open" : "no minimum", s.min_days ? (100 * s.days) / s.min_days : 100, s.days >= s.min_days ? "good" : "")}
+        ${card("Left before the daily limit", A.fmt(s.daily.room, 2), `of ${A.fmt(s.daily.limit, 0)}. New day in ${hrs} h ${mins} min`, s.daily.pct, lvl(s.daily))}
+        ${card("Left before the max loss", A.fmt(s.max.room, 2), `stay above ${A.fmt(s.max.floor, 0)}${s.rule.trailing ? ", which moves up with you" : ""}`, s.max.pct, lvl(s.max))}
       </div>
       ${propCurve(s)}
       <div class="prop-two">
@@ -329,7 +343,7 @@ async function showProp() {
 }
 
 async function showSetups() {
-  const r = await A.api("/api/setups");
+  const r = await read("/api/setups");
   $("mine-body").innerHTML = `
     <p class="muted"><b>Right-click a candle</b> on the chart (long-press on a phone) and choose <i>Remember this setup</i>. APEX checks every 15 minutes and alerts your phone when that market looks ${r.match_pct}%+ like it again. A reason to look, not a signal.</p>
     ${r.setups.length ? `<div class="table mine-table setups">${r.setups.map((s) => `<div class="row"><b class="with-mi">${marketIcon(s.symbol)}${esc(s.name)}</b><span>${esc(s.symbol)}</span><span title="How alike the newest candle is">${s.last_match == null ? "…" : `${Math.round(s.last_match)}%`}</span><button class="ghost" data-del="${s.id}" aria-label="Forget ${esc(s.name)}">×</button></div>`).join("")}</div>` : empty(TARGET, "No setups saved yet", "Save the first one from a candle where a trade you like started.")}`;
@@ -340,7 +354,7 @@ async function showSetups() {
 }
 
 async function showChecklist() {
-  const r = await A.api("/api/my/checklist");
+  const r = await read("/api/my/checklist");
   const ask = localStorage.getItem("apex-checklist-ask") !== "off";
   $("mine-body").innerHTML = `
     <p class="muted">Your rules, ticked before every BUY or SELL you place in APEX. One rule per line.</p>

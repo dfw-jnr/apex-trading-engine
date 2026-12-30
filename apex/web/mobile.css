@@ -176,3 +176,11 @@
 }
 @media (max-width: 359px) { .topbar > #signal-pill { min-width: 92px; padding: 5px 7px; } }
 @media (max-width: 700px) { .prop-cards { grid-template-columns: 1fr 1fr; } .prop-two { grid-template-columns: 1fr; } .prop-road li { min-width: 0; padding: 5px 7px; } #prop-strip { top: 54px; gap: 8px; font-size: 11px; } #prop-strip u { width: 26px; } }
+@media (max-width: 700px) { /* the challenge account: two by two, nothing under 12px */
+  .mine .prop-head h3 { font-size: 22px; } .prop-road { width: 100%; } .prop-road li { flex: 1; min-width: 0; padding: 8px 0 0; }
+  .prop-card { padding: 12px 13px 14px; } .prop-card b { font-size: 21px; } .prop-card small, .prop-card span { font-size: 12.5px; }
+  .prop-curve { --h: 170px; } .prop-two { gap: 28px; }
+  .prop-copy input[type=checkbox] { width: 44px; height: 26px; border-radius: 13px; } .panel .prop-copy input[type=checkbox] { min-height: 0; }
+  .prop-copy input[type=checkbox]::after { width: 20px; height: 20px; } .prop-copy input[type=checkbox]:checked::after { transform: translateX(18px); }
+  .prop-banner :is(b, span, .primary) { flex: 1 1 100%; } .prop-banner { gap: 6px 12px; } .prop-banner .primary { margin-top: 8px; } #prop-strip { font-size: 12px; padding: 7px 11px; }
+}

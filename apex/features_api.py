@@ -301,7 +301,83 @@ def register(
                 except Exception:  # noqa: BLE001
                     log.warning("setup check failed", exc_info=True)
 
+    # ---- a prop-firm account in its own MetaTrader: read and warned about, never traded or closed
+    from apex.propwatch import PropWatch
+
+    prop = PropWatch(
+        Path(settings.data_dir),
+        live=live,
+        notify=lambda text: ntfy.post(topic(), text, title="APEX challenge account", tags="warning"),
+    )
+
+    @app.get("/api/prop")
+    def prop_status():
+        if no := owner_only():
+            return no
+        return prop.status()
+
+    @app.post("/api/prop")
+    def prop_setup():
+        if no := owner_only():
+            return no
+        b = request.get_json(silent=True) or {}
+        if b.get("unlink"):
+            prop.unlink()
+            return prop.status()
+        try:
+            if b.get("action") == "next_phase":
+                prop.next_phase(b.get("start_balance"))
+                return prop.status()
+            if b.get("action") == "new_try":
+                prop.new_try(b.get("start_balance"))
+                return prop.status()
+            if b.get("action") == "settings":
+                prop.settings(b.get("safety_pct"), b.get("auto_close"))
+                return prop.status()
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}, 400
+        if "copy" in b:
+            try:
+                if not isinstance(b["copy"], bool):
+                    raise ValueError("copy must be true or false")
+                prop.set_copy(b["copy"])
+            except Exception as e:  # noqa: BLE001
+                return {"error": str(e)}, 400
+            return prop.status()
+        if b.get("open_terminal"):
+            try:
+                return {"opened": prop.open_terminal()}
+            except Exception as e:  # noqa: BLE001
+                return {"error": str(e)}, 400
+        try:
+            bal = float(b.get("start_balance") or 0)
+        except ValueError:
+            return {"error": "The starting balance must be a number."}, 400
+        if bal <= 0:
+            return {"error": "Type the account's starting balance."}, 400
+        try:
+            prop.setup(b.get("preset") or "ftmo-2step", bal, b.get("custom"))
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}, 400
+        return prop.status()
+
+    def prop_tick() -> None:
+        if prop.state.get("rule"):
+            prop.status()
+
+    def watch_prop() -> None:
+        while True:
+            time.sleep(30)
+            if active is not None and not active.is_active():
+                continue
+            try:
+                prop_tick()
+            except Exception:  # noqa: BLE001
+                log.debug("prop check failed", exc_info=True)
+
     if start:
         threading.Thread(target=watch, name="apex-my-trading", daemon=True).start()
+        threading.Thread(target=watch_prop, name="apex-prop", daemon=True).start()
     app.config["MY_TRADING"] = store
+    app.config["PROP"] = prop
     return store

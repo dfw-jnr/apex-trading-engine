@@ -175,3 +175,4 @@
   .topbar .quote { min-width: 98px; min-height: 40px; }
 }
 @media (max-width: 359px) { .topbar > #signal-pill { min-width: 92px; padding: 5px 7px; } }
+@media (max-width: 700px) { .prop-cards { grid-template-columns: 1fr 1fr; } .prop-two { grid-template-columns: 1fr; } .prop-road li { min-width: 0; padding: 5px 7px; } #prop-strip { top: 54px; gap: 8px; font-size: 11px; } #prop-strip u { width: 26px; } }

@@ -493,3 +493,54 @@ body.bt-picking #chart { cursor: crosshair; outline: 2px dashed var(--accent); o
 .replay-bar .rb-label { cursor: grab; user-select: none; }
 #rb-select { white-space: nowrap; }
 .replay-bar > *, .replay-bar button { white-space: nowrap; }
+.rb-auto { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: pointer; color: var(--muted, #6b7280); }
+.rb-auto input { margin: 0; }
+/* Prop account in Me → Challenge */
+.mine-prop { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); max-width: 760px; }
+.prop-steps { margin: 8px 0 12px 18px; padding: 0; font-size: 13px; line-height: 1.6; }
+.prop-rule { margin: 12px 0; }
+.prop-rule > div:first-child { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 4px; flex-wrap: wrap; }
+.mine-progress.hot span { background: #dc2626; }
+.prop-copy { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.prop-copy input { margin-top: 3px; width: 16px; height: 16px; }
+.prop-copy span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.mine-progress.warm span { background: #d97706; }
+/* Challenge account: phase road, four rule cards, banner, curve */
+.prop-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.prop-head h3 { margin: 0 0 2px; }
+.prop-road { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.prop-road li { display: flex; flex-direction: column; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; min-width: 70px; }
+.prop-road li small { color: var(--muted, #6b7280); }
+.prop-road li.on { border-color: #f2b705; background: rgba(242, 183, 5, .12); }
+.prop-road li.done { border-color: #15803d; color: #15803d; }
+.prop-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0; padding: 12px 14px; border-radius: 10px; }
+.prop-banner span { flex: 1; font-size: 13px; }
+.prop-banner.good { background: rgba(21, 128, 61, .1); border: 1px solid #15803d; }
+.prop-banner.bad { background: rgba(220, 38, 38, .08); border: 1px solid #dc2626; }
+.prop-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.prop-card { display: flex; flex-direction: column; gap: 3px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.prop-card small { color: var(--muted, #6b7280); font-size: 12px; }
+.prop-card b { font-size: 17px; }
+.prop-card span { font-size: 11px; color: var(--muted, #6b7280); min-height: 28px; }
+.prop-card.bad b { color: #dc2626; }
+.mine-progress.good span { background: #15803d; }
+.prop-curve { width: 100%; height: 150px; display: block; margin: 6px 0 14px; border: 1px solid var(--line); border-radius: 10px; }
+div.prop-curve { display: grid; place-items: center; font-size: 12px; }
+.prop-curve .bal { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.prop-curve .eq { fill: none; stroke: #9ca3af; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.prop-curve .t { stroke: #15803d; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.prop-curve .f { stroke: #dc2626; vector-effect: non-scaling-stroke; }
+.prop-curve text { font-size: 11px; fill: var(--muted, #6b7280); }
+.prop-two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.prop-two h4 { margin: 4px 0 6px; }
+.prop-days { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
+.prop-days td, .prop-days th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.prop-copy.warnbox { border-color: rgba(220, 38, 38, .4); }
+.prop-rules { margin: 14px 0; font-size: 13px; }
+.prop-rules summary { cursor: pointer; font-weight: 600; }
+.mine-prop { max-width: 900px; }
+#prop-strip { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 12px; align-items: center; padding: 4px 12px; border-radius: 999px; background: var(--panel, #fff); border: 1px solid var(--line); font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.08); cursor: pointer; }
+#prop-strip i { font-style: normal; display: inline-flex; align-items: center; gap: 5px; }
+#prop-strip u { display: inline-block; width: 40px; height: 5px; border-radius: 3px; background: var(--line); text-decoration: none; overflow: hidden; }
+#prop-strip u s { display: block; height: 100%; background: #15803d; }
+#prop-strip u s.warm { background: #d97706; } #prop-strip u s.hot { background: #dc2626; }

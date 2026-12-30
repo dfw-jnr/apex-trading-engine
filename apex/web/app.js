@@ -1842,7 +1842,9 @@ function replayStep() {
   if (r.cursor >= state.allCandles.length) { pauseReplay(); toast("End of data"); return finishReplay(); }
   const bar = state.allCandles[r.cursor++];
   state.candles.push(bar);
+  const before = account.closed.length;
   account.onBar(bar);
+  const hit = account.closed.slice(before).filter((t) => t.reason === "stop loss" || t.reason === "take profit");
   const shown = aggregate(state.candles.slice(-Math.ceil(state.displayMin / BASE_MIN) - 1), state.displayMin).at(-1);
   showBar(shown);
   renderSignals();
@@ -1851,6 +1853,15 @@ function replayStep() {
   replayTime();
   botOnBarClosed();
   renderBtStats();
+  // A trade hit its stop or target: stop right on that candle, so the result can be looked at.
+  if (hit.length && $("rb-autopause").checked) {
+    pauseReplay();
+    const t = hit.at(-1);
+    const risk = Math.abs(t.entry - (t.stop0 ?? t.stop)) * (t.vol0 ?? t.volume) * (t.usd || 1);
+    const R = risk ? t.pnl / risk : 0;
+    const be = Math.abs(R) < 0.05;
+    toast(`${t.reason === "take profit" ? "TP hit" : be ? "Breakeven stop hit" : "SL hit"}: ${R >= 0 ? "+" : "−"}${Math.abs(R).toFixed(1)}R / ${t.pnl >= 0 ? "+" : "−"}$${Math.abs(t.pnl).toFixed(2)}. Press ▶ or place the next trade.`);
+  }
 }
 
 // Back one candle (only while no trade is open, so a result can't be undone).
@@ -2029,7 +2040,9 @@ function closePanel() {
   document.querySelectorAll(".rail button").forEach((b) => b.classList.remove("on"));
 }
 
+const scrollKeep = { moved: 0 };
 function openPanel(name) {
+  scrollKeep.moved = Date.now(); // a new page may open at its top
   // Clicking the open button again closes its panel, which leaves more room for the charts.
   if (document.querySelector(`.rail button.on[data-open="${name}"]`)) {
     closePanel();
@@ -2050,6 +2063,23 @@ function openPanel(name) {
 }
 
 document.querySelectorAll(".rail button[data-open]").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
+
+// A safety net for every page: a refresh that rebuilds a page shrinks it for a moment, and the browser then
+// drops the scroll position to the top. Without a touch, a wheel, a key or a page change just before, the
+// position comes back. (On the phone Home jumped to the top every 10 seconds.)
+for (const ev of ["touchstart", "touchmove", "wheel", "keydown", "pointerdown"]) addEventListener(ev, () => { scrollKeep.moved = Date.now(); }, { passive: true, capture: true });
+for (const el of [$("home"), $("panel")]) {
+  let last = 0, lastAt = 0;
+  el.addEventListener("scroll", () => {
+    const top = el.scrollTop, now = Date.now(), quiet = now - lastAt > 250; // a fling's glide scrolls every frame
+    lastAt = now;
+    if (top < last - 40 && quiet && now - scrollKeep.moved > 1000) {
+      requestAnimationFrame(() => { if (el.scrollHeight - el.clientHeight >= last) el.scrollTop = last; else last = el.scrollTop; });
+      return;
+    }
+    last = top;
+  }, { passive: true });
+}
 document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("#tf button").forEach((x) => x.classList.toggle("on", x === b));
   state.displayMin = +b.dataset.tf;
@@ -2168,6 +2198,8 @@ $("replay-start").addEventListener("click", startReplay);
 $("rb-play").addEventListener("click", () => (state.replay?.timer ? pauseReplay() : playReplay()));
 $("rb-step").addEventListener("click", () => { pauseReplay(); replayStep(); });
 $("rb-speed").addEventListener("change", () => { if (state.replay?.timer) { pauseReplay(); playReplay(); } });
+$("rb-autopause").checked = localStorage.getItem("apex-bt-autopause") !== "0";
+$("rb-autopause").addEventListener("change", (e) => localStorage.setItem("apex-bt-autopause", e.target.checked ? "1" : "0"));
 $("rb-exit").addEventListener("click", () => exitReplay());
 $("rb-back").addEventListener("click", replayBack);
 $("rb-half").addEventListener("click", btHalf);
@@ -2528,11 +2560,14 @@ function problemChip(s) {
   return `<span class="home-chip wait" title="${escapeHtml(e.where)}: ${escapeHtml(e.text)}">Last problem ${at}: ${escapeHtml(e.text.slice(0, 60))}${e.text.length > 60 ? "…" : ""}</span>`;
 }
 
+// Refreshes update Home in place and keep the scroll position: rebuilding it all every 10 seconds sent
+// the phone back to the top of the page.
 function renderHome() {
   if (!home.data) return;
-  $("home").innerHTML = `<header class="home-head"><h2>Home</h2>${problemChip(home.data.system)}</header>
-    <section id="home-watch" class="home-watch" aria-label="Watchlist"></section>`;
-  renderHomeWatch();
+  const el = $("home"), at = el.scrollTop, head = `<header class="home-head"><h2>Home</h2>${problemChip(home.data.system)}</header>`;
+  if ($("home-watch") && el.querySelector(".home-head")) el.querySelector(".home-head").outerHTML = head;
+  else { el.innerHTML = `${head}<section id="home-watch" class="home-watch" aria-label="Watchlist"></section>`; renderHomeWatch(); }
+  el.scrollTop = at;
 }
 // A box per market, filled green when it's up and red when it's down. Tapping one opens its chart.
 const HOME_GROUPS = ["Stocks", "Crypto", "Commodities", "Indices", "Forex"];
@@ -2553,17 +2588,19 @@ function renderHomeWatch() {
   const rows = home.watch.filter((m) => HOME_GROUPS.includes(m.category));
   const saved = localStorage.getItem("apex-home-group"), group = HOME_GROUPS.includes(saved) ? saved : "All";
   const shown = HOME_GROUPS.flatMap((g) => (group === "All" || group === g ? rows.filter((m) => m.category === g) : []));
+  const scroller = $("home"), kept = scroller.scrollTop, cols = homeColumns(shown.length, box.clientWidth, scroller.clientHeight - 120); // measured before the boxes are replaced
   const at = document.activeElement?.closest?.("#home-watch button"), focus = at && (at.dataset.mkt ? `[data-mkt="${at.dataset.mkt}"]` : `[data-group="${at.dataset.group}"]`);
   const up = rows.filter((m) => m.change_pct > 0).length, down = rows.filter((m) => m.change_pct < 0).length;
   box.innerHTML = `<div class="mkt-head"><h3>Watchlist <small><span class="pos">${up} up</span> · <span class="neg">${down} down</span></small></h3>
     <div class="mkt-groups" role="group" aria-label="Which markets to show">${["All", ...HOME_GROUPS].map((g) => `<button data-group="${g}" class="${g === group ? "on" : ""}" aria-pressed="${g === group}">${g}</button>`).join("")}</div></div>
-    <div class="mkt-grid" style="--cols:${homeColumns(shown.length, box.clientWidth, $("home").clientHeight - 120)}">${shown.map((m) => {
+    <div class="mkt-grid" style="--cols:${cols}">${shown.map((m) => {
       const c = m.change_pct, way = c == null || Math.abs(c) < 0.005 ? "" : c > 0 ? "up" : "down";
       return `<button class="mkt ${way}" data-mkt="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}: open its chart">
         <span class="mkt-top"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}</b>${m.open ? "" : "<small>Closed</small>"}</span><small class="mkt-name">${escapeHtml(m.name)}</small>
         <span class="mkt-move">${c == null ? (m.error ? "No price" : "…") : `${way === "up" ? "▲ +" : way === "down" ? "▼ −" : ""}${Math.abs(c).toFixed(2)}%`}</span>
         ${mktArea(m.spark)}<small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
     }).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
+  scroller.scrollTop = kept;
   if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
 }
 async function loadHomeWatch() {
@@ -2638,7 +2675,7 @@ function renderWatch() {
     return `<button class="watch-row ${m.open ? "" : "shut"} ${m.symbol === state.symbol ? "now" : ""}" data-watch="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}${dot}</b>${spark(m.spark, c >= 0)}
       <span class="watch-price"><b>${m.price == null ? (m.error ? "no price" : "…") : fmt(m.price, decimals(m.price))}</b><small class="${tone(c)}">${c == null ? "" : `${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}%`}</small></span>${sig}</button>`;
   }).join("")}`).join("") : '<p class="muted">No market matches.</p>';
-  if (focus) document.querySelector(`[data-watch="${focus}"]`)?.focus();
+  if (focus) document.querySelector(`[data-watch="${focus}"]`)?.focus({ preventScroll: true });
 }
 setInterval(() => { if (inView("watch-list")) loadWatch(); }, 5000);
 $("watch-list").addEventListener("click", (e) => {
@@ -2701,4 +2738,4 @@ async function replayTrade(symbol, openTime) {
   closePanel();
 }
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261229o").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261230q").catch((e) => console.error("mine.js", e));

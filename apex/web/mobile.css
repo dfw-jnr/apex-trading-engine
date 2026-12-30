@@ -182,7 +182,8 @@
   .prop-curve { --h: 170px; } .prop-two { gap: 28px; }
   .prop-copy input[type=checkbox] { width: 44px; height: 26px; border-radius: 13px; } .panel .prop-copy input[type=checkbox] { min-height: 0; }
   .prop-copy input[type=checkbox]::after { width: 20px; height: 20px; } .prop-copy input[type=checkbox]:checked::after { transform: translateX(18px); }
-  .prop-banner :is(b, span, .primary) { flex: 1 1 100%; } .prop-banner { gap: 6px 12px; } .prop-banner .primary { margin-top: 8px; } #prop-strip { font-size: 12px; padding: 7px 11px; }
+  .prop-banner :is(b, span, .primary) { flex: 1 1 100%; } .prop-banner { gap: 6px 12px; } .prop-banner .primary { margin-top: 8px; } #prop-strip { box-sizing: border-box; width: max-content; max-width: calc(100% - 12px); overflow: hidden; gap: 9px; font-size: 11.5px; padding: 7px 10px; }
+  #prop-strip :is(b, i) { flex: 0 0 auto; } #prop-strip i { gap: 4px; flex-shrink: 1; min-width: 0; } #prop-strip u { flex: 0 1 26px; min-width: 0; } /* the bars give way first: wider than the phone, it pushed the bottom bar off the screen */
 }
 @media (max-width: 700px) { .prop-rulelist .pr { grid-template-columns: 1fr 1fr; } .prop-rulelist .pr > span[data-rule] { grid-column: 1 / -1; } .prop-open table { font-size: 12px; } }
 @media (max-width: 700px) { /* journal month, explain, replay rules */

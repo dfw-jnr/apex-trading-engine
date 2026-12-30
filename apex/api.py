@@ -660,6 +660,54 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     # ------------------------------------------------------------------ always-on bot
 
     live = LiveAccount(Path(settings.data_dir) / "live_account.json", start=True)
+
+    # Guests' own broker accounts (apex.guest_broker): off until the owner allows it.
+    from apex.guest_broker import GuestBrokers, GuestError
+
+    guest_brokers = GuestBrokers(Path(settings.data_dir))
+    app.config["GUEST_BROKERS"] = guest_brokers
+
+    @app.route("/api/my/broker", methods=["GET", "POST"])
+    def my_broker():
+        email = _guest()
+        if not email:
+            return {"error": "Your own broker accounts are in the Account tab."}, 403
+        gid = account_id(email)
+        body = request.get_json(silent=True) or {}
+        try:
+            if request.method == "GET":
+                return guest_brokers.status(gid)
+            act = body.get("action")
+            if act == "link":
+                return guest_brokers.link(gid, email, body.get("server", ""), body.get("login", ""),
+                                          body.get("password", ""), bool(body.get("real_ack")))  # fmt: skip
+            if act == "unlink":
+                return guest_brokers.unlink(gid)
+            if act == "order":
+                return guest_brokers.order(gid, body.get("symbol", ""), body.get("side", ""), body.get("volume"),
+                                           body.get("sl"), body.get("tp"), bool(body.get("confirm")))  # fmt: skip
+            if act == "close":
+                return guest_brokers.close(gid, int(body.get("ticket") or 0))
+            if act == "bot":
+                return guest_brokers.set_bot(gid, body.get("on"), body.get("risk_pct"), body.get("daily_loss_pct"),
+                                             bool(body.get("accept")))  # fmt: skip
+            return {"error": "Unknown action."}, 400
+        except (GuestError, ValueError) as e:
+            return {"error": str(e)}, 400
+
+    @app.route("/api/guest-brokers", methods=["GET", "POST"])
+    def guest_broker_switches():
+        if _guest():
+            return {"error": "Only the owner can do this."}, 403
+        body = request.get_json(silent=True) or {}
+        if request.method == "POST":
+            if body.get("action") == "unlink_all":
+                guest_brokers.unlink_all()
+            else:
+                guest_brokers.set_owner(allow_link=body.get("allow_link"), allow_real=body.get("allow_real"),
+                                        stopped=body.get("stopped"))  # fmt: skip
+        return {**guest_brokers.owner, "guests": guest_brokers.overview()}
+
     app.config["LIVE"] = live
 
     def _owner_only():
@@ -730,6 +778,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             practice.mirror_bot(account, event, t, **kw)
             if owner_bot:  # the owner's bot also trades their connected broker account, when switched on
                 threading.Thread(target=live.on_bot, args=(event, t), kwargs=kw, daemon=True).start()
+                # ...and the guests who let the bot trade their own account (each in its own terminal)
+                threading.Thread(target=guest_brokers.on_bot, args=(event, t), daemon=True).start()
 
         b.trial = owner_bot
         if owner_bot:  # a trade closed (stop loss, take profit...) is worth a private message; the rest isn't
@@ -795,7 +845,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     heartbeat.active = active  # only the active laptop books the offline alert
     app.config["HEARTBEAT"] = heartbeat
 
-    for part in (telegram, status_bot, bots, maps, practice, live):
+    for part in (telegram, status_bot, bots, maps, practice, live, guest_brokers):
         part.active = active
     active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload]
 
@@ -823,6 +873,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         bots.start()
         maps.start()
         practice.start()
+        guest_brokers.start()
 
         watchlist.get()  # Home's boxes are filled right after a start, before anyone opens it
 

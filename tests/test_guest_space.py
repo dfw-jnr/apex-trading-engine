@@ -24,7 +24,8 @@ OWNER_ONLY = [
     ("post", "/api/orders"), ("post", "/api/positions/x/close"), ("get", "/api/prop"), ("post", "/api/prop"),
     ("get", "/api/prop/live"), ("get", "/api/my/guard"), ("post", "/api/my/guard"), ("get", "/api/setups"),
     ("post", "/api/setups"), ("delete", "/api/setups"), ("post", "/api/telegram/test"), ("get", "/api/active"),
-    ("post", "/api/active"), ("post", "/api/maps/now"),
+    ("post", "/api/active"), ("post", "/api/maps/now"), ("get", "/api/alerts"), ("post", "/api/alerts"),
+    ("get", "/api/guest-brokers"), ("post", "/api/guest-brokers"),
 ]  # fmt: skip
 
 

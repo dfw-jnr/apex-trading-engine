@@ -1,8 +1,8 @@
-import { initDrawing } from "/static/draw.js?v=20261230w";
+import { initDrawing } from "/static/draw.js?v=20261231e";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, stamp } from "/static/tz.js?v=20261230w";
-import { smartMoney } from "/static/smc.js?v=20261224b";
+import { sessionLevels, smartMoney } from "/static/smc.js?v=20261231e";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -151,13 +151,14 @@ async function overlaysOnto(g, root, ox, oy, k) {
     const copy = svg.cloneNode(true), from = svg.querySelectorAll("*"), to = copy.querySelectorAll("*");
     from.forEach((el, i) => {
       const cs = getComputedStyle(el);
-      for (const prop of ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline", "display"]) to[i].style.setProperty(prop, cs.getPropertyValue(prop));
+      for (const prop of ["mix-blend-mode", "fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline", "display"]) to[i].style.setProperty(prop, cs.getPropertyValue(prop));
     });
     copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     copy.setAttribute("width", r.width); copy.setAttribute("height", r.height);
     const img = new Image();
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(copy));
-    try { await img.decode(); g.drawImage(img, X(r.left), Y(r.top), r.width * k, r.height * k); } catch { /* skip drawings that can't be copied */ }
+    try { await img.decode(); const mix = getComputedStyle(svg).mixBlendMode; g.globalCompositeOperation = mix === "normal" ? "source-over" : mix; g.drawImage(img, X(r.left), Y(r.top), r.width * k, r.height * k); } catch { /* skip drawings that can't be copied */ }
+    g.globalCompositeOperation = "source-over";
   }
   g.restore();
 }
@@ -471,6 +472,15 @@ const drawing = initDrawing({
   chart, series: candleSeries, wrap: $("panes"), chartEl, bars: displayBars,
   symbol: () => state.symbol, minutes: () => state.displayMin, toast, decimals,
   onAlert: (p) => { const d = decimals(p); addAlert(state.symbol, +p.toFixed(d)); },
+  // Long and short boxes: lots and money at the trade bar's risk % of the practice account.
+  onSize: {
+    pct: () => Math.min(+$("risk").value || 1, 100 * (state.config?.risk?.max_risk_per_trade ?? 0.02)),
+    key(entry, stop) { return state.symbol && !watchOnly.has(state.symbol) ? `${state.symbol}|${entry}|${stop}|${this.pct()}|${Math.round(account.equity() / 50)}` : null; },
+    async ask(entry, stop) {
+      const symbol = state.symbol, z = await api("/api/risk/size", { symbol, equity: account.equity(), entry, stop, risk_pct: this.pct() });
+      return z.too_small || !z.volume ? null : { lots: fmt(z.volume / contractSize(symbol), 2), cash: z.risk_cash };
+    },
+  },
 });
 
 // ------------------------------------------------------------------ indicators (drawn on the chart, worked out in the page)
@@ -493,6 +503,7 @@ const IND = {
   smc_bos: { name: "BOS / CHoCH", group: "Smart money (drawn for you)", color: "#7c9cff", smc: true },
   smc_liq: { name: "Liquidity: EQH/EQL, PDH/PDL, Asia, sweeps", group: "Smart money (drawn for you)", color: "#f5a623", smc: true },
   smc_fvg: { name: "Fair value gaps and IFVGs", group: "Smart money (drawn for you)", color: "#26a69a", smc: true },
+  smc_ses: { name: "Session highs and lows: Asia, London, New York, previous day", group: "Smart money (drawn for you)", color: "#50535e", smc: true },
   smc_ob: { name: "Order blocks", group: "Smart money (drawn for you)", color: "#ab47bc", smc: true },
 };
 // Colours chosen in the Indicators menu (swatches are colour pickers), kept on this device.
@@ -1504,15 +1515,16 @@ function drawPositionLines() {
 }
 
 // Smart-money drawings (smc.js): worked out again only when the candles change, drawn on every frame.
-const SMC_OF = { bos: "smc_bos", liq: "smc_liq", level: "smc_liq", fvg: "smc_fvg", ifvg: "smc_fvg", ob: "smc_ob" };
+const SMC_OF = { ses: "smc_ses", bos: "smc_bos", liq: "smc_liq", level: "smc_liq", fvg: "smc_fvg", ifvg: "smc_fvg", ob: "smc_ob" };
 let smcCache = { key: "", shapes: null };
 let smcFault = null;
 function drawSmartMoney(html, xOf, yOf, W, vb) {
   if (state.replay && !vb.length) return;
-  if (!["smc_bos", "smc_liq", "smc_fvg", "smc_ob"].some((id) => indOn.has(id)) || vb.length < 30) return;
-  const key = `${state.symbol}|${state.displayMin}|${vb.length}|${vb.at(-1).time}|${vb.at(-1).close}`;
+  if (!["smc_bos", "smc_liq", "smc_fvg", "smc_ob", "smc_ses"].some((id) => indOn.has(id)) || vb.length < 30) return;
+  const key = `${state.symbol}|${state.displayMin}|${vb.length}|${vb.at(-1).time}|${vb.at(-1).close}|${indOn.has("smc_ses")}`;
   if (smcCache.key !== key) {
-    try { smcCache = { key, shapes: smartMoney(vb) }; } catch (e) { console.warn("smart-money drawings", e); smcCache = { key, shapes: null }; }
+    try { smcCache = { key, shapes: smartMoney(vb) };
+      if (indOn.has("smc_ses") && smcCache.shapes && state.displayMin <= 60) smcCache.shapes.lines.push(...sessionLevels(vb)); } catch (e) { console.warn("smart-money drawings", e); smcCache = { key, shapes: null }; }
   }
   const s = smcCache.shapes;
   if (!s) return;

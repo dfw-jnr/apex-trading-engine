@@ -29,6 +29,7 @@ from apex.mytrades import (
     guard_check,
     summary,
     trades_from_deals,
+    turned,
     weekly_report,
 )
 from apex.news import GUARD as NEWS
@@ -89,6 +90,25 @@ def register(
         listed = [{**t, "key": key_of(t), "note": notes.get(key_of(t))} for t in rows[-300:]][::-1]
         return {"who": who, "days": days, "summary": summary(rows), "trades": listed,
                 "accounts": sorted({t.get("account") for t in rows if t.get("account")})}  # fmt: skip
+
+    @app.get("/api/my/turned")
+    def my_turned():
+        """Losing trades that were winning first. Apart from the results, because it needs price history."""
+        if no := owner_only():
+            return no
+        who, days = request.args.get("who", "you"), int(request.args.get("days", 90) or 0)
+
+        def candles(symbol: str) -> pd.DataFrame:
+            try:
+                return fetch(symbol)[0]
+            except Exception:  # noqa: BLE001 - the account's own name for it (XAUUSDm)
+                return fetch(symbol.rstrip("m"))[0]
+
+        try:
+            rows = [t for t in trades_for(who) if t["close"] >= since(days)]
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"Couldn't read the account's history: {e}"}, 503
+        return turned(rows[-300:], candles)
 
     @app.post("/api/my/note")
     def my_note():

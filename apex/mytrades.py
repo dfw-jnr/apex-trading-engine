@@ -68,6 +68,94 @@ def _group(trades: list[dict], key) -> list[dict]:
     return rows
 
 
+HOLDS = (
+    (15, "Under 15 min"),
+    (60, "15 to 60 min"),
+    (240, "1 to 4 hours"),
+    (1440, "4 to 24 hours"),
+    (float("inf"), "Over a day"),
+)
+SESSIONS = ((7, "Asia"), (13, "London"), (21, "New York"), (24, "Late evening"))  # until this GMT hour
+
+
+def _band(value: float, bands: tuple) -> str:
+    return next(name for top, name in bands if value < top)
+
+
+def habits(trades: list[dict]) -> dict:
+    """The same trades split by how you trade: the session, how long you hold, which trade of the day it
+    was and what came just before it. The groups keep their natural order."""
+    placed = sorted((t for t in trades if t.get("open")), key=lambda t: t["open"])
+    ended = sorted(placed, key=lambda t: t["close"])
+    before, number, today, n, i, last = {}, {}, None, 0, 0, None
+    for t in placed:
+        day = t["open"] // 86400
+        n = n + 1 if day == today else 1
+        today = day
+        while i < len(ended) and ended[i]["close"] <= t["open"]:  # the newest trade that had closed by then
+            last, i = ended[i], i + 1
+        number[id(t)] = min(n, 4)
+        if last is None or last["close"] // 86400 != day:
+            before[id(t)] = "First of the day"
+        elif last["pnl"] >= 0:
+            before[id(t)] = "After a win"
+        else:
+            quick = t["open"] - last["close"] < 15 * 60
+            before[id(t)] = "Within 15 min of a loss" if quick else "Later after a loss"
+
+    def split(key, order) -> list[dict]:
+        return sorted(_group(placed, key), key=lambda g: order.index(g["key"]))
+
+    return {
+        "session": split(lambda t: _band(time.gmtime(t["open"]).tm_hour, SESSIONS), [x[1] for x in SESSIONS]),
+        "hold": split(lambda t: _band((t["close"] - t["open"]) / 60, HOLDS), [x[1] for x in HOLDS]),
+        "before": split(lambda t: before[id(t)],
+                        ["First of the day", "After a win", "Within 15 min of a loss", "Later after a loss"]),
+        "number": [{**g, "key": ("1st", "2nd", "3rd", "4th and later")[g["key"] - 1]}
+                   for g in sorted(_group(placed, lambda t: number[id(t)]), key=lambda g: g["key"])],
+    }  # fmt: skip
+
+
+def turned(trades: list[dict], candles) -> dict:
+    """Losing trades that were winning first: at some point ahead by at least what they lost in the end.
+    `candles(symbol)` gives a market's price history; trades older than it can't be looked at."""
+    seen, cost, frames = [], 0.0, {}
+    for t in trades:
+        if t["pnl"] >= 0 or not t.get("open") or not t.get("entry") or not t.get("exit"):
+            continue
+        symbol = t["symbol"]
+        if symbol not in frames:
+            try:
+                frames[symbol] = candles(symbol)
+            except Exception:  # noqa: BLE001 - no prices for this market: its trades are left out
+                frames[symbol] = None
+        df = frames[symbol]
+        if df is None or df.empty or df.index[0].timestamp() > t["open"]:
+            continue
+        # Only whole candles after the one it opened in: that one's high may have come before the entry.
+        while_open = df[(df.index.map(lambda x: x.timestamp()) > t["open"])
+                        & (df.index.map(lambda x: x.timestamp()) < t["close"])].iloc[:-1]  # fmt: skip
+        up = t["side"] == "BUY"
+        lost = (t["entry"] - t["exit"]) * (1 if up else -1)
+        if lost <= 0:  # the price was on its side; only costs made it a loss
+            continue
+        ahead = 0.0
+        if len(while_open):
+            ahead = (
+                float(while_open["high"].max()) - t["entry"]
+                if up
+                else t["entry"] - float(while_open["low"].min())
+            )
+        seen.append(ahead >= lost)
+        cost += -t["pnl"] if ahead >= lost else 0.0
+    return {
+        "losers": sum(t["pnl"] < 0 for t in trades),
+        "seen": len(seen),
+        "turned": sum(seen),
+        "cost": round(cost, 2),
+    }
+
+
 def summary(trades: list[dict]) -> dict:
     """The numbers that say how the trading went, and where it leaks."""
     pnl = [t["pnl"] for t in trades]
@@ -93,6 +181,17 @@ def summary(trades: list[dict]) -> dict:
     after_loss = [trades[i]["pnl"] for i in range(1, len(trades)) if trades[i - 1]["pnl"] < 0
                   and trades[i]["open"] - trades[i - 1]["close"] < 15 * 60]  # fmt: skip
     leaks = []
+    named = {
+        "session": "Trades opened in the {} session",
+        "hold": "Trades held {}",
+        "number": "Your {} trade of the day",
+    }
+    split = habits(trades)
+    worst = [(g["result"], k, g) for k in named for g in split[k] if g["trades"] >= 5 and g["result"] < 0]
+    if worst and len(split[min(worst, key=lambda w: w[0])[1]]) > 1:
+        _, k, g = min(worst, key=lambda w: w[0])
+        name = g["key"] if k == "session" else g["key"][0].lower() + g["key"][1:]
+        leaks.append(f"{named[k].format(name)} cost {-g['result']:.2f} over {g['trades']} trades.")
     if by_symbol and by_symbol[0]["result"] < 0:
         leaks.append(f"{by_symbol[0]['key']} cost the most: {-by_symbol[0]['result']:.2f} lost over "
                      f"{by_symbol[0]['trades']} trades.")  # fmt: skip
@@ -120,7 +219,8 @@ def summary(trades: list[dict]) -> dict:
         "worst_drop": round(drop, 2), "worst_losing_streak": worst_streak,
         "best_market": best["key"] if best else None,
         "by_symbol": by_symbol[::-1], "by_hour": by_hour, "by_day": by_day, "by_side": by_side,
-        "leaks": leaks, "curve": curve[-400:],
+        "leaks": leaks, "curve": curve[-400:], "habits": split,
+        "closes": [[t["close"], t["pnl"]] for t in trades[-5000:]],
     }  # fmt: skip
 
 

@@ -54,6 +54,46 @@ def test_deals_become_trades_split_by_who_placed_them():
     assert s["trades"] == 2 and s["win_rate_pct"] == 50 and s["result"] == 5.0 and s["profit_factor"] == 2.0
 
 
+def trade(o, c, pnl, side="BUY", entry=100.0, exit=99.0, symbol="XAUUSD"):
+    return {"open": T0 + o, "close": T0 + c, "pnl": pnl, "side": side, "entry": entry, "exit": exit, "symbol": symbol}  # fmt: skip
+
+
+def test_habits_split_trades_by_session_hold_and_what_came_before():
+    rows = [
+        trade(3600, 7200, -5.0),  # Asia, first of the day
+        trade(7500, 7800, -4.0),  # 5 minutes after that loss
+        trade(9 * 3600, 15 * 3600, 6.0),  # London, later after a loss, held 6 hours
+        trade(16 * 3600, 16 * 3600 + 60, 1.0),  # New York, after a win
+        trade(DAY + 60, DAY + 120, 2.0),  # a new day starts again
+    ]
+    h = mytrades.habits(rows)
+    assert [(g["key"], g["result"]) for g in h["session"]] == [
+        ("Asia", -7.0),
+        ("London", 6.0),
+        ("New York", 1.0),
+    ]
+    assert {g["key"]: g["trades"] for g in h["before"]} == {
+        "First of the day": 2, "Within 15 min of a loss": 1, "Later after a loss": 1, "After a win": 1}  # fmt: skip
+    assert {g["key"]: g["trades"] for g in h["number"]} == {"1st": 2, "2nd": 1, "3rd": 1, "4th and later": 1}
+    assert h["hold"][0]["key"] == "Under 15 min" and h["hold"][-1]["key"] == "4 to 24 hours"
+    assert mytrades.habits([]) == {"session": [], "hold": [], "before": [], "number": []}
+
+
+def test_losers_that_were_winning_first():
+    idx = pd.date_range(pd.Timestamp(T0, unit="s", tz="UTC"), periods=12, freq="5min")
+    df = pd.DataFrame({"high": 100.2, "low": 99.8}, index=idx)
+    df.loc[idx[3], "high"] = 101.5
+    rows = [
+        trade(60, 3000, -10.0),  # was 1.5 up, lost 1
+        trade(1500, 3000, -7.0),  # opened after the high: never ahead
+        trade(60, 3000, -3.0, side="SELL", exit=101.0),  # only 0.2 ahead
+        trade(-9000, 3000, -2.0),  # older than the prices: left out
+        trade(60, 3000, 8.0, exit=101.0),
+    ]
+    assert mytrades.turned(rows, lambda s: df) == {"losers": 4, "seen": 3, "turned": 1, "cost": 10.0}
+    assert mytrades.turned(rows, lambda s: 1 / 0)["seen"] == 0
+
+
 def test_guardrails_warn_and_never_act():
     trades = [{"by": "you", "close": T0 + 100 * i, "pnl": -10.0} for i in range(1, 4)]
     w = mytrades.guard_check(
@@ -107,6 +147,7 @@ def test_endpoints_work_without_a_broker(tmp_path):
     assert c.get("/api/my/results?who=bot").status_code == 200
     r = c.get("/api/my/results?who=you").get_json()
     assert r["summary"]["trades"] == 0
+    assert c.get("/api/my/turned?who=bot").get_json()["turned"] == 0
     assert c.post("/api/my/guard", json={"daily_loss": 50, "max_trades": "x"}).status_code == 400
     assert c.post("/api/my/guard", json={"daily_loss": 50}).get_json()["rules"]["daily_loss"] == 50
     assert (

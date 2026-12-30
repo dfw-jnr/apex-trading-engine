@@ -185,3 +185,9 @@
   .prop-banner :is(b, span, .primary) { flex: 1 1 100%; } .prop-banner { gap: 6px 12px; } .prop-banner .primary { margin-top: 8px; } #prop-strip { font-size: 12px; padding: 7px 11px; }
 }
 @media (max-width: 700px) { .prop-rulelist .pr { grid-template-columns: 1fr 1fr; } .prop-rulelist .pr > span[data-rule] { grid-column: 1 / -1; } .prop-open table { font-size: 12px; } }
+@media (max-width: 700px) { /* journal month, explain, replay rules */
+  .mc-grid { gap: 3px; } .mc-grid :is(span, button) { min-height: 50px; padding: 4px 3px 4px 5px; border-radius: 6px; } .mc-grid button b { font-size: 12.5px; letter-spacing: -.03em; } .mc-grid button i { display: none; }
+  .mine-cal header { flex-wrap: wrap; } .mine .mine-cal h3 { flex: 1; } .mine-cal header p { flex: 1 0 100%; margin: 4px 0 0; } .mine-cal header button { width: 44px; height: 40px; } .mine-cal header p { order: 3; }
+  .tradebar .risk .explain-btn { min-width: 30px; width: 30px; min-height: 30px; height: 30px; margin-left: 2px; }
+  .explain-box { bottom: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 90px); z-index: 90; } .rb-rules { gap: 4px 12px; padding-bottom: 6px; font-size: 12.5px; }
+}

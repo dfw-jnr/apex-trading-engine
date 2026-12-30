@@ -484,6 +484,7 @@ class PropWatch:
             phases = s.get("phases") or [s["rule"]["target_pct"]]
             return {**base, "connected": True, "tz": s.get("tz", RESET_TZ), "login": info.get("login"), "server": info.get("server"),
                     "company": info.get("company"), "demo": demo, "open": len(positions), **st,
+                    "preset": s.get("preset"), "presets": {k: v["name"] for k, v in CHALLENGES.items()},
                     "phase": s.get("phase", 1), "phases": phases, "funded": s.get("phase", 1) > len(phases),
                     "try": s.get("try", 1), "tries": s.get("tries", []), "result": s.get("result"),
                     "why": s.get("why"), "safety_pct": s.get("safety_pct", GUARD_PCT),
@@ -540,6 +541,36 @@ class PropWatch:
     def new_try(self, start_balance: float | None = None) -> None:
         with self._lock:
             self._restart(start_balance, phase=1, try_=self.state.get("try", 1) + 1)
+
+    def change_firm(self, preset: str) -> None:
+        """The same demo under another firm's rules, from phase 1. Its size, safety stop, enforcing and copying
+        stay. A try that was already being traded is kept in the list as stopped."""
+        if preset not in CHALLENGES:
+            raise ValueError(f"Unknown challenge rules {preset!r}: pick one from the list.")
+        with self._lock:
+            s = self.state
+            if not s.get("rule"):
+                raise RuntimeError("Link the challenge account first.")
+            m = self._terminal()
+            info = m.account_info()
+            if info is None:
+                raise RuntimeError("Sign in to the demo account in its MetaTrader window first.")
+            if m.positions_get():
+                raise RuntimeError(
+                    "Close the demo's open trades first: a firm's rules can't change mid-trade."
+                )
+            try_, now, base = s.get("try", 1), time.time(), float(info.balance)
+            traded = bool(s.get("days")) or abs(base - float(s.get("base", base))) >= 0.01
+            if traded and not s.get("result"):
+                s.setdefault("tries", []).append({"try": try_, "phase": s.get("phase", 1), "result": "stopped",
+                                                  "why": "Changed to another firm", "start": s.get("started"), "end": now,
+                                                  "profit": round(base - float(s.get("base", base)), 2),
+                                                  "preset": s.get("preset"), "phases": len(s.get("phases") or [1]),
+                                                  "all_passed": False})  # fmt: skip
+            rule = dict(CHALLENGES[preset])
+            s.update({"preset": preset, "rule": rule, "tz": rule.get("tz") or RESET_TZ,
+                      "phases": PHASES.get(preset, [rule["target_pct"]])})  # fmt: skip
+            self._restart(base, phase=1, try_=try_ + 1 if traded or s.get("result") else try_)
 
     def _restart(self, start_balance: float | None, phase: int, try_: int) -> None:
         """A new phase or try: the challenge keeps its size; profit and loss count from the demo's balance now

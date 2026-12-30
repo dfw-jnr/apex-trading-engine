@@ -392,6 +392,9 @@ def register(
             if b.get("action") == "new_try":
                 prop.new_try(b.get("start_balance"))
                 return prop.status()
+            if b.get("action") == "change_firm":
+                prop.change_firm(str(b.get("preset") or ""))
+                return prop.status()
             if b.get("action") == "settings":
                 prop.settings(b.get("safety_pct"), b.get("enforce"))
                 return prop.status()

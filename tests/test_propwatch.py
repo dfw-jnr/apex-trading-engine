@@ -332,3 +332,14 @@ def test_an_open_loss_carries_into_the_new_day(tmp_path):
     w.tick(now=T0)
     s = w.status(now=T0 + DAY)
     assert s["daily"]["used"] == 3_000  # the new day counts from the balance, so the open loss still counts
+
+
+def test_live_view_with_the_bot_account_linked(tmp_path):
+    fake = Broker()
+    fake.pos = (NS(ticket=9, symbol="XAUUSD", type=0, volume=0.3, price_open=3000.0, price_current=2990.0,
+                   sl=2980.0, tp=3050.0, profit=-300.0, swap=0.0),)  # fmt: skip
+    live, w, a = linked(tmp_path, fake)
+    fake.equity = 99_700.0
+    v = w.live_view(now=T0)
+    assert v["connected"] and v["open_pnl"] == -300 and v["positions"][0]["side"] == "BUY"
+    assert v["daily"]["used"] == 300 and v["room"] == 4_700

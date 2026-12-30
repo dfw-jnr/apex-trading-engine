@@ -384,7 +384,7 @@ def register(
 
     @app.get("/api/prop/live")
     def prop_live():
-        return prop.live()
+        return prop.live_view()
 
     def prop_tick() -> None:
         if prop.state.get("rule"):

@@ -151,6 +151,13 @@ def next_reset(now: float, tz: str = RESET_TZ) -> float:
     return (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
+def as_dict(info) -> dict:
+    """A MetaTrader record (or a test double) as a dict."""
+    if hasattr(info, "_asdict"):
+        return info._asdict()
+    return dict(info) if isinstance(info, dict) else dict(vars(info))
+
+
 def open_trades(positions) -> list[dict]:
     """The open trades for the page."""
     out = []
@@ -443,7 +450,7 @@ class PropWatch:
                 info = mt5.account_info()
                 if info is None:
                     raise RuntimeError("Signed out: sign in to the demo account in its MetaTrader window.")
-                info = info._asdict() if hasattr(info, "_asdict") else dict(info)
+                info = as_dict(info)
                 positions = mt5.positions_get() or ()
             except Exception as e:  # noqa: BLE001
                 self._mt5 = None
@@ -580,7 +587,7 @@ class PropWatch:
                 info = mt5.account_info()
                 if info is None:
                     return
-                info = info._asdict() if hasattr(info, "_asdict") else dict(info)
+                info = as_dict(info)
                 positions = mt5.positions_get() or ()
             except Exception:  # noqa: BLE001
                 self._mt5 = None
@@ -593,7 +600,7 @@ class PropWatch:
             if s.get("day") != day or s.get("result") != result:
                 self.save()
 
-    def live(self, now: float | None = None) -> dict:
+    def live_view(self, now: float | None = None) -> dict:
         """The light answer for the page every 2 seconds while it's open: the numbers that move."""
         now = now or time.time()
         with self._lock:

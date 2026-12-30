@@ -32,6 +32,7 @@ const I = {
   magnet: '<path d="M5 3v7a5 5 0 0 0 10 0V3"/><path d="M5 6h3M12 6h3"/>',
   lock: '<rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6a3 3 0 0 1 6 0v3"/>',
   eye: '<path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"/><circle cx="10" cy="10" r="2.3"/>',
+  copy: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 4.5V4a1.5 1.5 0 0 0-1.5-1.5H4.5A1.5 1.5 0 0 0 3 4v7a1.5 1.5 0 0 0 1.5 1.5H5"/>',
   undo: '<path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 0 1 0 10h-2"/>',
   trash: '<path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/>',
 };
@@ -42,7 +43,7 @@ const NAMES = {
   long: "Long position", short: "Short position", range: "Price and time", prange: "Price range", drange: "Time range", vwap: "Anchored VWAP", alert: "Price alert",
 };
 const HOW = {
-  trend: "drag between two points", arrow: "drag; it points where you let go", ray: "drag; it carries on to the right", extended: "drag; it runs both ways",
+  trend: "drag between two points; hold Shift to keep it level", arrow: "drag; it points where you let go", ray: "drag; it carries on to the right", extended: "drag; it runs both ways",
   hline: "tap a price", hray: "tap a price; it runs to the right", vline: "tap a time", channel: "drag the first line, then move and tap to set the width",
   fib: "drag from a swing low to high (or high to low)", rect: "drag across a zone", ellipse: "drag across an area",
   brush: "draw freely", text: "tap where the note goes", arrowup: "tap a candle", arrowdown: "tap a candle",
@@ -176,7 +177,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       : (/range$/.test(d.type) ? "" : COLORS.map((c) => `<button data-color="${c}" style="background:${c}" class="${(d.color || COLORS[0]) === c ? "on" : ""}" aria-label="Color"></button>`).join(""))
         + (lined ? `<span class="seg">${[1, 2, 3].map((n) => `<button data-do="w${n}" class="ln${(d.w || 1.5) === [1, 1.5, 3][n - 1] ? " on" : ""}" title="${["Thin", "Normal", "Thick"][n - 1]} line"><i style="height:${n}px"></i></button>`).join("")}<button data-do="dash" class="ln${d.dash ? " on" : ""}" title="Dashed line"><i class="dash"></i></button></span>` : "")
         + (d.type === "text" ? txt("edit", "Edit", "Change the note") : ""))
-      + txt("copy", "Copy", "Make another one like it") + txt("del", "Delete", "Delete this drawing");
+      + `<span class="seg">${[["copy", "Copy", I.copy], ["del", "Delete", I.trash]].map(([k, name, icon]) => `<button data-do="${k}" class="ln" title="${name}" aria-label="${name}"><svg viewBox="0 0 20 20">${icon}</svg></button>`).join("")}</span>`;
     if (html !== styleBar.shown) { styleBar.innerHTML = html; styleBar.shown = html; } // not under a finger four times a second
     styleBar.classList.remove("hidden");
   }
@@ -187,7 +188,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const d = selected, k = b.dataset.do;
     if (b.dataset.color) { d.color = b.dataset.color; opts.color = d.color; saveOpts(); } // the next drawing starts in the same colour
     else if (k === "del") { drawings = drawings.filter((x) => x !== d); selected = null; }
-    else if (k === "edit") { const t = prompt("Note text", d.text); if (t) d.text = t.slice(0, 120); }
+    else if (k === "edit") { history.pop(); editNote(d); return; }
     else if (k === "pin") d.pin = !d.pin;
     else if (k === "dash") d.dash = !d.dash;
     else if (/^w\d/.test(k)) d.w = [1, 1.5, 3][+k[1] - 1];
@@ -271,14 +272,16 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     t.textContent = text;
     return t;
   };
+  const fmtSize = (v, p) => { const n = decimals(p); return Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: n, maximumFractionDigits: n }); };
   // A small tag with one or two lines of text, kept inside the chart.
   const pen = document.createElement("canvas").getContext("2d");
-  const pill = (x, y, lines, cls, parent, W, H) => {
+  const pill = (x, y, lines, cls, parent, W, H, color) => {
     pen.font = `600 11px ${getComputedStyle(chartEl).fontFamily}`;
     const w = Math.max(...lines.map((t) => pen.measureText(t).width)) + 16, h = 6 + 14 * lines.length;
     x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(h / 2 + 2, Math.min(H - h / 2 - 2, y));
     const p = el("g", { class: `pill ${cls}` }, parent);
-    el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 5 }, p);
+    el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 5, style: color && color !== INK ? `fill:${color}` : null }, p);
+    if (color && color !== INK) p.classList.add("tinted");
     lines.forEach((t, i) => { el("text", { x, y: y - h / 2 + 14 + i * 14, "text-anchor": "middle" }, p).textContent = t; });
   };
   const arrow = (x1, y1, x2, y2, cls, parent, s = 6) => {
@@ -348,23 +351,28 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (d.type === "trend" || d.type === "arrow" || d.type === "ray" || d.type === "extended") {
       const p = two(); if (!p) return;
       const [x1, y1, x2, y2] = p;
-      if (d.type === "arrow") { el("line", { x1, y1, x2, y2, class: "hit" }, g); arrow(x1, y1, x2, y2, "stroke", g, 10); }
+      if (d.type === "arrow") { el("line", { x1, y1, x2, y2, class: "hit" }, g); 
+        const q = Math.atan2(y2 - y1, x2 - x1), s = 9 + 2 * (d.w || 1.5), at = (o, k = s) => `${x2 - k * Math.cos(q + o)},${y2 - k * Math.sin(q + o)}`;
+        const [ex, ey] = at(0, s * 0.8).split(",");
+        el("line", { x1, y1, x2: ex, y2: ey, class: "stroke" }, g);
+        el("path", { d: `M${x2},${y2}L${at(0.42)}L${at(0, s * 0.78)}L${at(-0.42)}Z`, class: "arrowfill hit-fill" }, g);
+      }
       else line(...(d.type === "trend" ? p : stretch(x1, y1, x2, y2, d.type === "extended", W, H)));
       handles.push(["a", x1, y1], ["b", x2, y2]);
       if (isSel && d.type === "trend") {
         const diff = d.b.p - d.a.p;
-        label((x1 + x2) / 2, (y1 + y2) / 2 - 8, `${diff >= 0 ? "+" : ""}${fmtP(diff)} (${((diff / d.a.p) * 100).toFixed(2)}%)`, "", "middle", g, c);
+        pill((x1 + x2) / 2, Math.min(y1, y2) - 18, [`${diff >= 0 ? "+" : "−"}${fmtSize(diff, d.a.p)} (${((Math.abs(diff) / d.a.p) * 100).toFixed(2)}%) · ${Math.abs(Math.round((d.b.t - d.a.t) / step()))} candles`], "", g, W, H, c);
       }
     } else if (d.type === "hline" || d.type === "hray") {
       const y = yOf(d.a.p); if (y == null) return;
       const x0 = d.type === "hray" ? timeToX(d.a.t) : 0; if (x0 == null) return;
       line(x0, y, W, y);
-      label(W - 6, y - 4, fmtP(d.a.p), "", "end", g, c);
+      pill(W, y, [fmtP(d.a.p)], "", g, W, H, c);
       handles.push(["a", d.type === "hray" ? x0 : W / 2, y]);
     } else if (d.type === "vline") {
       const x = timeToX(d.a.t); if (x == null) return;
       line(x, 0, x, H);
-      label(x + 4, 14, stamp(d.a.t), "", "start", g, c);
+      pill(x, H - 14, [stamp(d.a.t)], "", g, W, H, c);
       handles.push(["a", x, H / 2]);
     } else if (d.type === "channel") {
       const p = two(); if (!p) return;
@@ -380,15 +388,16 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const p = two(); if (!p) return;
       const [x1, y1, x2, y2] = p;
       const L = Math.min(x1, x2), R = Math.max(x1, x2, L + 40);
+      const roomy = L > 110; // no space on the left: the figures go inside
       const levels = FIB.map((f) => [f, d.b.p - (d.b.p - d.a.p) * f]);
       for (let i = 0; i < levels.length - 1; i++) {
         const ya = yOf(levels[i][1]), yb = yOf(levels[i + 1][1]);
-        if (ya != null && yb != null) fill("rect", { x: L, y: Math.min(ya, yb), width: R - L, height: Math.abs(yb - ya), class: `fibband b${i % 3}` });
+        if (ya != null && yb != null) fill("rect", { x: L, y: Math.min(ya, yb), width: R - L, height: Math.abs(yb - ya), class: `fibband ${FIB[i] === 0.5 ? "key" : FIB[i] >= 1 ? "beyond" : ""}` });
       }
       for (const [f, price] of levels) {
         const y = yOf(price); if (y == null) continue;
-        el("line", { x1: L, y1: y, x2: R, y2: y, class: `stroke fibline${f === 0.5 || f === 0.618 ? " key" : ""}` }, g);
-        label(L - 4, y + 3, `${f} (${fmtP(price)})`, "fib", "end", g, c);
+        el("line", { x1: L, y1: y, x2: R, y2: y, class: `stroke fibline${f === 0.5 || f === 0.618 ? " key" : f > 1 ? " beyond" : ""}` }, g);
+        label(roomy ? L - 6 : L + 4, roomy ? y + 4 : y - 4, `${f} · ${fmtP(price)}`, `fib${f === 0.5 || f === 0.618 ? " key" : ""}`, roomy ? "end" : "start", g, c);
       }
       el("line", { x1, y1, x2, y2, class: "stroke mid" }, g);
       el("rect", { x: L, y: Math.min(y1, y2), width: R - L, height: Math.abs(y2 - y1), class: "hit-fill invisible" }, g);
@@ -400,6 +409,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
         : ["ellipse", { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, rx: Math.abs(x2 - x1) / 2, ry: Math.abs(y2 - y1) / 2 }];
       fill(name, { ...at, class: "fillc" });
       el(name, { ...at, class: "stroke invisible hit-fill" }, g);
+      if (isSel) pill((x1 + x2) / 2, Math.min(y1, y2) - 14, [`${fmtP(Math.min(d.a.p, d.b.p))} to ${fmtP(Math.max(d.a.p, d.b.p))} · ${((Math.abs(d.b.p - d.a.p) / d.a.p) * 100).toFixed(2)}%`], "", g, W, H, c);
       handles.push(["a", x1, y1], ["b", x2, y2]);
     } else if (d.type === "brush") {
       const pts = (d.points || []).map((q) => P(q)).filter(([x, y]) => x != null && y != null);
@@ -459,7 +469,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       if (pts.length < 2) return;
       const dpath = `M${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L")}`;
       el("path", { d: dpath, class: "hit" }, g); el("path", { d: dpath, class: "stroke" }, g);
-      label(Math.min(W - 6, pts.at(-1)[0]), pts.at(-1)[1] - 6, "VWAP", "", "end", g, c);
+      pill(pts.at(-1)[0] + 48, pts.at(-1)[1], [`VWAP ${fmtP(vwap(d).at(-1)[1])}`], "", g, W, H, c);
       const x = timeToX(d.a.t), y = yOf(vwap(d)[0][1]);
       if (x != null && y != null) handles.push(["a", x, y]);
     } else if (d.type === "text") {
@@ -476,7 +486,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       handles.push(["a", x, y]);
     }
     if (isSel && !opts.lock) for (const [k, x, y, sq] of handles) {
-      const h = sq ? el("rect", { x: x - 5, y: y - 5, width: 10, height: 10, rx: 2.5, class: "handle" }, g) : el("circle", { cx: x, cy: y, r: 5.5, class: "handle" }, g);
+      const h = d.type === "arrow" && k === "b" ? el("circle", { cx: x, cy: y, r: 11, class: "handle ring" }, g) : sq ? el("rect", { x: x - 5, y: y - 5, width: 10, height: 10, rx: 2.5, class: "handle" }, g) : el("circle", { cx: x, cy: y, r: 5.5, class: "handle" }, g);
       const grab = el("circle", { cx: x, cy: y, r: 14, class: "grab" }, g); // room for a finger
       h.dataset.key = grab.dataset.key = k;
     }
@@ -538,6 +548,22 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     setTool("cursor");
   };
 
+  // Notes are typed right on the chart: Enter or a tap elsewhere keeps them, Escape drops them.
+  function writeNote(x, y, text, color, done) {
+    const box = Object.assign(document.createElement("input"), { className: "draw-note", value: text, maxLength: 120, placeholder: "Type a note", enterKeyHint: "done" });
+    box.style.cssText = `left:${Math.max(4, Math.min(x, chartEl.clientWidth - 236))}px;top:${Math.max(4, y - 20)}px;color:${color || COLORS[0]}`;
+    chartEl.appendChild(box);
+    let open = true;
+    const close = (keep) => { if (!open) return; open = false; const t = box.value.trim(); box.remove(); if (keep && t) done(t); };
+    box.addEventListener("blur", () => close(true));
+    box.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") close(true); else if (e.key === "Escape") close(false); });
+    for (const k of ["pointerdown", "mousedown", "touchstart", "click"]) box.addEventListener(k, (e) => e.stopPropagation());
+    box.focus(); box.select();
+  }
+  const editNote = (d) => writeNote(timeToX(d.a.t), yOf(d.a.p), d.text, d.color, (t) => { if (t !== d.text) { remember(); d.text = t; save(); render(); } });
+  // Shift keeps a line level.
+  const LEVEL = new Set(["trend", "arrow", "ray", "extended"]);
+  const level = (e, d, pt, from) => (e.shiftKey && LEVEL.has(d.type) ? { ...pt, p: from.p } : pt);
   capture.addEventListener("pointerdown", (e) => {
     const pt = pointAt(e);
     if (!pt) return;
@@ -546,15 +572,15 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (ONE_POINT.has(tool)) {
       const base = newDrawing(pt);
       if (tool === "text") {
-        const text = prompt("Note text");
-        if (text) finish({ ...base, text: text.slice(0, 120) });
-        else setTool("cursor");
+        e.preventDefault(); // keep the focus for the typing box
+        setTool("cursor");
+        writeNote(pt.x, pt.y, "", base.color, (text) => finish({ ...base, text }));
         return;
       }
       finish(base);
       return;
     }
-    if (draft) { updateDraft(draft, pt); finish(draft); return; } // second tap of a tap-tap drawing
+    if (draft) { updateDraft(draft, level(e, draft, pt, draft.a)); finish(draft); return; } // second tap of a tap-tap drawing
     draft = newDrawing(pt);
     draft.start = pt;
     render();
@@ -564,7 +590,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const pt = pointAt(e, opts.magnet && draft.type !== "brush");
     if (!pt) return;
     if (draft.type === "brush" && !e.buttons) return;
-    updateDraft(draft, pt);
+    updateDraft(draft, level(e, draft, pt, draft.a));
     render();
   });
   capture.addEventListener("pointerup", (e) => {
@@ -573,7 +599,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (draft.type === "brush") { finish(draft); return; }
     if (draft.stage === 2) return; // the channel's width is set with the next tap
     const moved = Math.hypot(pt.x - draft.start.x, pt.y - draft.start.y) > 6;
-    if (moved) updateDraft(draft, pt);
+    if (moved) updateDraft(draft, level(e, draft, pt, draft.a));
     if (moved || isPos(draft)) finish(draft); // a drag; otherwise wait for a second tap
   });
 
@@ -592,7 +618,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   svg.addEventListener("dblclick", (e) => {
     const g = e.target.closest(".dg");
     const d = g && drawings[+g.dataset.idx];
-    if (d?.type === "text") { const t = prompt("Note text", d.text); if (t) { remember(); d.text = t.slice(0, 120); save(); render(); } }
+    if (d?.type === "text") editNote(d);
   });
   document.addEventListener("pointermove", (e) => {
     if (!drag) return;
@@ -608,7 +634,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (drag.key === "c") updateDraft({ ...d, stage: 2, get c() { return d.c; }, set c(v) { d.c = v; } }, pt);
     else if (drag.key === "a" && isPos(d)) {
       d.a = { t: Math.min(pt.t, d.b.t - 2 * step()), p: beyond(beyond(pt.p, d.b.p, dir), d.tp, -dir) };
-    } else if (drag.key === "a" || drag.key === "b") d[drag.key] = { t: pt.t, p: pt.p };
+    } else if (drag.key === "a" || drag.key === "b") d[drag.key] = { t: pt.t, p: level(e, d, pt, d[drag.key === "a" ? "b" : "a"] || pt).p };
     else if (drag.last) {
       const dp = pt.p - drag.last.p, dt = pt.t - drag.last.t;
       for (const k of ["a", "b"]) if (d[k]) d[k] = { t: d[k].t + dt, p: d[k].p + dp };

@@ -1,5 +1,5 @@
-import { initDrawing } from "/static/draw.js";
-import { initPicker, marketIcon } from "/static/market.js";
+import { initDrawing } from "/static/draw.js?v=20261230v";
+import { initPicker, marketIcon } from "/static/market.js?v=20261230v";
 import { initPanes } from "/static/panes.js?v=20261229f";
 import { smartMoney } from "/static/smc.js?v=20261224b";
 // APEX web terminal. Plain ES modules, no build step.
@@ -33,8 +33,9 @@ const api = async (path, body, tries = 3) => {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 300_000); // the first look at a market can take minutes
       try {
-        const early = !body && i === 1 && window.apexEarly?.[path]; // already asked for by index.html
-        if (early) delete window.apexEarly[path];
+        const asked = body ? path + JSON.stringify(body) : path;
+        const early = i === 1 && window.apexEarly?.[asked]; // already asked for by index.html
+        if (early) delete window.apexEarly[asked];
         res = early ? await early : await fetch(path, { signal: ctl.signal, ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
         data = await res.json();
       } finally {
@@ -929,8 +930,6 @@ function oddsHtml(o, symbol) {
 
 async function analyze(attempt = 1) {
   const symbol = state.symbol;
-  loadDollarGold();
-  loadOdds();
   try {
     // The server already has this market's candles: send only the name (uploading ~6,000 candles from a
     // phone was the slowest part of opening a market).
@@ -957,6 +956,9 @@ async function analyze(attempt = 1) {
     console.error(e);
     $("votes").innerHTML = `<p class="neg wide">The signal arrived but couldn't be shown: ${escapeHtml(e.message)}. Reload the page.</p>`;
   }
+  // The small cards come last, so working them out never holds up the signal itself.
+  loadDollarGold();
+  loadOdds();
   if (!$("panel").querySelector('[data-panel="desk"]').classList.contains("hidden")) runDesk();
 }
 
@@ -2426,7 +2428,7 @@ $("map-now").addEventListener("click", async () => {
   await loadSymbol(first);
   watchOtherMarkets();
   setInterval(watchOtherMarkets, 30_000);
-  loadMaps();
+  loadHomeWatch(); // so Home opens with its boxes already there
   setInterval(loadMaps, 60_000);
   loadActive();
   setInterval(() => { if (!document.hidden) loadActive(); }, 30_000);
@@ -2567,7 +2569,12 @@ $("bot-protect").addEventListener("change", (e) => postBot({ protect: e.target.c
 // ------------------------------------------------------------------ home and watchlist (they only show, never trade)
 const tone = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
 const inView = (id) => !document.hidden && !$(id).closest(".hidden, .closed") && !$(id).classList.contains("hidden");
-const home = { data: null, watch: null };
+const home = { data: null, watch: null, fresh: false, drawn: "" };
+// The boxes as this device last saw them: Home draws them at once, dimmed, until the new ones arrive.
+try {
+  const last = JSON.parse(localStorage.getItem("apex-home-watch"));
+  if (last && Date.now() - last.at < 864e5) home.watch = last.markets;
+} catch { /* nothing kept */ }
 
 // The last problem the server logged, so a fault is visible. Nothing shows when all is well.
 function problemChip(s) {
@@ -2580,10 +2587,9 @@ function problemChip(s) {
 // Refreshes update Home in place and keep the scroll position: rebuilding it all every 10 seconds sent
 // the phone back to the top of the page.
 function renderHome() {
-  if (!home.data) return;
-  const el = $("home"), at = el.scrollTop, head = `<header class="home-head"><h2>Home</h2>${problemChip(home.data.system)}</header>`;
+  const el = $("home"), at = el.scrollTop, head = `<header class="home-head"><h2>Home</h2>${problemChip(home.data?.system)}</header>`;
   if ($("home-watch") && el.querySelector(".home-head")) el.querySelector(".home-head").outerHTML = head;
-  else { el.innerHTML = `${head}<section id="home-watch" class="home-watch" aria-label="Watchlist"></section>`; renderHomeWatch(); }
+  else { el.innerHTML = `${head}<section id="home-watch" class="home-watch" aria-label="Watchlist"></section>`; home.drawn = ""; renderHomeWatch(); }
   el.scrollTop = at;
 }
 // A box per market, filled green when it's up and red when it's down. Tapping one opens its chart.
@@ -2608,7 +2614,8 @@ function renderHomeWatch() {
   const scroller = $("home"), kept = scroller.scrollTop, cols = homeColumns(shown.length, box.clientWidth, scroller.clientHeight - 120); // measured before the boxes are replaced
   const at = document.activeElement?.closest?.("#home-watch button"), focus = at && (at.dataset.mkt ? `[data-mkt="${at.dataset.mkt}"]` : `[data-group="${at.dataset.group}"]`);
   const up = rows.filter((m) => m.change_pct > 0).length, down = rows.filter((m) => m.change_pct < 0).length;
-  box.innerHTML = `<div class="mkt-head"><h3>Watchlist <small><span class="pos">${up} up</span> · <span class="neg">${down} down</span></small></h3>
+  box.classList.toggle("old", !home.fresh);
+  const html = `<div class="mkt-head"><h3>Watchlist <small><span class="pos">${up} up</span> · <span class="neg">${down} down</span></small></h3>
     <div class="mkt-groups" role="group" aria-label="Which markets to show">${["All", ...HOME_GROUPS].map((g) => `<button data-group="${g}" class="${g === group ? "on" : ""}" aria-pressed="${g === group}">${g}</button>`).join("")}</div></div>
     <div class="mkt-grid" style="--cols:${cols}">${shown.map((m) => {
       const c = m.change_pct, way = c == null || Math.abs(c) < 0.005 ? "" : c > 0 ? "up" : "down";
@@ -2617,11 +2624,20 @@ function renderHomeWatch() {
         <span class="mkt-move">${c == null ? (m.error ? "No price" : "…") : `${way === "up" ? "▲ +" : way === "down" ? "▼ −" : ""}${Math.abs(c).toFixed(2)}%`}</span>
         ${mktArea(m.spark)}<small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
     }).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
+  if (html === home.drawn) return; // nothing changed
+  home.drawn = box.innerHTML = html;
   scroller.scrollTop = kept;
   if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
 }
 async function loadHomeWatch() {
-  try { home.watch = (await api("/api/watchlist", null, 1)).markets; } catch { return; } // the next look is seconds away
+  let now;
+  try { now = (await api("/api/watchlist", null, 1)).markets; } catch { return; } // the next look is seconds away
+  // Just after APEX starts a market can still be without its price: keep the last known one until then.
+  const before = new Map((home.watch || []).map((m) => [m.symbol, m]));
+  const waiting = now.some((m) => m.price == null && !m.error && before.get(m.symbol)?.price != null);
+  home.watch = now.map((m) => (m.price == null && !m.error && before.has(m.symbol) ? { ...before.get(m.symbol), open: m.open } : m));
+  home.fresh = !waiting;
+  if (home.fresh) try { localStorage.setItem("apex-home-watch", JSON.stringify({ at: Date.now(), markets: home.watch })); } catch { /* storage full */ }
   renderHomeWatch();
 }
 setInterval(() => { if (inView("home")) loadHomeWatch(); }, 5000);
@@ -2635,9 +2651,8 @@ $("home").addEventListener("click", (e) => {
   $("symbol").dispatchEvent(new Event("change"));
 });
 async function loadHome() {
-  if (!home.data) $("home").innerHTML = `<h2>Home</h2>${'<div class="skeleton"></div>'.repeat(4)}`;
-  try { home.data = await api("/api/dashboard", null, 1); }
-  catch (e) { if (!home.data) $("home").innerHTML = `<h2>Home</h2><p class="muted">${escapeHtml(e.message)}</p>`; return; }
+  renderHome(); // the boxes don't wait for this answer: it only fills the "last problem" note
+  try { home.data = await api("/api/dashboard?accounts=0", null, 1); } catch { return; }
   renderHome();
 }
 setInterval(() => { if (inView("home")) loadHome(); }, 10_000);
@@ -2759,4 +2774,4 @@ import("/static/coach.js?v=20261230u").then((m) => {
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261230u").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261230v").catch((e) => console.error("mine.js", e));

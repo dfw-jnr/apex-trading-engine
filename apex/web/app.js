@@ -1,6 +1,6 @@
 import { initDrawing } from "/static/draw.js?v=20261230w";
-import { initPicker, marketIcon } from "/static/market.js?v=20261230v";
-import { initPanes } from "/static/panes.js?v=20261230w";
+import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
+import { initPanes } from "/static/panes.js?v=20261230aa";
 import { createChart, initZone, stamp } from "/static/tz.js?v=20261230w";
 import { smartMoney } from "/static/smc.js?v=20261224b";
 // APEX web terminal. Plain ES modules, no build step.
@@ -764,7 +764,7 @@ function startLive(symbol, meta) {
     };
     state.ws = ws;
   } else if (meta.source !== "demo" && meta.source !== "csv") {
-    // Other feeds: poll the server. MetaTrader runs on the laptop, so ask every 2 seconds; web feeds
+    // Other feeds: poll the server. MetaTrader runs on the laptop and Deriv has no limit that matters, so ask every 2 seconds; web feeds
     // are cached on the server for 30 seconds, so asking more often would gain nothing.
     let busy = false; // a slow answer must not pile up more requests behind it
     state.poll = setInterval(async () => {
@@ -781,7 +781,7 @@ function startLive(symbol, meta) {
         if (state.candles.at(-1)?.time !== before) analyze().then(botOnBarClosed);
       } catch { /* keep the last data on a failed poll */ }
       busy = false;
-    }, meta.source === "mt5" ? 2_000 : 30_000);
+    }, ["mt5", "deriv"].includes(meta.source) ? 2_000 : 30_000);
   }
 }
 
@@ -792,7 +792,7 @@ async function refreshQuote(symbol) {
   return quotes[symbol];
 }
 
-const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5" };
+const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5", deriv: "Deriv" };
 
 const lastSignal = {}; // what the top bar said for each market this visit
 async function loadSymbol(symbol) {
@@ -885,6 +885,10 @@ const watchOnly = new Set();
 // Gold and the dollar index usually move opposite each other: a card on both markets' signal panels.
 async function loadDollarGold() {
   const symbol = state.symbol, box = $("dollar-box");
+  if (symbol === "CRASH1000") {
+    box.innerHTML = '<div><small>About Crash 1000</small>A computer at Deriv makes this price: it climbs in small steps and drops suddenly, on average once every 1,000 ticks. No news or buyers move it, so the signal and odds here can\'t tell when the next drop comes.<br><span class="muted">It is for watching only: APEX places no trades on it.</span></div>';
+    return;
+  }
   if (!["XAUUSD", "DXY"].includes(symbol)) { box.innerHTML = ""; return; }
   try {
     const c = await api("/api/correlation", null, 1);
@@ -2803,4 +2807,4 @@ import("/static/coach.js?v=20261230u").then((m) => {
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, fmt, escapeHtml, replayTrade };
-import("/static/mine.js?v=20261230z").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20261230aa").catch((e) => console.error("mine.js", e));

@@ -18,7 +18,9 @@ def app(tmp_path):
 
 
 def test_only_dxy_and_stocks_are_watch_only(app):
-    assert [s for s in CATALOGUE if watch_only(s)] == ["DXY", *STOCKS] and not watch_only("MYCSV")
+    assert [s for s in CATALOGUE if watch_only(s)] == ["DXY", "CRASH1000", *STOCKS] and not watch_only(
+        "MYCSV"
+    )
     listed = {s["symbol"]: s for s in app.test_client().get("/api/symbols").json["symbols"]}
     assert listed["DXY"]["watch_only"] and "watch_only" not in listed["XAUUSD"]
 
@@ -30,7 +32,7 @@ def test_only_dxy_and_stocks_are_watch_only(app):
         ("/api/orders", {"side": "BUY", "volume": 1, "price": 100}),
     ],
 )
-@pytest.mark.parametrize("name", ["DXY", "dxy", "AAPL"])
+@pytest.mark.parametrize("name", ["DXY", "dxy", "AAPL", "CRASH1000"])
 def test_the_server_refuses_to_trade_it(app, path, body, name):
     r = app.test_client().post(path, json={"symbol": name, **body})
     assert r.status_code == 400 and "watching only" in r.json["error"]

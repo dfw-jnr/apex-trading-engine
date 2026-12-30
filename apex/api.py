@@ -26,7 +26,7 @@ from apex.config import Settings
 from apex.data import from_records, generate_sample, load_csv, resample
 from apex.desk import convene
 from apex.heartbeat import Heartbeat
-from apex.hours import is_stock, next_open
+from apex.hours import is_stock, is_synthetic, next_open
 from apex.live import LiveAccount
 from apex.maps import MapBook
 from apex.money import Fx, contract_size, quote_currency
@@ -772,7 +772,9 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             # model trained). Do that for every market once in the background after a start, so
             # opening one on the phone shows its signal at once.
             for i in market.catalogue():
-                if is_stock(i["symbol"]):  # only there to watch: not worth the start-up time
+                if is_stock(i["symbol"]) or is_synthetic(
+                    i["symbol"]
+                ):  # only there to watch: not worth the start-up time
                     continue
                 try:
                     df, _ = _market_meta(i["symbol"])

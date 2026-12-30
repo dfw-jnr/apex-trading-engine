@@ -8,6 +8,8 @@ app can poll without hammering anyone:
 2. Twelve Data    (TWELVEDATA_API_KEY set) - spot gold/silver, forex and crypto, free key
 3. Binance        - crypto, real time, no key
 4. Yahoo Finance  - forex, commodity futures and index futures, no key, ~15 min delay
+
+Deriv's own index (Crash 1000) exists only there, so its prices come from Deriv's public feed (apex.deriv).
 """
 
 from __future__ import annotations
@@ -23,7 +25,8 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from apex.data import validate_ohlcv
+from apex import deriv
+from apex.data import resample, validate_ohlcv
 from apex.hours import STOCKS, is_crypto, note_tick
 
 log = logging.getLogger("apex.providers")
@@ -97,6 +100,7 @@ CATALOGUE: dict[str, Instrument] = {
         Instrument("SPX500", "S&P 500", "Indices", {"mt5": "SPX500", "yahoo": "ES=F"}),
         Instrument("GER40", "DAX 40", "Indices", {"mt5": "GER40", "yahoo": "^GDAXI"}),
         Instrument("DXY", "US Dollar Index", "Indices", {"mt5": "DXY", "yahoo": "DX-Y.NYB"}, watch_only=True),
+        Instrument("CRASH1000", "Crash 1000 (Deriv)", "Indices", {"deriv": "CRASH1000"}, watch_only=True),
         _crypto("BTC", "Bitcoin"),
         _crypto("ETH", "Ethereum"),
         _crypto("SOL", "Solana"),
@@ -208,6 +212,28 @@ def fetch_twelvedata(ticker: str, api_key: str, interval: str = "15min", size: i
         times, [v["open"] for v in values], [v["high"] for v in values], [v["low"] for v in values],
         [v["close"] for v in values], [v.get("volume", 0) for v in values],
     )  # fmt: skip
+
+
+_deriv_kept: dict[
+    tuple[str, int], pd.DataFrame
+] = {}  # what was fetched before, so only new candles are asked
+
+
+def fetch_deriv(ticker: str, minutes: int = 15) -> pd.DataFrame:
+    key, seconds = (ticker, minutes), minutes * 60
+    kept = _deriv_kept.get(key)
+    behind = (time.time() - kept.index[-1].timestamp()) / seconds if kept is not None else deriv.MOST
+    count = min(deriv.MOST, int(behind) + 3)
+    try:
+        rows = deriv.FEED.candles(ticker, seconds, count)
+    except deriv.DerivError as exc:
+        raise ProviderError(str(exc)) from exc
+    df = _frame([r["epoch"] for r in rows], *([r[k] for r in rows] for k in ("open", "high", "low", "close")),
+                [1.0] * len(rows))  # fmt: skip
+    if kept is not None and df.index[0] <= kept.index[-1]:
+        df = pd.concat([kept[kept.index < df.index[0]], df]).iloc[-deriv.MOST :]
+    _deriv_kept[key] = df
+    return df
 
 
 # Base candle size per source. APEX fetches the smallest configured timeframe and resamples upwards.
@@ -445,7 +471,7 @@ class MarketData:
             order.append("mt5")
         if self.twelvedata_key and "twelvedata" in inst.tickers and inst.category != "Crypto":
             order.append("twelvedata")
-        order += ["binance", "yahoo"]
+        order += ["binance", "yahoo", "deriv"]
         return [s for s in order if s in inst.tickers]
 
     def fetch(self, symbol: str) -> tuple[pd.DataFrame, dict]:
@@ -457,7 +483,11 @@ class MarketData:
             hit = self._cache.get(symbol)
             # MetaTrader is on this laptop and answers in milliseconds, so keep its prices nearly live;
             # web sources are rate-limited, so those stay cached for longer.
-            ttl = {"mt5": 2.0, "binance": 10.0}.get(hit[2]["source"], self.ttl_seconds) if hit else 0
+            ttl = (
+                {"mt5": 2.0, "deriv": 2.0, "binance": 10.0}.get(hit[2]["source"], self.ttl_seconds)
+                if hit
+                else 0
+            )
             if hit and now - hit[0] < ttl:
                 return hit[1], hit[2]
 
@@ -472,6 +502,8 @@ class MarketData:
                     df = fetch_yahoo(ticker, interval=iv["yahoo"], range_=YAHOO_RANGE[self.interval])
                 elif source == "twelvedata":
                     df = fetch_twelvedata(ticker, self.twelvedata_key or "", interval=iv["twelvedata"])
+                elif source == "deriv":
+                    df = fetch_deriv(ticker, int(self.interval.removesuffix("min")))
                 else:
                     df = fetch_mt5(ticker, interval=self.interval)
             except ProviderError as exc:
@@ -486,7 +518,7 @@ class MarketData:
             meta = {
                 "source": source,
                 "ticker": _mt5_names.get(ticker) or ticker if source == "mt5" else ticker,
-                "realtime": source in ("binance", "mt5", "twelvedata"),
+                "realtime": source in ("binance", "mt5", "twelvedata", "deriv"),
                 "note": YAHOO_NOTES.get(ticker, "") if source == "yahoo" else "",
             }
             with self._lock:
@@ -522,7 +554,7 @@ class MarketData:
         _, meta = self.fetch(symbol)  # the market's usual source
         key = f"{symbol}|{interval}"
         now = time.monotonic()
-        ttl = spec["ttl"] if meta["source"] == "mt5" else max(spec["ttl"], 30)
+        ttl = spec["ttl"] if meta["source"] in ("mt5", "deriv") else max(spec["ttl"], 30)
         with self._lock:
             hit = self._cache.get(key)
             if hit and now - hit[0] < ttl:
@@ -549,6 +581,10 @@ class MarketData:
             df = _to_utc(df) if interval == "5min" else df
         elif meta["source"] == "binance":
             df = fetch_binance(ticker, interval=spec["binance"])
+        elif meta["source"] == "deriv":
+            df = fetch_deriv(ticker, 5 if interval == "5min" else 1440)
+            if interval == "1w":
+                df = resample(df, "W-MON")
         elif meta["source"] == "yahoo":
             iv, rng = spec["yahoo"]
             df = fetch_yahoo(ticker, interval=iv, range_=rng)

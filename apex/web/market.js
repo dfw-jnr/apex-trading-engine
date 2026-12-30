@@ -21,6 +21,7 @@ const ONE = {
   USOIL: drop("#23272e", "#f2b705"), UKOIL: drop("#23272e", "#7db7e8"),
   NATGAS: '<path fill="#1d6fb8" d="M0 0h20v20H0z"/><path fill="#fff" d="M10.500 3.500c.4 2.700 3.700 4 3.700 7.700a4.200 4.200 0 0 1-8.400 0c0-1.700.8-2.900 1.700-3.800.2 1.100.7 1.700 1.300 2 .1-2.300.4-4.300 1.700-5.900z"/>',
   US30: F.USD, NAS100: F.USD, SPX500: F.USD, DXY: word("#28407f", "$"), GER40: F.DE,
+  CRASH1000: '<path fill="#d6262f" d="M0 0h20v20H0z"/><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 11l3-2 3-2.500 2 9 4-3"/>',
   BTCUSD: word("#f7931a", "₿", "#fff", 13), ETHUSD: '<path fill="#627eea" d="M0 0h20v20H0z"/><path fill="#fff" d="m10 3 4.300 7.200L10 12.700l-4.300-2.500z"/><path fill="#d5dcfa" d="m10 17-4.300-5.700L10 13.800l4.300-2.500z"/>',
   SOLUSD: '<path fill="#17181f" d="M0 0h20v20H0z"/><path fill="#19e0a5" d="M6.500 5.500h8l-1.600 2h-8z"/><path fill="#6c9cf0" d="M4.900 9h8l1.600 2h-8z"/><path fill="#b25cf2" d="M6.500 12.500h8l-1.600 2h-8z"/>',
   XRPUSD: word("#23292f", "X"), BNBUSD: '<path fill="#f0b90b" d="M0 0h20v20H0z"/><path fill="#fff" d="m10 4 2.500 2.500L10 9 7.500 6.500zM10 11l2.500 2.500L10 16l-2.500-2.500zM5.500 8.500 7 10l-1.500 1.500L4 10zM14.500 8.500 16 10l-1.500 1.500L13 10zM10 8.700 11.300 10 10 11.300 8.700 10z"/>',

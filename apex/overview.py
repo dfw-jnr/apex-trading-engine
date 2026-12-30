@@ -15,7 +15,7 @@ from typing import Any
 
 import pandas as pd
 
-from apex.hours import NEW_YORK, is_stock, market_open
+from apex.hours import NEW_YORK, is_stock, is_synthetic, market_open
 
 log = logging.getLogger("apex.overview")
 
@@ -96,7 +96,9 @@ class Watchlist:
                 self.rows[s] = {**self.rows.get(s, {}), "error": "no price right now"}
                 self._due[s] = now + FAILED_EVERY
         for s, df in frames.items():
-            if is_stock(s):  # only the price is shown; a signal is worked out when its chart is opened
+            if is_stock(s) or is_synthetic(
+                s
+            ):  # only the price is shown; a signal is worked out when its chart is opened
                 continue
             sig = self.signals.get(s)
             # A closed market's signal can't change, so the one it has is kept until it opens again.

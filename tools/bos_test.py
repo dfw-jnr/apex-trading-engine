@@ -16,39 +16,20 @@ the target, the stop counts. Older 60% of the history and newest 40% are shown a
 from __future__ import annotations
 
 import argparse
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from apex.structure import breaks, supply, swing_highs  # noqa: E402
+
 SPLIT = 0.6
 ZONES, TARGETS = ("candle", "half"), ("low", "2R", "3R")
 HOURS = {"all day": (0, 1440), "NY 08:00-12:00": (480, 720)}
-
-
-def swing_highs(h, k):
-    return [p for p in range(k, len(h) - k) if h[p] == h[p - k : p + k + 1].max()]
-
-
-def breaks(o, h, lo, c, atr, k):
-    """Every close below the last swing low: (i, valid, top candle, low broken, kept high before it)."""
-    out, highs, low_at, done = [], [], -1, True
-    for i in range(2 * k, len(c)):
-        p = i - k
-        if h[p] == h[p - k : i + 1].max():
-            highs.append(p)
-        if lo[p] == lo[p - k : i + 1].min():
-            low_at, done = p, False
-        if done or low_at < 0 or c[i] >= lo[low_at]:
-            continue
-        done = True
-        top = low_at + 1 + int(np.argmax(h[low_at + 1 : i + 1]))
-        before = next((x for x in reversed(highs) if x < low_at), None)
-        if before is None or h[top] - lo[low_at] < atr[i]:
-            continue
-        out.append((i, bool(h[top] > h[before]), top, low_at))
-    return out
 
 
 def orders(o, h, lo, c, atr, life, swing):
@@ -58,7 +39,7 @@ def orders(o, h, lo, c, atr, life, swing):
     protected = None
     for i, valid, top, low_at in breaks(o, h, lo, c, atr, swing):
         room = 0.1 * atr[i]
-        up = next((x for x in range(top, low_at - 1, -1) if c[x] > o[x]), top)
+        up = supply(o, c, top, low_at)
         zone = {"candle": o[up], "half": (h[top] + lo[top : i + 1].min()) / 2}
         for z, e in zone.items():
             out.append((i, "valid" if valid else "invalid", z, e, h[top] + room))

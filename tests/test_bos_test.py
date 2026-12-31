@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 import bos_test  # noqa: E402
 
+from apex import structure  # noqa: E402
+
 
 def candles(points, steps=5):
     c = np.concatenate(
@@ -21,7 +23,7 @@ def candles(points, steps=5):
 def test_break_after_a_sweep_is_valid_and_the_next_one_is_not():
     # high 110, low 104, higher high 114 (the sweep), break; lower high 106, break again
     o, h, lo, c = candles([100, 110, 104, 114, 98, 106, 90, 91])
-    found = bos_test.breaks(o, h, lo, c, np.full(len(c), 1.0), 3)
+    found = structure.breaks(o, h, lo, c, np.full(len(c), 1.0), 3)
     assert [f[1] for f in found] == [True, False]
     assert h[found[0][2]] > 113
 
@@ -32,10 +34,9 @@ def test_stop_counts_when_a_candle_touches_both():
 
 
 def test_external_high_and_low_hold_until_price_closes_through():
-    import external_test
 
     o, h, lo, c = candles([100, 110, 104, 114, 98, 106, 100, 108, 90])
-    trend, top, low = external_test.external(h, lo, c, 4)
+    trend, top, low = structure.external(h, lo, c, 4)
     drop = 5 * 4  # the candle at 98
     assert trend[drop] == -1 and h[top[drop]] > 113 and lo[low[drop]] < 98.5
     assert set(trend[drop:]) == {-1}  # the swings between 98 and 108 are internal

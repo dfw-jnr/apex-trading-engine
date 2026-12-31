@@ -24,87 +24,40 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from bos_test import HOURS, JUMPS, SPLIT, TARGETS, breaks, play, swing_highs
+from bos_test import HOURS, JUMPS, SPLIT, TARGETS, play
+
+from apex import structure
 
 KINDS = ("against", "with", "zone", "sweep", "turn")
-
-
-def external(h, lo, c, big):
-    """For every candle: trend (-1, 0, +1), external high, external low and where each was made."""
-    n = len(c)
-    trend, top, low = np.zeros(n, int), np.zeros(n, int), np.zeros(n, int)
-    highs, lows = set(swing_highs(h, big)), set(swing_highs(-lo, big))
-    side, t, b, last_high, last_low = 0, 0, 0, None, None  # last_*: the newest big swings
-    for i in range(n):
-        last_high = i - big if i - big in highs else last_high
-        last_low = i - big if i - big in lows else last_low
-        if side == 0:
-            if last_low is not None and c[i] < lo[last_low]:
-                side, t = -1, last_low + int(np.argmax(h[last_low : i + 1]))
-                b = t + int(np.argmin(lo[t : i + 1]))
-            elif last_high is not None and c[i] > h[last_high]:
-                side, b = 1, last_high + int(np.argmin(lo[last_high : i + 1]))
-                t = b + int(np.argmax(h[b : i + 1]))
-        elif side < 0:
-            if c[i] > h[t]:  # through the external high: the trend turns up from the external low
-                side, t = 1, i
-            elif lo[i] < lo[b]:
-                if last_low == b:  # a new low after a real pull-back: its top is the new external high
-                    t = b + int(np.argmax(h[b : i + 1]))
-                b = i
-        else:
-            if c[i] < lo[b]:
-                side, b = -1, i
-            elif h[i] > h[t]:
-                if last_high == t:
-                    b = t + int(np.argmin(lo[t : i + 1]))
-                t = i
-        trend[i], top[i], low[i] = side, t, b
-    return trend, top, low
 
 
 def orders(o, h, lo, c, atr, swing, big):
     """(candle known at, kind, entry or None for the next open, stop, goal, candles it stays open for) for sells."""
     out = []
-    trend, top, low = external(h, lo, c, big)
+    trend, top, low = structure.external(h, lo, c, big)
     day = 0  # an order without its own life waits one day
-    for i, valid, peak, start in breaks(o, h, lo, c, atr, swing):
-        up = next((x for x in range(peak, start - 1, -1) if c[x] > o[x]), peak)
+    for i, valid, peak, start in structure.breaks(o, h, lo, c, atr, swing):
+        up = structure.supply(o, c, peak, start)
         e, stop = o[up], h[peak] + 0.1 * atr[i]
         if trend[i] > 0:
             out.append((i, "against", e, stop, lo[low[i]], day))
         elif trend[i] < 0:
             hi, bottom = h[top[i]], lo[low[i]]
             out.append((i, "with", e, stop, bottom, day))
-            if valid and low[i] < peak and h[peak] <= hi and h[peak] >= bottom + 0.62 * (hi - bottom):
+            if (
+                valid
+                and low[i] < peak
+                and h[peak] <= hi
+                and h[peak] >= bottom + structure.TOP * (hi - bottom)
+            ):
                 out.append((i, "turn", e, stop, bottom, day))
-    small = np.array(swing_highs(h, swing))
-    used, leg, inside, taken = None, None, [], {}
-    for i in range(100, len(c) - 1):
-        if trend[i] >= 0:
-            continue
-        t, b = top[i], low[i]
-        hi, bottom = h[t], lo[b]
-        if hi - bottom < 4 * atr[i]:
-            continue
-        level = bottom + 0.7 * (hi - bottom)
-        if used != (t, b) and h[i + 1] >= level and c[i] < level and b < i:
-            used = (t, b)
-            out.append((i, "zone", level, hi + 0.1 * atr[i], bottom, 1))
-        if leg != (t, b):
-            leg, taken = (t, b), {}
-            between = small[np.searchsorted(small, t, "right") : np.searchsorted(small, b)]
-            inside = [x for x in between if h[x] >= bottom + 0.62 * (hi - bottom)]
-        for x in list(inside):
-            if x not in taken and h[i] > h[x]:
-                taken[x] = i
-            if x in taken:
-                if i - taken[x] > 6 or h[i] > hi:
-                    inside.remove(x)
-                elif c[i] < h[x]:
-                    out.append((i, "sweep", None, h[taken[x] : i + 1].max() + 0.1 * atr[i], bottom, 1))
-                    inside = []
-                    break
+    out += [
+        (i, "zone", e, stop, goal, 1) for i, e, stop, goal in structure.zones(h, lo, c, atr, trend, top, low)
+    ]
+    out += [
+        (i, "sweep", None, stop, goal, 1)
+        for i, stop, goal in structure.sweeps(h, lo, c, atr, trend, top, low, swing)
+    ]
     return out
 
 

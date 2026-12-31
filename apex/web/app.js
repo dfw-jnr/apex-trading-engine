@@ -2433,12 +2433,13 @@ function renderBot() {
   if (!state.replay) $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
   $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
 }
-// A practice trial (apex/trial.py, apex/asia_trial.py): its own trades, never copied to an account.
+// A practice trial (apex/trial.py, apex/asia_trial.py, apex/structure_trial.py): its own trades, never copied to an account.
 function trialHtml(t) {
   const r = (x) => `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${x.toFixed(1)}R</span>`;
   const row = (x, text) => `<div class="row"><b class="${x.dir > 0 ? "pos" : "neg"}">${x.side}</b><span><b>${escapeHtml(x.symbol)}</b> ${text}</span>${r(x.r)}<span></span></div>`;
   return `<h3>Practice trial: ${escapeHtml(t.name)}</h3>
     <p class="muted">${t.markets.map(escapeHtml).join(", ")} only, never copied to your accounts. ${t.trades ? `${t.trades} closed, ${t.wins} won, total ${r(t.total_r)}.` : "No closed trades yet."} 1R is the amount risked on one trade.</p>
+    ${t.by_market?.length ? `<p>${t.by_market.map((m) => `${escapeHtml(m.symbol)} ${r(m.total_r)} <span class="muted">(${m.trades})</span>`).join(" · ")}</p>` : ""}
     <div class="table">${t.open.map((x) => row(x, `open @ ${fmt(x.entry, decimals(x.entry))}`)).join("")}${t.closed.map((x) => row(x, escapeHtml(x.reason))).join("")}</div>`;
 }
 $("bot-markets").addEventListener("change", () => postBot({ symbols: [...document.querySelectorAll("#bot-markets input:checked")].map((i) => i.value) }));

@@ -151,7 +151,7 @@ def market(job):
     tdf["new"] = tdf["j"] >= n * SPLIT
     tdf["time"] = t.to_numpy()[tdf["j"]]
     rng, kept = np.random.default_rng(1), []
-    for (kind, zone, target), g in tdf.groupby(["kind", "zone", "target"], sort=False):
+    for _, g in tdf.groupby(["kind", "zone", "target"], sort=False):
         for hours, (a, b) in HOURS.items():
             free, rows = -1, []
             for x in g[(g["minute"] >= a) & (g["minute"] < b)].itertuples():

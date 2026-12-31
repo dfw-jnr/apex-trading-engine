@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from bos_test import HOURS, SPLIT, TARGETS, breaks, play, swing_highs
+from bos_test import HOURS, JUMPS, SPLIT, TARGETS, breaks, play, swing_highs
 
 KINDS = ("against", "with", "zone", "sweep", "turn")
 
@@ -144,7 +144,9 @@ def market(job):
                 goal = min(bottom, l2[a : j + 1].min()) if target == "low" else fill - float(target[0]) * risk
                 if fill - goal < 0.5 * risk:
                     continue
-                r, end = play(o2, h2, l2, c2, j, fill, stop, goal, min(j + 3 * day, n - 1))
+                r, end = play(
+                    o2, h2, l2, c2, j, fill, stop, goal, min(j + 3 * day, n - 1), d > 0 and name in JUMPS
+                )
                 trades.append(
                     (name, d, kind, target, j, end, minute[j], risk, fill - goal, r - spread / risk)
                 )
@@ -165,7 +167,18 @@ def market(job):
                 o, h, lo, c = sides[x.dir]
                 for w in range(draws):
                     j = min(max(x.j + day * int(rng.integers(-40, 41)), 1), n - 2)
-                    r, _ = play(o, h, lo, c, j, o[j], o[j] + x.risk, o[j] - x.reward, min(j + 3 * day, n - 1))
+                    r, _ = play(
+                        o,
+                        h,
+                        lo,
+                        c,
+                        j,
+                        o[j],
+                        o[j] + x.risk,
+                        o[j] - x.reward,
+                        min(j + 3 * day, n - 1),
+                        x.dir > 0 and name in JUMPS,
+                    )
                     luck[q, w] = r - spread / x.risk
             kept.append(s.assign(luck=luck.mean(axis=1), cost=spread / s["risk"], draws=list(luck)))
     return pd.concat(kept)

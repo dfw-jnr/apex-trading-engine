@@ -76,11 +76,15 @@ def orders(o, h, lo, c, atr, life, swing):
     return out
 
 
-def play(o, h, lo, c, j, e, stop, goal, last):
-    """Result in R before the spread of a sell filled in candle j, and the candle it ended in."""
+JUMPS = {"CRASH1000"}  # falls in one tick, straight past a buy's stop
+
+
+def play(o, h, lo, c, j, e, stop, goal, last, jump=False):
+    """Result in R before the spread of a sell filled in candle j, and the candle it ended in. With `jump`, a stop
+    fills at the far end of its candle."""
     risk = stop - e
     if h[j] >= stop:
-        return -1.0, j
+        return (e - (h[j] if jump else stop)) / risk, j
     a, size = j + 1, 16
     while a <= last:
         b = min(a + size, last + 1)
@@ -88,7 +92,7 @@ def play(o, h, lo, c, j, e, stop, goal, last):
         q = int(hit.argmax())
         if hit[q]:
             q += a
-            return ((e - max(stop, o[q])) if h[q] >= stop else (e - goal)) / risk, q
+            return (e - (h[q] if jump else max(stop, o[q])) if h[q] >= stop else (e - goal)) / risk, q
         a, size = b, size * 4
     return (e - c[last]) / risk, last
 
@@ -149,7 +153,7 @@ def market(job):
                 goal = low if target == "low" else fill - float(target[0]) * (stop - fill)
                 if fill - goal < 0.5 * (stop - fill):
                     continue
-                r, end = play(o, h, lo, c, j, fill, stop, goal, min(j + day, n - 1))
+                r, end = play(o, h, lo, c, j, fill, stop, goal, min(j + day, n - 1), d > 0 and name in JUMPS)
                 trades.append((name, d, kind, zone, target, i, j, end, minute[j], stop - fill, fill - goal,
                                r - spread / (stop - fill)))  # fmt: skip
     cols = ["market", "dir", "kind", "zone", "target", "i", "j", "end", "minute", "risk", "reward", "r"]
@@ -171,7 +175,18 @@ def market(job):
                 for w in range(draws):
                     j = x.j + day * int(rng.integers(-40, 41))
                     j = min(max(j, 1), n - 2)
-                    r, _ = play(o, h, lo, c, j, o[j], o[j] + x.risk, o[j] - x.reward, min(j + day, n - 1))
+                    r, _ = play(
+                        o,
+                        h,
+                        lo,
+                        c,
+                        j,
+                        o[j],
+                        o[j] + x.risk,
+                        o[j] - x.reward,
+                        min(j + day, n - 1),
+                        x.dir > 0 and name in JUMPS,
+                    )
                     luck[q, w] = r - spread / x.risk
             s["luck"] = luck.mean(axis=1)
             kept.append(s.assign(draws=list(luck)))

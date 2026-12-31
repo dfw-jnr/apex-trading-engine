@@ -318,7 +318,7 @@ def test_bot_trades_are_copied_into_the_practice_account(tmp_path):
     assert doc["open"] == [] and doc["closed"][0]["pnl"] == 100.0 and doc["balance"] == 10_100.0
 
 
-def test_telegram_four_hour_round_up(tmp_path, monkeypatch):
+def test_telegram_four_hour_update_is_a_short_reply_four_hours_after_each_signal(tmp_path, monkeypatch):
     import pandas as pd
 
     from apex.telegram import TelegramSignals
@@ -326,27 +326,49 @@ def test_telegram_four_hour_round_up(tmp_path, monkeypatch):
     monkeypatch.setenv("APEX_TELEGRAM_TOKEN", "x")
     tg = TelegramSignals(None, None, None, tmp_path / "t.json")
     live = {"symbol": "XAUUSD", "side": "SELL", "dir": -1, "entry": 3580.28, "stop": 3594.69, "dist": 14.41,
-            "at": "2026-12-15T14:30:20+00:00", "msg": 7, "hit": 1, "move_at": 2}  # fmt: skip
+            "at": "2026-12-15T07:45:20+00:00", "msg": 7, "hit": 1, "move_at": 3}  # fmt: skip
     tg.state = {"sent": {"XAUUSD": "a"}, "chat": None, "live": [live]}
     calls = []
     monkeypatch.setattr(tg, "check", lambda sym, now: None)
     monkeypatch.setattr(tg, "follow", lambda now: None)
+    monkeypatch.setattr(tg, "_price_for", lambda s: 3569.5)
     monkeypatch.setattr(tg, "send", lambda text, reply_to=None: calls.append((text, reply_to)) or True)
     monkeypatch.setattr(TelegramSignals, "symbols", property(lambda self: ["XAUUSD"]))
-    tg.step(pd.Timestamp("2026-12-15 18:10", tz="UTC"))  # first look: just remembers the slot
-    tg.step(pd.Timestamp("2026-12-15 19:59", tz="UTC"))
+    tg.step(pd.Timestamp("2026-12-15 08:01", tz="UTC"))  # 08:00 GMT is no reason: it was sent at 07:45
+    tg.step(pd.Timestamp("2026-12-15 11:45", tz="UTC"))
     assert calls == []
-    tg.step(pd.Timestamp("2026-12-15 20:00", tz="UTC"))  # 20:00 GMT: the running signal again
-    tg.step(pd.Timestamp("2026-12-15 20:01", tz="UTC"))
+    tg.step(pd.Timestamp("2026-12-15 11:46", tz="UTC"))  # 4 hours after it was sent
+    tg.step(pd.Timestamp("2026-12-15 12:30", tz="UTC"))
     ((text, under),) = calls
-    assert under == 7 and "@3580.28 (sent Dec 15, 14:30 GMT)" in text  # its own entry, not a new one
-    assert "✅ TP1 3573.08" in text and "💰 TP2 3565.87" in text and "SL 3594.69" in text
-    live["hit"] = 2
-    tg.step(pd.Timestamp("2026-12-16 00:00", tz="UTC"))
-    assert "SL 3580.28 (entry)" in calls[-1][0]
+    assert under == 7  # a reply under the signal itself
+    assert (
+        text == "🔁 4-hour update: XAUUSD SELL still running. Price 3,569.50 (+0.3%), TP1 hit, stop 3,594.69"
+    )
+    live["hit"] = 3
+    tg.step(pd.Timestamp("2026-12-15 15:45", tz="UTC"))
+    assert len(calls) == 1  # 4 hours from the last update
+    tg.step(pd.Timestamp("2026-12-15 15:46", tz="UTC"))
+    assert calls[-1][0].endswith("TP3 hit, stop at entry")
     tg.state["live"] = []
     tg.step(pd.Timestamp("2026-12-16 04:00", tz="UTC"))
     assert len(calls) == 2  # nothing running, nothing posted
+
+
+def test_telegram_new_signals_move_the_stop_at_tp3_and_running_ones_keep_tp2(tmp_path):
+    from apex.telegram import MOVE_STOP_AT, format_update
+
+    assert MOVE_STOP_AT == 3
+    old = {
+        "symbol": "EURUSD",
+        "side": "BUY",
+        "dir": 1,
+        "entry": 1.05,
+        "stop": 1.049,
+        "dist": 0.001,
+        "hit": 2,
+        "move_at": 2,
+    }
+    assert format_update(old, None).endswith("TP2 hit, stop at entry")  # it was told TP2, so TP2 it stays
 
 
 def test_broker_account_copies_bot_trades(tmp_path):

@@ -5,12 +5,13 @@ APEX_TELEGRAM_MIN_CONFIDENCE percent (50 by default), one message goes to the Te
 
 It runs whether or not the practice bot is switched on, and each signal is sent once when it
 starts. A market that is ticked joins the signal it is showing within a minute; one that is unticked gets no
-new signals, but the one already sent is still followed to its end. Every 4 hours from 00:00 GMT, the signals still running are sent again as an update.
+new signals, but the one already sent is still followed to its end. A signal still running 4 hours after it was sent
+(and every 4 hours after that) gets a short update as a reply under it.
 
 - Stale signals are skipped: when the spread is more than half the stop distance, or the price has
   already gone through the stop or run a whole stop distance (apex.checks.stale_reason).
 - Follow-ups: each signal is followed, and replies go under it: take-profits reached, "move the stop loss to
-  entry" at TP2 (MOVE_STOP_AT), stop loss hit, back to entry, replaced by a signal the other way.
+  entry" at TP3 (MOVE_STOP_AT), stop loss hit, back to entry, replaced by a signal the other way.
 - While a signal runs, a new one the same way is not posted: the first keeps running to its targets.
 - Every Friday from 21:00 GMT the week's results (win rate, pips) are posted.
 
@@ -53,7 +54,8 @@ TP_STEPS = (0.5, 1.0, 1.5, 2.0, 2.5)  # take-profits in multiples of the stop di
 # together with letting a signal run when a new one comes the same way: gold -25R -> +33R, NAS100 -30R -> +27R,
 # BTC +2R -> +7R, and gold signals reaching TP5 7% -> 23%. Fewer signals win (gold 60% -> 52%). The other five
 # markets lose either way.
-MOVE_STOP_AT = 2
+UPDATE_EVERY = pd.Timedelta(hours=4)
+MOVE_STOP_AT = 3  # signals sent before 2026-12-31 keep the TP2 they were told (their own move_at)
 ICON = {
     "XAUUSD": "🥇",
     "BTCUSD": "₿",
@@ -104,23 +106,18 @@ def format_signal(symbol: str, side: str, entry: float, stop: float, score: floa
     )
 
 
-def format_update(s: dict, now: pd.Timestamp) -> str:
-    """The 4-hourly look at a signal that is still running: its own entry and targets, not new ones."""
+def format_update(s: dict, now: pd.Timestamp, price: float | None = None) -> str:
+    """The 4-hourly word on a signal that is still running: one short reply under it."""
     d = digits(s["entry"])
-    tps = "\n".join(
-        f"{'✅' if i <= s['hit'] else '💰'} TP{i} {s['entry'] + s['dir'] * k * s['dist']:.{d}f}"
-        for i, k in enumerate(TP_STEPS, 1)
-    )
+    bits = []
+    if price:
+        change = (price - s["entry"]) / s["entry"] * 100 * s["dir"]  # + when it's going the signal's way
+        bits.append(f"Price {price:,.{d}f} ({change:+.1f}%)")
+    if s["hit"]:
+        bits.append(f"TP{s['hit']} hit")
     moved = s["hit"] >= s.get("move_at", 1)
-    stop = f"{s['entry']:.{d}f} (entry)" if moved else f"{s['stop']:.{d}f}"
-    since = pd.Timestamp(s["at"])
-    head = f"{'🟢' if s['dir'] > 0 else '🔴'} {icon(s['symbol'])} {s['symbol']} - {s['side']}".replace(
-        "  ", " "
-    )
-    return (
-        f"🔁 4-hour update: still running\n{head}\n@{s['entry']:.{d}f} (sent {since.strftime('%b %d, %H:%M')} GMT)\n\n"
-        f"{tps}\n💸 SL {stop}\n⏰ Time (Ghana GMT): {now.strftime('%H:%M:%S')}\n\n🤖 APEX Trading Bot"
-    )
+    bits.append("stop at entry" if moved else f"stop {s['stop']:,.{d}f}")
+    return f"🔁 4-hour update: {s['symbol']} {s['side']} still running. " + ", ".join(bits)
 
 
 class TelegramSignals:
@@ -473,11 +470,6 @@ class TelegramSignals:
         if not self.token or (self.active and not self.active()):
             return
         now = now or pd.Timestamp.now(tz="UTC")
-        # Every 4 hours from 00:00 GMT (00, 04, 08, 12, 16, 20) the signals that are running are sent
-        # again, so the group sees them even when they started long ago.
-        slot = now.floor("4h").isoformat()
-        round_up = self.state.get("slot") not in (None, slot)
-        self.state["slot"] = slot
         symbols = self.symbols
         self._sync(symbols)
         self.follow(now)  # first, so a signal that has just ended doesn't hold back a new one
@@ -520,11 +512,14 @@ class TelegramSignals:
                 self._save()
             except Exception:  # noqa: BLE001 - one market failing must not stop the other
                 log.warning("telegram signal for %s failed", symbol, exc_info=True)
-        if round_up:
-            for s in self.state.get("live", []):
-                new = pd.Timestamp(s["at"]) >= now  # posted a moment ago
-                if s["symbol"] in symbols and not new and market_open(s["symbol"], now):
-                    self.send(format_update(s, now), reply_to=s.get("msg"))
+        # A signal still running 4 hours after it was sent, or after its last update, gets a short reply.
+        for s in self.state.get("live", []):
+            last = pd.Timestamp(s.get("updated") or s["at"])
+            if not s.get("updated") and self.state.get("slot"):  # older versions sent every 00/04/08... GMT
+                last = max(last, pd.Timestamp(self.state["slot"]))
+            if s["symbol"] in symbols and now - last >= UPDATE_EVERY and market_open(s["symbol"], now):
+                s["updated"] = now.isoformat()
+                self.send(format_update(s, now, self._price_for(s)), reply_to=s.get("msg"))
         report = self.weekly(now)
         if report:
             self.send(report)

@@ -371,6 +371,32 @@ def test_telegram_new_signals_move_the_stop_at_tp3_and_running_ones_keep_tp2(tmp
     assert format_update(old, None).endswith("TP2 hit, stop at entry")  # it was told TP2, so TP2 it stays
 
 
+def test_telegram_shows_spx500_with_its_everyday_name():
+    import pandas as pd
+
+    from apex.telegram import format_signal, format_update, format_weekly
+
+    sig = format_signal(
+        "SPX500", "SELL", 7310.0, 7330.0, -0.6, "test", pd.Timestamp("2026-12-31 08:00", tz="UTC")
+    )
+    assert "SPX500 (S&P500) - SELL" in sig
+
+    up = {
+        "symbol": "SPX500",
+        "side": "SELL",
+        "dir": -1,
+        "entry": 7310.0,
+        "stop": 7330.0,
+        "dist": 20.0,
+        "hit": 0,
+    }
+    assert "SPX500 (S&P500) SELL still running" in format_update(up, None)
+    r = {"symbol": "SPX500", "side": "SELL", "sent": "2026-12-30T10:00:00+00:00", "closed": "2026-12-30T12:00:00+00:00",
+         "pips": 20.0, "r": 1.0, "unit": "points", "outcome": "all targets", "tp": 5}  # fmt: skip
+    now = pd.Timestamp("2026-12-31 21:00", tz="UTC")
+    assert "SPX500 (S&P500)" in format_weekly([r], 0, now - pd.Timedelta(days=7), now)
+
+
 def test_broker_account_copies_bot_trades(tmp_path):
     import json
     import sys

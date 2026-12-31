@@ -55,6 +55,13 @@ TP_STEPS = (0.5, 1.0, 1.5, 2.0, 2.5)  # take-profits in multiples of the stop di
 # BTC +2R -> +7R, and gold signals reaching TP5 7% -> 23%. Fewer signals win (gold 60% -> 52%). The other five
 # markets lose either way.
 UPDATE_EVERY = pd.Timedelta(hours=4)
+SHOWN = {"SPX500": "SPX500 (S&P500)"}  # how the group sees a market's name: the symbol stays as it is
+
+
+def shown(symbol: str) -> str:
+    return SHOWN.get(symbol, symbol)
+
+
 MOVE_STOP_AT = 3  # signals sent before 2026-12-31 keep the TP2 they were told (their own move_at)
 ICON = {
     "XAUUSD": "🥇",
@@ -98,7 +105,7 @@ def format_signal(symbol: str, side: str, entry: float, stop: float, score: floa
     dist = abs(entry - stop)
     tps = "\n".join(f"💰 TP{i} {entry + dirn * k * dist:.{d}f}" for i, k in enumerate(TP_STEPS, 1))
     conf = f"{min(abs(score or 0), 1) * 100:.1f}%"
-    head = f"{'🟢' if side == BUY else '🔴'} {icon(symbol)} {symbol} - {side}".replace("  ", " ")
+    head = f"{'🟢' if side == BUY else '🔴'} {icon(symbol)} {shown(symbol)} - {side}".replace("  ", " ")
     warn = "⚠️ Drops can jump past the SL\n" if is_synthetic(symbol) and side == BUY else ""
     return (
         f"{head}\n@{entry:.{d}f}\n\n{tps}\n💸 SL {stop:.{d}f}\n🔒 Move SL to entry at TP{MOVE_STOP_AT}\n{warn}🎯 Confidence: {conf}\n"
@@ -117,7 +124,7 @@ def format_update(s: dict, now: pd.Timestamp, price: float | None = None) -> str
         bits.append(f"TP{s['hit']} hit")
     moved = s["hit"] >= s.get("move_at", 1)
     bits.append("stop at entry" if moved else f"stop {s['stop']:,.{d}f}")
-    return f"🔁 4-hour update: {s['symbol']} {s['side']} still running. " + ", ".join(bits)
+    return f"🔁 4-hour update: {shown(s['symbol'])} {s['side']} still running. " + ", ".join(bits)
 
 
 class TelegramSignals:
@@ -326,7 +333,7 @@ class TelegramSignals:
 
     def _say(self, s: dict, text: str) -> None:
         d = digits(s["entry"])
-        head = f"{s['symbol']} {s['side']} @{s['entry']:.{d}f}"
+        head = f"{shown(s['symbol'])} {s['side']} @{s['entry']:.{d}f}"
         self.send(f"{head}\n{text}\n\n🤖 APEX Trading Bot", reply_to=s.get("msg"))
 
     def _finish(self, s: dict, price: float | None, why: str, now: pd.Timestamp) -> None:
@@ -565,10 +572,10 @@ def format_weekly(results: list[dict], running: int, start: pd.Timestamp, end: p
         f"✅ Wins: {len(wins)}   ❌ Losses: {len(losses)}" + (f"   ⚪ Breakeven: {even}" if even else ""),
         f"🎯 Win rate: {round(100 * len(wins) / len(results))}%",
         f"💰 Net: {net}",
-        f"🏆 Best: {best['symbol']} {best['side']} {'+' if best['pips'] >= 0 else ''}{best['pips']:g} {u(best)}",
+        f"🏆 Best: {shown(best['symbol'])} {best['side']} {'+' if best['pips'] >= 0 else ''}{best['pips']:g} {u(best)}",
     ]
     if worst["pips"] < 0:
-        lines.append(f"📉 Worst: {worst['symbol']} {worst['side']} {worst['pips']:g} {u(worst)}")
+        lines.append(f"📉 Worst: {shown(worst['symbol'])} {worst['side']} {worst['pips']:g} {u(worst)}")
     if running:
         lines.append(f"⏳ Still running: {running}")
     lines += ["", "Results count a fifth of the trade closed at each take-profit, and the rest where the signal ended.",

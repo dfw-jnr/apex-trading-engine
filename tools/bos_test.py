@@ -79,11 +79,17 @@ def orders(o, h, lo, c, atr, life, swing):
 def play(o, h, lo, c, j, e, stop, goal, last):
     """Result in R before the spread of a sell filled in candle j, and the candle it ended in."""
     risk = stop - e
-    for q in range(j, last + 1):
-        if h[q] >= stop:
-            return (e - (max(stop, o[q]) if q > j else stop)) / risk, q
-        if q > j and lo[q] <= goal:
-            return (e - goal) / risk, q
+    if h[j] >= stop:
+        return -1.0, j
+    a, size = j + 1, 16
+    while a <= last:
+        b = min(a + size, last + 1)
+        hit = (h[a:b] >= stop) | (lo[a:b] <= goal)
+        q = int(hit.argmax())
+        if hit[q]:
+            q += a
+            return ((e - max(stop, o[q])) if h[q] >= stop else (e - goal)) / risk, q
+        a, size = b, size * 4
     return (e - c[last]) / risk, last
 
 
@@ -159,7 +165,7 @@ def market(job):
                     rows.append(x.Index)
                     free = x.end
             s = tdf.loc[rows].assign(hours=hours)
-            luck = np.zeros((len(s), draws))
+            luck = np.full((len(s), max(draws, 1)), np.nan)
             for q, x in enumerate(s.itertuples()):  # same way, size and time of day, on another day near it
                 o, h, lo, c = sides[x.dir]
                 for w in range(draws):
@@ -167,8 +173,8 @@ def market(job):
                     j = min(max(j, 1), n - 2)
                     r, _ = play(o, h, lo, c, j, o[j], o[j] + x.risk, o[j] - x.reward, min(j + day, n - 1))
                     luck[q, w] = r - spread / x.risk
-            s["luck"] = luck.mean(axis=1) if draws else np.nan
-            kept.append(s)
+            s["luck"] = luck.mean(axis=1)
+            kept.append(s.assign(draws=list(luck)))
     return pd.concat(kept)
 
 
@@ -188,7 +194,7 @@ def main():
     with ProcessPoolExecutor() as ex:
         d = pd.concat(ex.map(market, jobs))
     if a.save:
-        d.to_csv(a.save, index=False)
+        d.drop(columns="draws").to_csv(a.save, index=False)
 
     def table(keys):
         g = d.groupby(keys, sort=False)

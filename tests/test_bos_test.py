@@ -29,3 +29,14 @@ def test_break_after_a_sweep_is_valid_and_the_next_one_is_not():
 def test_stop_counts_when_a_candle_touches_both():
     o, h, lo, c = (np.array(x, float) for x in ([10, 10], [10, 12], [10, 5], [10, 9]))
     assert bos_test.play(o, h, lo, c, 0, 10, 11, 8, 1) == (-1.0, 1)
+
+
+def test_external_high_and_low_hold_until_price_closes_through():
+    import external_test
+
+    o, h, lo, c = candles([100, 110, 104, 114, 98, 106, 100, 108, 90])
+    trend, top, low = external_test.external(h, lo, c, 4)
+    drop = 5 * 4  # the candle at 98
+    assert trend[drop] == -1 and h[top[drop]] > 113 and lo[low[drop]] < 98.5
+    assert set(trend[drop:]) == {-1}  # the swings between 98 and 108 are internal
+    assert lo[low[-1]] < 98

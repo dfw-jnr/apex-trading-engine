@@ -113,7 +113,7 @@ def test_it_never_reaches_an_account_or_the_bots_own_books(prices, tmp_path, mon
     now = b.index[s.i] + BAR + pd.Timedelta("1min")
     bot.step(now)
     snap = bot.snapshot()
-    assert [len(t["open"]) for t in snap["trials"]] == [0, 1] and snap["open"] == []
+    assert [len(t["open"]) for t in snap["trials"][:2]] == [0, 1] and snap["open"] == []
     bars = b.iloc[: s.i + 200]
     bot.step(now + pd.Timedelta("48h"))
     bot.mirror_open_trades()

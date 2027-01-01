@@ -50,18 +50,23 @@ def test_follow_ups_take_profits_then_breakeven(tmp_path, monkeypatch):
     tg.df.loc[tg.df.index[3] :, "low"] = 95.0  # a pullback past the entry: the signal lives on
     tg.follow(now)
     assert len(sent) == 1 and "TP1 hit: +50 pips" in sent[0][0]
-    assert "Keep the stop loss at 90.00 until TP2" in sent[0][0]
+    assert "Keep the stop loss at 90.00 until TP3" in sent[0][0]
     assert sent[0][1] == 42  # a reply under the signal
     tg.follow(now)
     assert len(sent) == 1  # nothing new, nothing repeated
     quotes.append({"bid": 110.0, "ask": 110.1})
     tg.follow(now + pd.Timedelta(minutes=1))
-    assert "TP2 hit" in sent[-1][0] and "Move the stop loss to entry (100.00)" in sent[-1][0]
-    quotes.append({"bid": 99.9, "ask": 100.0})  # back to the entry
+    assert "TP2 hit" in sent[-1][0] and "Move the stop loss" not in sent[-1][0]  # not yet: at TP3
+    quotes.append({"bid": 115.0, "ask": 115.1})
     tg.follow(now + pd.Timedelta(minutes=2))
+    assert "TP3 hit" in sent[-1][0] and "Move the stop loss to entry (100.00)" in sent[-1][0]
+    quotes.append({"bid": 99.9, "ask": 100.0})  # back to the entry
+    tg.follow(now + pd.Timedelta(minutes=3))
     assert "breakeven" in sent[-1][0] and tg.state["live"] == []
     r = tg.state["results"][0]
-    assert r["pips"] == 30 and r["tp"] == 2  # a fifth at TP1 (50) and a fifth at TP2 (100), the rest at entry
+    assert (
+        r["pips"] == 60 and r["tp"] == 3
+    )  # a fifth at each of TP1, TP2 and TP3 (50, 100, 150), the rest at entry
 
 
 def test_a_stop_after_tp1_counts_what_was_banked(tmp_path, monkeypatch):

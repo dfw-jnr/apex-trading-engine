@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from apex import asia_trial, brake, ntfy, trial
+from apex import asia_trial, brake, ntfy, structure_trial, trial
 from apex.checks import stale_reason
 from apex.config import RiskSettings
 from apex.data import resample
@@ -43,7 +43,13 @@ from apex.money import contract_size  # noqa: E402,F401 (re-exported)
 from apex.money import size as money_size  # noqa: E402
 
 # practice trials: their part of the state file, and their rules
-TRIALS = {"trial": trial, "asia_trial": asia_trial}
+TRIALS = {
+    "trial": trial,
+    "asia_trial": asia_trial,
+    "valid_break_trial": structure_trial.VALID,
+    "external_trial": structure_trial.EXTERNAL,
+}
+ALONE = ("valid_break_trial", "external_trial")  # these also run on markets the bot itself doesn't trade
 DEFAULT_STATE = {
     "enabled": False,
     "symbols": ["XAUUSD", "NAS100"],
@@ -283,14 +289,16 @@ class AutoBot:
     def _trial(self, key: str) -> dict:
         return self.state.setdefault(key, trial.fresh())
 
-    def _step_trials(self, symbol: str, work) -> None:
+    def _step_trials(self, symbol: str, work, keys=tuple(TRIALS)) -> None:
         """Runs one part of each trial. Whatever goes wrong there must not stop the bot's own trading."""
         if not self.trial:
             return
-        for key, module in TRIALS.items():
+        for key in keys:
+            module = TRIALS[key]
             try:
                 with self.lock:
-                    for msg in work(module, self._trial(key)):
+                    said = work(module, self._trial(key))
+                    for msg in said if key not in ALONE else ():  # those are many, and on their own card
                         self._log(msg)
             except Exception:  # noqa: BLE001
                 log.warning("practice trial %s failed on %s", key, symbol, exc_info=True)
@@ -317,8 +325,9 @@ class AutoBot:
             running = list(self.state["open"])
             for key in TRIALS if self.trial else ():
                 running += self._trial(key)["open"]
-            symbols = list(dict.fromkeys(self.state["symbols"] + [t["symbol"] for t in running]))
             enabled = self.state["enabled"]
+            watched = structure_trial.MARKETS if self.trial and enabled else ()
+            symbols = list(dict.fromkeys(self.state["symbols"] + [t["symbol"] for t in running] + list(watched)))
         for symbol in symbols:
             try:
                 self._step_symbol(
@@ -361,7 +370,11 @@ class AutoBot:
             return
         with self.lock:
             self.status[symbol].pop("closed", None)
+        done = bars[bars.index + bar_len <= now]
         if not trade:
+            if self.state["enabled"] and len(done) > 1 and market_open(symbol, now):
+                self._step_trials(symbol, lambda m, book: m.check_entry(
+                    book, symbol, done, 0.0, price, lambda: self._safe_quote(symbol), now), ALONE)  # fmt: skip
             return
 
         # 2) signals of closed candles only
@@ -369,7 +382,6 @@ class AutoBot:
         closed = sigs[sigs.index + bar_len <= now]
         if len(closed) < 2:
             return
-        done = bars[bars.index + bar_len <= now]
         trend = float(closed[f"score_{self.engine.timeframes[-1]}"].iloc[-1])
         self._step_trials(symbol, lambda m, book: m.check_entry(
             book, symbol, done, trend, price, lambda: self._safe_quote(symbol), now))  # fmt: skip

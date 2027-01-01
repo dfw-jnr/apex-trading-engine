@@ -192,3 +192,45 @@
   .tradebar .risk .explain-btn { min-width: 30px; width: 30px; min-height: 30px; height: 30px; margin-left: 2px; }
   .explain-box { bottom: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 90px); z-index: 90; } .rb-rules { gap: 4px 12px; padding-bottom: 6px; font-size: 12.5px; }
 }
+
+/* 1 Jan 2027: slimmer bars all round, so the chart gets the room */
+@media (max-width: 700px) {
+  :root { --safe-b: env(safe-area-inset-bottom, 0px); --tabs: calc(46px + max(0px, var(--safe-b) - 12px)); } /* the home line needs 20px, not all 34 */
+
+  .topbar { padding: calc(5px + env(safe-area-inset-top)) 10px 5px; gap: 5px 8px; }
+  .brand svg { width: 20px; height: 20px; }
+  .topbar #market-btn { height: 34px; gap: 8px; padding: 0 9px; }
+  .topbar #market-btn .mb-name small { display: none; }
+  .topbar #market-btn .mb-name b { font-size: 15px; }
+  .topbar .quote { display: grid; align-content: center; justify-items: end; min-height: 34px; height: 34px; min-width: 84px; line-height: 1.1; }
+  .topbar .quote b { font-size: 16px; } .topbar .quote span { margin: 0; font-size: 11px; line-height: 1.2; }
+  .topbar > #signal-pill { min-height: 30px; height: 30px; min-width: 88px; padding: 0 9px; font-size: 12.5px; }
+  .topbar .tf button { min-height: 30px; height: 30px; font-size: 13px; }
+  #theme { width: 34px; min-height: 30px; height: 30px; }
+
+  /* the challenge is a thin line along the top of the chart, the tools a small bar under it */
+  #prop-strip { top: 0; left: 0; right: 0; transform: none; width: auto; max-width: none; height: 22px; justify-content: space-between; gap: 8px; padding: 0 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; font-size: 11px; }
+  #prop-strip u { height: 4px; }
+  .chart-bar { top: 5px; padding: 1px; border-radius: 8px; }
+  .chart-bar button { min-width: 35px; min-height: 30px; height: 30px; }
+  .chart-bar svg { width: 16px; height: 16px; }
+  .chart-wrap:has(#prop-strip):not(:has(.replay-bar:not(.hidden))) .chart-bar { top: 27px; }
+  .draw-bar, .draw-style { top: 43px; } .draw-bar { max-height: calc(100% - 50px); }
+  .chart-wrap:has(#prop-strip) :is(.draw-bar, .draw-style) { top: 65px; } .chart-wrap:has(#prop-strip) .draw-bar { max-height: calc(100% - 72px); }
+
+  /* money and risk on one line, SELL and BUY under it */
+  .tradebar, [data-theme="minimal"] .tradebar { gap: 4px 8px; padding: 5px 10px 6px; align-items: center; }
+  .acct-mini { line-height: 1.15; } .acct-mini small { font-size: 11px; } .acct-mini b { font-size: 14px; }
+  .tradebar .risk { padding: 0 3px; height: 30px; min-height: 0; }
+  .risk button, .risk input#risk { min-height: 28px; height: 28px; } .risk button { min-width: 34px; }
+  .tradebar .risk .explain-btn { min-width: 26px; width: 26px; min-height: 26px; height: 26px; }
+  .sell, .buy, [data-theme="minimal"] :is(.sell, .buy) { display: flex; align-items: center; justify-content: center; gap: 8px; height: 38px; min-height: 0; padding: 0 8px; font-size: 13px; }
+  :is(.sell, .buy) br { display: none; } .sell span, .buy span { font-size: 16px; }
+
+  .rail, [data-theme="minimal"] .rail { padding-top: 3px; padding-bottom: 0; align-items: flex-start; }
+  .rail button { height: 41px; gap: 1px; }
+  .rail button, .rail button.on { font-size: 10.5px; }
+  .rail button i, .rail button.on i { width: 40px; height: 23px; border-radius: 7px; }
+  .rail button svg { width: 19px; height: 19px; }
+  .rail .bot-state { top: 1px; width: 8px; height: 8px; }
+}

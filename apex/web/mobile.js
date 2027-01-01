@@ -70,8 +70,9 @@ $("signal-pill").addEventListener("click", () => {
 });
 
 // ------------------------------------------------------------------ drawing tools behind a pencil
-const chartBar = root.querySelector(".chart-bar");
-if (chartBar) {
+function addPencil() {
+  const chartBar = root.querySelector(".chart-bar");
+  if (!chartBar || chartBar.querySelector(".phone-only")) return !!chartBar;
   const pen = document.createElement("button");
   pen.className = "phone-only"; pen.title = "Drawing tools"; pen.setAttribute("aria-label", "Drawing tools"); pen.setAttribute("aria-pressed", "false");
   pen.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16l1-4 8.500-8.500 3 3L8 15zM12 5l3 3"/></svg>';
@@ -80,7 +81,10 @@ if (chartBar) {
     pen.setAttribute("aria-pressed", String(root.classList.toggle("drawing")));
   });
   chartBar.prepend(pen);
+  return true;
 }
+// An iPhone can run this file before the chart has its tools: wait for them, or the drawing tools stay out of reach.
+if (!addPencil()) new MutationObserver((_, o) => { if (addPencil()) o.disconnect(); }).observe(root, { subtree: true, childList: true });
 
 // ------------------------------------------------------------------ swipe a page down to close it
 let from = null, moved = 0;

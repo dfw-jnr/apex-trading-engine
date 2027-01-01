@@ -2135,13 +2135,13 @@ function saveBacktest() {
   localStorage.setItem("apex-backtests", JSON.stringify(list.slice(0, 20)));
   // each trade also goes to the Journal, tagged "backtest"
   const jt = JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
-  for (const x of account.closed) jt.unshift({ key: `bt-${x.id}-${x.time}`, tag: "backtest", symbol: x.symbol, side: x.side, open: x.time, close: x.exitTime, minutes: ((x.exitTime ?? x.time) - x.time) / 60, pnl: x.pnl, entry: x.entry, exit: x.exit });
+  for (const x of account.closed) jt.unshift({ key: `bt-${x.id}-${x.time}`, tag: "backtest", by: "you", symbol: x.symbol, side: x.side, open: x.time, close: x.exitTime, minutes: ((x.exitTime ?? x.time) - x.time) / 60, pnl: x.pnl, entry: x.entry, exit: x.exit });
   localStorage.setItem("apex-backtest-trades", JSON.stringify(jt.slice(0, 500)));
 }
 function renderBtHistory() {
   const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
   const day = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : "?");
-  $("bt-history").innerHTML = list.length ? `<h3>Your past backtests</h3><div class="bt-trades">${list.map((b) => `<div><span>${escapeHtml(b.symbol)}</span><span>${day(b.from)} → ${day(b.to)}</span><span class="${b.pnl >= 0 ? "pos" : "neg"}">${b.n} trades · ${Math.round((100 * b.wins) / b.n)}% · ${b.pnl >= 0 ? "+" : ""}${fmt(b.pnl, 2)}</span></div>`).join("")}</div>` : "";
+  $("bt-history").innerHTML = list.length ? `<h3>Your past backtests</h3><div class="bt-trades">${list.map((b) => `<div><span>${escapeHtml(b.symbol)}</span><span>${day(b.from)} → ${day(b.to)}</span><span class="${b.pnl >= 0 ? "pos" : "neg"}">${b.n} trades · ${Math.round((100 * b.wins) / b.n)}% · ${b.pnl >= 0 ? "+" : ""}${fmt(b.pnl, 2)}</span><button type="button" class="ghost" data-bt-remove="${b.at}" title="Remove this backtest and its trades">Remove</button></div>`).join("")}</div>` : "";
 }
 renderBtHistory();
 
@@ -2974,6 +2974,8 @@ async function replayTrade(symbol, openTime) {
   startReplayAt(Math.max(50, i - 40));
   closePanel();
 }
+import("/static/btclean.js?v=20270101c").then((m) => m.initClean({ box: $("bt-clean"), history: $("bt-history"), api, fmt, decimals, escapeHtml, stamp, toast, changed: renderBtHistory }))
+  .catch((e) => console.error("btclean.js", e));
 import("/static/coach.js?v=20261230u").then((m) => {
   coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, note, pause: pauseReplay, stats: renderBtStats, renderAccount,
     save: () => { saveBacktest(); renderBtHistory(); } });

@@ -3101,4 +3101,4 @@ function watchElsewhere() {
   setInterval(checkProp, 30_000);
   setInterval(checkNews, 60_000);
 }
-import("/static/mine.js?v=20261231z").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20270101b").catch((e) => console.error("mine.js", e));

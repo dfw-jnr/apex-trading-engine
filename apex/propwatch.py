@@ -276,6 +276,19 @@ def cancel_orders(mt5, orders) -> int:
     return n
 
 
+def day_split(deals, since: float, tz: str) -> dict[str, list[float]]:
+    """Each day's closed trades and fees apart: MetaTrader's history shows a trade's profit without the
+    commission, which Exness books when the trade opens, so the day's result is the two together."""
+    out: dict[str, list[float]] = {}
+    for d in deals or ():
+        if float(d.time) < since or getattr(d, "type", 0) not in (0, 1):  # buys and sells, not balance
+            continue
+        day = out.setdefault(day_key(float(d.time), tz), [0.0, 0.0])
+        day[0] += float(getattr(d, "profit", 0) or 0)
+        day[1] += sum(float(getattr(d, k, 0) or 0) for k in ("commission", "swap", "fee"))
+    return {k: [round(a, 2), round(b, 2)] for k, (a, b) in out.items()}
+
+
 def trading_days(deals, since: float, tz: str, day_rule: str = "open") -> list[str]:
     """Days that count, as the firm counts them: a position opened that day ("open", FTMO) or a trade
     closed with a profit or loss ("pnl", FundedNext)."""
@@ -515,6 +528,7 @@ class PropWatch:
                 deals = None
             if deals is not None:
                 s["days"] = trading_days(deals, since, tz, rule.get("day_rule", "open"))
+                s["split"] = day_split(deals, since, tz)
                 trades = [float(d.time) for d in deals if getattr(d, "type", 0) in (0, 1)]
                 if trades:
                     s["last_trade"] = max(trades + [float(s.get("last_trade") or 0)])
@@ -542,7 +556,7 @@ class PropWatch:
                     "open_pnl": round(float(info["equity"]) - float(info["balance"]), 2),
                     "profit_open": round(float(info["equity"]) - float(s.get("base", s["start_balance"])), 2),
                     "curve": s.get("curve", [])[-400:],
-                    "results": sorted(s.get("results", {}).items())[-14:],
+                    "results": sorted(s.get("results", {}).items())[-14:], "split": s.get("split", {}),
                     "resets_in": next_reset(now, s.get("tz", RESET_TZ)) - now}  # fmt: skip
 
     def _progress(self, st: dict, info: dict, positions, now: float, mt5) -> None:

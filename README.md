@@ -19,12 +19,12 @@ APEX reads **30 technical indicators across three timeframes**, blends them into
 | **Risk management** | Half-Kelly sizing estimated from the last 50 trades, capped at 2% risk per trade. ATR-based stops with a 2R target. A daily loss limit, a max drawdown halt and a cool-down after a losing streak. |
 | **The Desk** | Six analysts (Trend, Momentum, Volatility, Volume, Multi-timeframe, Risk Manager) each argue the current bar in plain English. The Risk Manager can veto. The Desk then draws a trade plan (entry, SL, TP, support and resistance) on the chart for you to accept or reject. |
 | **Replay** | Pick any past day and trade it bar by bar. The future stays hidden and you get a score at the end. |
-| **Auto-trader** | When it's switched on, APEX trades its own signals in the practice account, both live and in Replay. |
+| **Auto-trader** | When it's switched on, APEX trades its own signals live in the practice account. It stays out of Replay, where only you trade. |
 | **Backtester** | An event-driven backtester with spread and commission. It reports return, win rate, profit factor, max drawdown, Sharpe ratio and the equity curve. |
 | **Brokers** | A `PaperBroker` for simulation (pessimistic fills: when stop and target fall inside the same bar, the stop wins, and a gap through the stop fills at the open). An `MT5Broker` for MetaTrader 5, tested against a fake terminal. |
 | **31 live markets** | Forex majors and crosses, gold, silver, platinum, oil, gas, copper, US30/NAS100/SPX500/GER40, and 8 cryptocurrencies. Plus demo markets and any OHLCV CSV you drop into `data/`. |
 
-| Replay + auto-trader | Backtest |
+| Replay | Backtest |
 |---|---|
 | ![Replay](docs/replay-autotrader.png) | ![Backtest](docs/backtest.png) |
 

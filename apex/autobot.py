@@ -327,7 +327,9 @@ class AutoBot:
                 running += self._trial(key)["open"]
             enabled = self.state["enabled"]
             watched = structure_trial.MARKETS if self.trial and enabled else ()
-            symbols = list(dict.fromkeys(self.state["symbols"] + [t["symbol"] for t in running] + list(watched)))
+            symbols = list(
+                dict.fromkeys(self.state["symbols"] + [t["symbol"] for t in running] + list(watched))
+            )
         for symbol in symbols:
             try:
                 self._step_symbol(

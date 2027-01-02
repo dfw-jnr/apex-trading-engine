@@ -2316,6 +2316,29 @@ async function runEvaluate() {
 
 const isPhone = () => window.matchMedia("(max-width: 700px)").matches;
 
+// Where a tapped phone notification points: /?sym=XAUUSD&view=chart, /?view=challenge or /?view=account.
+// Also sent by the service worker (sw.js) when APEX was already open.
+async function openLink(href) {
+  const u = new URL(href, location.origin), sym = u.searchParams.get("sym"), view = u.searchParams.get("view");
+  const rail = (name) => document.querySelector(`.rail button[data-open="${name}"]`);
+  const show = (name) => { const b = rail(name); if (b && !b.classList.contains("on")) b.click(); return b; };
+  if (sym && [...$("symbol").options].some((o) => o.value === sym)) {
+    if (sym !== state.symbol) { localStorage.setItem("apex-symbol", sym); $("symbol").value = sym; loadSymbol(sym); }
+    if (!view || view === "chart") $("panel-close").click(); // the chart itself, on the phone too
+  }
+  if (view === "account") show("account");
+  if (view === "challenge") {
+    for (let i = 0; i < 25 && !rail("me"); i++) await new Promise((r) => setTimeout(r, 200)); // mine.js adds it
+    if (!show("me")) return;
+    for (let i = 0; i < 25; i++) {
+      const t = document.querySelector('.mine-tabs [data-tab="challenge"]');
+      if (t) { if (!t.classList.contains("on")) t.click(); break; }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "apex-open") openLink(e.data.url); });
+
 function closePanel() {
   $("panel").classList.add("closed");
   $("home").classList.add("hidden");
@@ -2715,6 +2738,9 @@ $("map-now").addEventListener("click", async () => {
     `<optgroup label="${cat}">${list.map((s) => `<option value="${s.symbol}" title="${s.name}">${s.symbol.replace("DEMO:", "")} · ${s.name}</option>`).join("")}</optgroup>`).join("");
   account.load();
   renderAccount();
+  // A tapped notification opens APEX at its market (/?sym=CRASH1000): that comes before the last one viewed.
+  const linked = new URLSearchParams(location.search).get("sym");
+  if (linked && symbols.some((s) => s.symbol === linked)) localStorage.setItem("apex-symbol", linked);
   const saved = localStorage.getItem("apex-symbol");
   const first = symbols.find((s) => s.symbol === saved)?.symbol ?? "XAUUSD";
   $("symbol").value = first;
@@ -2731,6 +2757,7 @@ $("map-now").addEventListener("click", async () => {
   setInterval(loadBot, 20_000);
   panes.start(first, state.displayMin);
   await loadSymbol(first);
+  if (location.search) { openLink(location.href); history.replaceState(null, "", "/"); }
   watchOtherMarkets();
   setInterval(watchOtherMarkets, 30_000);
   loadHomeWatch(); // so Home opens with its boxes already there

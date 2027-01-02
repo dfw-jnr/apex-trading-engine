@@ -165,3 +165,14 @@ def test_a_missing_windows_root_is_fetched_once_then_the_push_is_sent_again(monk
     monkeypatch.setattr(wp, "_warm_windows_roots", lambda host: calls.append(host) or True)
     assert wp._post("https://web.push.apple.com/x", b"", {}) == 201
     assert calls == ["post", "web.push.apple.com", "post"]
+
+
+def test_tapping_a_notification_opens_the_right_place():
+    assert (
+        wp.link_for("APEX price alert", "CRASH1000 reached 5,436.32. Now 5,440.1.")
+        == "/?sym=CRASH1000&view=chart"
+    )
+    assert wp.link_for("APEX bot", "XAUUSD: closed BUY (stop loss), -12.50.") == "/?sym=XAUUSD&view=chart"
+    assert wp.link_for("APEX challenge account", "Daily loss 80% used") == "/?view=challenge"
+    assert wp.link_for("APEX challenge account", "Algo Trading is off in its MetaTrader") == "/?view=account"
+    assert wp.link_for("APEX test", "Phone notifications from APEX work.") == "/"

@@ -23,6 +23,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import ssl
 import struct
@@ -431,6 +432,17 @@ def _post(url: str, data: bytes, headers: dict, retry: bool = True) -> int:
     except OSError as e:
         log.warning("push service unreachable: %s", e)
         return 0
+
+
+def link_for(title: str, text: str) -> str:
+    """Where tapping the notification opens APEX: the market's chart, the Challenge page or the Account page."""
+    t = f"{title} {text}".lower()
+    if "algo trading" in t:
+        return "/?view=account"
+    if "challenge" in title.lower():
+        return "/?view=challenge"
+    m = re.match(r"\s*([A-Z][A-Z0-9]{2,11})\b", text or "")
+    return f"/?sym={m.group(1)}&view=chart" if m else "/"
 
 
 def kind_of(title: str) -> str:

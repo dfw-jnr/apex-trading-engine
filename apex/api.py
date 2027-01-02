@@ -665,7 +665,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     app.config["ALERTS"] = alerts
 
     # Phone notifications through the Home Screen app, even with APEX closed (apex.webpush).
-    from apex.webpush import WebPush, kind_of
+    from apex.webpush import WebPush, kind_of, link_for
 
     push = WebPush(Path(settings.data_dir) / "push.json")
     app.config["PUSH"] = push
@@ -674,7 +674,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def _push_owner(text: str, title: str, urgent: bool) -> bool:
         if not any(push.subs.get(i) for i in owner_ids):
             return False
-        push.send_later(owner_ids, title, text, kind=kind_of(title), urgent=urgent)
+        push.send_later(owner_ids, title, text, kind=kind_of(title), urgent=urgent, url=link_for(title, text))
         return True
 
     alerts.push = _push_owner
@@ -729,7 +729,9 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     practice = PracticeBook(Path(settings.data_dir) / "accounts", _market_meta,
                             owner_topic=os.getenv("APEX_NTFY_TOPIC") or None, owner_email=owner_email)  # fmt: skip
     app.config["PRACTICE"] = practice
-    practice.push = lambda stem, m: push.send_later(stem, "APEX price alert", m, kind="alert")  # guests' own
+    practice.push = lambda stem, m: push.send_later(
+        stem, "APEX price alert", m, kind="alert", url=link_for("APEX price alert", m)
+    )  # guests' own
     practice.owner_tell = lambda m: alerts.tell(
         m, "APEX price alert" if " reached " in m else "APEX practice"
     )

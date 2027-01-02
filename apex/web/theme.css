@@ -921,3 +921,13 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .mine .firms .firm:hover { border-color: var(--tint); } .mine .firms .firm[aria-pressed="true"] { border-color: var(--tint); box-shadow: inset 0 0 0 1px var(--tint); background: color-mix(in srgb, var(--tint) 5%, var(--surface)); }
 .plan { border-top: 3px solid var(--tint); } .plan.now { border-color: var(--tint); } .plan-road { background: color-mix(in srgb, var(--tint) 9%, transparent); } .plan-road li:not(:last-child) b { color: var(--tint); } .plan-road li + li::before { border-color: var(--tint); }
 .firms [data-tint] em { background: color-mix(in srgb, var(--tint) 15%, transparent); color: var(--tint); }
+
+/* More drawing tools (tools.js): favourites on the bar, the highlighter and the arrow marker */
+.draw-flyout { max-height: min(70vh, 460px); overflow-y: auto; }
+.draw-flyout button { position: relative; padding-right: 30px; }
+.draw-flyout .star { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 13px; color: var(--muted); opacity: 0; transition: opacity .15s, color .15s; }
+.draw-flyout button:hover .star, .draw-flyout .star.on { opacity: 1; }
+.draw-flyout .star.on { color: #f5a623; }
+@media (hover: none) { .draw-flyout .star { opacity: .55; } }
+.draw-layer .stroke.brush.hl { stroke-width: calc(var(--w, 2px) * 7); opacity: .35; stroke-linecap: round; }
+.draw-layer .fillc.solid { fill: var(--c, var(--accent)); }

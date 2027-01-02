@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from apex.files import save_text
+from apex.files import read_json, save_text
 from apex.mytrades import CHALLENGES
 
 log = logging.getLogger("apex.propwatch")
@@ -379,14 +379,20 @@ class PropWatch:
         self._next_close = 0.0  # while closing keeps failing: not before this time
         self._close_why: dict[int, str] = {}  # ticket -> why it couldn't be closed, for the page
         self._lock = threading.RLock()
-        self.state: dict[str, Any] = {}
-        if self.path.exists():
-            try:
-                self.state = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                self.state = {}
+        self.state: dict[str, Any] = self._load()
         if live is not None:
             live.prop_guard = self.guard
+
+    def _load(self) -> dict[str, Any]:
+        doc = read_json(self.path, {})  # waits for OneDrive: starting empty would forget the whole challenge
+        return doc if isinstance(doc, dict) else {}
+
+    def reload(self) -> None:
+        """Read the challenge again: another laptop ran it while this one stood by."""
+        with self._lock:
+            self.state = self._load()
+            self._said.clear()
+            self._same = None
 
     def save(self) -> None:
         # Checked every few seconds; the file sits in OneDrive, which uploads every write. Write when something
@@ -522,7 +528,10 @@ class PropWatch:
                     f"this challenge phase has {self.state['result']}: start the next one first",
                 )
             safe = float(self.state.get("safety_pct", GUARD_PCT))
-            at_risk = open_risk(mt5, mt5.positions_get() or ())
+            held = mt5.positions_get()
+            if held is None:  # an error, not "no trades": how much is at risk isn't known
+                return False, 0.0, "its open trades can't be read right now"
+            at_risk = open_risk(mt5, held)
             room = min(st["daily"]["limit"] * safe / 100 - st["daily"]["used"],
                        st["max"]["limit"] * safe / 100 - st["max"]["used"]) - at_risk  # fmt: skip
             if room <= 0:

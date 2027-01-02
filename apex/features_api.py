@@ -231,13 +231,13 @@ def register(
         if b.get("stop"):
             store.state["challenge"] = None
         else:
-            if b.get("preset") not in CHALLENGES:
+            if str(b.get("preset")) not in CHALLENGES:
                 return {"error": "Pick a challenge"}, 400
             try:
                 start_balance = float(b.get("start_balance") or 10000)
             except (TypeError, ValueError):
                 return {"error": "The starting balance must be a number"}, 400
-            if start_balance <= 0:
+            if not start_balance > 0:
                 return {"error": "The starting balance must be above 0"}, 400
             who = b.get("who") if b.get("who") in ("bot", "you") else "bot"
             store.state["challenge"] = {"preset": b["preset"], "who": who, "account": b.get("account"),
@@ -303,6 +303,14 @@ def register(
 
     # ------------------------------------------------------------------ the watcher: phone notices only
 
+    def owner_alert(text: str, title: str) -> None:
+        """To the owner's private Telegram chat and phone, like every other important alert."""
+        alerts = app.config.get("ALERTS")
+        if alerts is None:
+            ntfy.post(topic(), text, title=title, tags="warning")
+        else:
+            alerts.tell(text, title)
+
     def warn_once(key: str, text: str, title: str, tags: str) -> None:
         day = time.strftime("%Y-%m-%d", time.gmtime())
         warned = store.state["warned"]
@@ -313,7 +321,10 @@ def register(
             for k in list(warned)[:100]:
                 del warned[k]
         store.save()
-        ntfy.post(topic(), text, title=title, tags=tags)
+        if tags == "warning":
+            owner_alert(text, title)
+        else:  # the daily news notes stay off Telegram: several a day, and the page shows them
+            ntfy.post(topic(), text, title=title, tags=tags)
 
     def check_setups(now: float) -> None:
         by_symbol: dict[str, list[dict]] = {}
@@ -334,8 +345,8 @@ def register(
                     and int(used.timestamp()) != s["time"]
                 ):
                     s["last_alert"] = now
-                    ntfy.post(topic(), f"{s['name']} is back: the {symbol} chart looks {pct:.0f}% like your saved "
-                              "setup. Have a look; it's not a signal.", title="APEX: your setup", tags="mag")  # fmt: skip
+                    owner_alert(f"{s['name']} is back: the {symbol} chart looks {pct:.0f}% like your saved setup. "
+                                "Have a look; it's not a signal.", "APEX: your setup")  # fmt: skip
         store.save()
 
     def watch() -> None:
@@ -384,6 +395,8 @@ def register(
         notify=_challenge_alert,
         news=NEWS.events,
     )
+    if active is not None:
+        active.on_activate += [store.reload, stores.clear, prop.reload]
 
     @app.get("/api/prop")
     def prop_status():

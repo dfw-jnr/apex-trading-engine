@@ -22,7 +22,7 @@ import pandas as pd
 from apex import indicators as ind
 from apex.data import resample
 from apex.files import read_json, save_text
-from apex.hours import market_open
+from apex.hours import market_open, reopened
 
 log = logging.getLogger("apex.maps")
 
@@ -215,11 +215,12 @@ class MapBook:
                         self._dirty = True
         return df
 
-    def make(self, symbol: str) -> dict | None:
+    def make(self, symbol: str, now: pd.Timestamp | None = None) -> dict | None:
         df = self.record(symbol)
         sigs, strategy = self.analyse(symbol, df)
         m = make_map(symbol, df, sigs, strategy)
         if m:
+            m["made"] = (now or pd.Timestamp.now(tz="UTC")).isoformat()
             with self.lock:
                 self.maps.append(m)
                 self._save()
@@ -231,18 +232,20 @@ class MapBook:
         slot = now.floor(f"{EVERY_HOURS}h")
         with self.lock:
             last = next((m for m in reversed(self.maps) if m["symbol"] == symbol), None)
-        return last is None or pd.Timestamp(last["time"]) < slot
+        # When it was made, not its last candle: just after a slot begins that candle is still the one before it,
+        # and a new map was made every minute until the next candle.
+        return last is None or pd.Timestamp(last.get("made") or last["time"]) < slot
 
     def step(self, now: pd.Timestamp | None = None) -> None:
         if self.active and not self.active():
             return
         now = now or pd.Timestamp.now(tz="UTC")
         for symbol in self.symbols():
-            if not market_open(symbol, now):  # shut for the weekend
+            if not market_open(symbol, now) and not reopened(symbol, now, self.fetch):  # shut for the weekend
                 continue
             try:
                 if self.due(symbol, now):
-                    self.make(symbol)
+                    self.make(symbol, now)
                 else:
                     self.record(symbol)
                     with self.lock:

@@ -421,7 +421,12 @@ class Store:
     def __init__(self, path: Path):
         self.path = path
         self.lock = threading.RLock()
-        self.state = read_json(path, {}) or {}
+        self.reload()
+
+    def reload(self) -> None:
+        """Read the file (again: another laptop may have changed it while this one stood by)."""
+        doc = read_json(self.path, {})
+        self.state = doc if isinstance(doc, dict) else {}
         self.state.setdefault("notes", {})
         self.state.setdefault("guard", dict(GUARD_DEFAULTS))
         self.state.setdefault("checklist", ["The higher timeframe agrees", "My stop is set before I enter",

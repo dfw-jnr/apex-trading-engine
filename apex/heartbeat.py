@@ -32,6 +32,7 @@ import uuid
 from pathlib import Path
 
 from apex import ntfy
+from apex.files import read_json, save_text
 
 log = logging.getLogger("apex.heartbeat")
 NTFY = "https://ntfy.sh"
@@ -58,19 +59,15 @@ class Heartbeat:
         self.state = self._load()
 
     def _load(self) -> dict:
-        try:
-            doc = json.loads(self.path.read_text())
-            return doc if isinstance(doc, dict) else {}
-        except (OSError, ValueError):  # only alert bookkeeping: a fresh start is harmless
-            return {}
+        doc = read_json(self.path, {})  # waits for OneDrive: without it the booked alert is never cancelled
+        return doc if isinstance(doc, dict) else {}
 
     @property
     def enabled(self) -> bool:
         return os.getenv("APEX_OFFLINE_ALERT", "1") != "0" and bool(self.topic())
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.state))
+        save_text(self.path, json.dumps(self.state))
 
     def beat(self, now: float | None = None) -> bool:
         """Book the next alert and cancel the previous one. False when APEX is not healthy (no beat)."""

@@ -157,12 +157,13 @@ class PracticeBook:
         path = self.path(email)
         with self.lock:
             current = self.read_path(path)
-            if int(body.get("rev", -1)) != current.get("rev", 0):
+            rev = body.get("rev", -1)
+            if not isinstance(rev, int | float) or int(rev) != current.get("rev", 0):
                 return {"conflict": True, **current}, 409
             doc = {k: body.get(k, current.get(k)) for k in KEYS}
             for k in ("open", "closed", "alerts"):
                 doc[k] = doc.get(k) or []
-                if not isinstance(doc[k], list):
+                if not isinstance(doc[k], list) or not all(isinstance(x, dict) for x in doc[k]):
                     raise ValueError("bad account")
             # Trades closed on bad prices and reopened on the laptop: a device that still has the old
             # close must not close them again.
@@ -253,31 +254,32 @@ class PracticeBook:
                 except Exception:  # noqa: BLE001 - then this watcher settles them as before
                     running = set()
                 for t in list(doc.get("open") or []):
-                    if t.get("by") == "bot" and t.get("id") in running:
-                        continue  # the bot closes it, at its own price
                     try:
+                        if t.get("by") == "bot" and t.get("id") in running:
+                            continue  # the bot closes it, at its own price
                         hit = settle(t, bars(t["symbol"]))
-                    except Exception:  # noqa: BLE001 - one market failing must not stop the rest
+                        if hit:
+                            price, reason, when = hit
+                            pnl = close_trade(doc, t, price, reason, when)
+                    except Exception:  # noqa: BLE001 - one market (or one broken trade) must not stop the rest
                         continue
                     if hit:
-                        price, reason, when = hit
-                        pnl = close_trade(doc, t, price, reason, when)
                         changed = True
                         messages.append(
                             f"{t['symbol']}: {t['side']} closed by {reason}, {'+' if pnl >= 0 else ''}{pnl:,.2f}."
                         )
                 for a in doc.get("alerts") or []:
-                    if a.get("triggered"):
-                        continue
                     try:
-                        price = float(bars(a["symbol"])["close"].iloc[-1])
+                        if a.get("triggered"):
+                            continue
+                        price, level = float(bars(a["symbol"])["close"].iloc[-1]), float(a["price"])
                     except Exception:  # noqa: BLE001
                         continue
-                    if (price >= a["price"]) if a.get("dir") == "above" else (price <= a["price"]):
+                    if (price >= level) if a.get("dir") == "above" else (price <= level):
                         a["triggered"] = int(time.time())
                         changed = True
                         note = f" ({a['note']})" if a.get("note") else ""
-                        messages.append(f"{a['symbol']} reached {a['price']:,}{note}. Now {price:,}.")
+                        messages.append(f"{a['symbol']} reached {level:,}{note}. Now {price:,}.")
                 if changed:
                     doc["rev"] = doc.get("rev", 0) + 1
                     self._write(path, doc)

@@ -5,10 +5,18 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import threading
 import time
 from pathlib import Path
 
 log = logging.getLogger("apex.files")
+_locks: dict[str, threading.Lock] = {}  # one per saved file: two threads saving it share its .tmp name
+_locks_guard = threading.Lock()
+
+
+def _lock_for(path: Path) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(str(path), threading.Lock())
 
 
 def put_in_place(tmp: Path, path: Path, tries: int = 8) -> None:
@@ -33,16 +41,18 @@ def save_text(path: Path, text: str) -> bool:
     The shared data folder sits in OneDrive and is indexed by Windows: every write, even of the very same
     text, is uploaded and indexed again. Files saved each minute "just in case" kept the PC busy all day.
     """
-    try:
-        if path.read_bytes() == text.encode("utf-8"):
-            return False
-    except OSError:
-        pass  # not there yet, or open in another program for a moment: save it the normal way
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(text.encode("utf-8"))
-    put_in_place(tmp, path)
-    return True
+    data = text.encode("utf-8")
+    with _lock_for(path):
+        try:
+            if path.read_bytes() == data:
+                return False
+        except OSError:
+            pass  # not there yet, or open in another program for a moment: save it the normal way
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        put_in_place(tmp, path)
+        return True
 
 
 def read_json(path: Path, default, tries: int = 8):

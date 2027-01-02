@@ -265,9 +265,9 @@ INTERVALS = {
 }
 # Candle sizes only for looking at the chart (signals stay on the engine's own timeframes).
 VIEW_INTERVALS = {
-    "5min": {"binance": "5m", "yahoo": ("5m", "60d"), "mt5": "TIMEFRAME_M5", "ttl": 2},
-    "1d": {"binance": "1d", "yahoo": ("1d", "10y"), "mt5": "TIMEFRAME_D1", "ttl": 30},
-    "1w": {"binance": "1w", "yahoo": ("1wk", "10y"), "mt5": "TIMEFRAME_W1", "ttl": 60},
+    "5min": {"binance": "5m", "yahoo": ("5m", "60d"), "twelvedata": "5min", "mt5": "TIMEFRAME_M5", "ttl": 2},
+    "1d": {"binance": "1d", "yahoo": ("1d", "10y"), "twelvedata": "1day", "mt5": "TIMEFRAME_D1", "ttl": 30},
+    "1w": {"binance": "1w", "yahoo": ("1wk", "10y"), "twelvedata": "1week", "mt5": "TIMEFRAME_W1", "ttl": 60},
 }
 YAHOO_RANGE = {"1min": "7d", "5min": "60d", "15min": "60d"}
 
@@ -375,10 +375,14 @@ def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min")
             raise ProviderError(
                 f"MT5 initialize failed, is the terminal open and logged in? {mt5.last_error()}"
             )
-    if ticker not in _mt5_names:
+    name = _mt5_names.get(ticker)
+    if not name:
         symbols = (mt5.symbols_get() if hasattr(mt5, "symbols_get") else None) or []
-        _mt5_names[ticker] = resolve_mt5_symbol(ticker, [s.name for s in symbols]) if symbols else ticker
-    name = _mt5_names[ticker]
+        name = resolve_mt5_symbol(ticker, [s.name for s in symbols]) if symbols else ticker
+        if (
+            name and symbols
+        ):  # only an answer from the broker's own list is kept: that list can still be loading
+            _mt5_names[ticker] = name
     if not name:
         raise ProviderError(f"mt5: your broker has no symbol like {ticker}")
     mt5.symbol_select(name, True)
@@ -609,6 +613,8 @@ class MarketData:
         elif meta["source"] == "yahoo":
             iv, rng = spec["yahoo"]
             df = fetch_yahoo(ticker, interval=iv, range_=rng)
+        elif meta["source"] == "twelvedata":
+            df = fetch_twelvedata(ticker, self.twelvedata_key or "", interval=spec["twelvedata"])
         else:
             raise ProviderError(f"{meta['source']} has no {interval} candles here")
         with self._lock:

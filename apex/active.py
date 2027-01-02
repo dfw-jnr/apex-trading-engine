@@ -92,17 +92,29 @@ class ActiveLock:
         self.clock = clock
         self.on_activate: list[Callable[[], None]] = []  # run when this laptop takes over from another
         self._active: bool | None = None
+        self._last: dict | None = None  # the last reading that worked
         self._lock = threading.Lock()
         self._stop = threading.Event()
 
     # ------------------------------------------------------------------ the file
 
     def holder(self) -> dict | None:
-        try:
-            doc = json.loads(self.path.read_text(encoding="utf-8"))
-            return doc if isinstance(doc, dict) and doc.get("machine") else None
-        except (OSError, ValueError):
-            return None
+        """Who holds the lock. OneDrive can lock the file for a moment: that is tried again, and after that the
+        last good reading counts (it goes stale after 3 minutes like any other). Calling it "nobody" let the
+        laptop standing by trade and post next to the active one."""
+        for i in range(4):
+            try:
+                doc = json.loads(self.path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                self._last = None
+                return None
+            except (OSError, ValueError):
+                if i < 3:
+                    time.sleep(0.05)
+                continue
+            self._last = doc if isinstance(doc, dict) and doc.get("machine") else None
+            return self._last
+        return self._last
 
     def _write(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

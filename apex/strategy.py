@@ -105,6 +105,8 @@ class StrategyChooser:
         # The page, the bot and the maps all ask about the same markets: answer repeats from memory
         # until a new price arrives.
         # Same candle and less than a minute old counts as the same answer.
+        if df.attrs.get("own"):  # candles sent along with a request: never mixed up with the market's own
+            return self._analyse(df, engine, symbol)
         key = (symbol, engine.timeframes, engine.weights, engine.threshold, len(df), df.index[-1])
         with self._lock:
             busy = self._busy.setdefault(symbol, threading.Lock())
@@ -128,7 +130,7 @@ class StrategyChooser:
         base = resample(df, engine.timeframes[0])
         regimes = regime.classify(base)
         ml_score = None
-        if ml.available():
+        if ml.available() and not df.attrs.get("own"):  # its models are kept under the market's name
             try:
                 ml_score = ml.FORECASTER.scores(df, engine, symbol, evaluated)
             except Exception:  # a model failure must never take the signals down
@@ -146,7 +148,9 @@ class StrategyChooser:
         )
 
     def choose(self, df, engine, symbol, evaluated, regimes, ml_score, checks=None) -> Choice:
-        key = (symbol, engine.timeframes, engine.threshold, smart_money_may_trade())
+        key = (symbol, engine.timeframes, engine.weights, engine.threshold, smart_money_may_trade())
+        if df.attrs.get("own"):
+            return self._run(df, engine, evaluated, regimes, ml_score, checks, symbol)
         with self._lock:
             hit = self._cache.get(key)
         if hit and time.time() - hit.at < self.ttl_seconds:

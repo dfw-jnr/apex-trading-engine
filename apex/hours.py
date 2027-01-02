@@ -122,6 +122,18 @@ def closed_reason(symbol: str, now: pd.Timestamp | None = None) -> str | None:
     return None
 
 
+def reopened(symbol: str, now: pd.Timestamp, fetch) -> bool:
+    """Ask a market that looks shut by the broker for a fresh price: is it open after all? Without that, a market
+    nobody else reads would keep its old last price and stay "closed" after the holiday."""
+    if weekend(now) or not holiday_closed(symbol):
+        return False
+    try:
+        fetch(symbol)
+    except Exception:  # noqa: BLE001 - no price: still shut
+        return False
+    return market_open(symbol, now)
+
+
 def market_open(symbol: str, now: pd.Timestamp | None = None) -> bool:
     if never_closes(symbol):
         return True

@@ -170,7 +170,9 @@ class AutoBot:
 
     def reset(self) -> dict:
         with self.lock:
-            keep = {k: self.state[k] for k in ("enabled", "symbols", "risk_pct")}
+            keep = {
+                k: self.state[k] for k in ("enabled", "symbols", "risk_pct", "protect") if k in self.state
+            }
             # the record is the point of a trial
             keep |= {k: self.state[k] for k in TRIALS if k in self.state}
             self.state = {**json.loads(json.dumps(DEFAULT_STATE)), **keep}
@@ -182,11 +184,26 @@ class AutoBot:
     def close(self, position_id: str, reason: str = "closed by you") -> dict:
         with self.lock:
             t = next((p for p in self.state["open"] if p["id"] == position_id), None)
+        price = self._exit_price(t) if t else None  # asks the broker: not while holding the lock
+        with self.lock:
+            t = next((p for p in self.state["open"] if p["id"] == position_id), None)
             if t:
-                price = self.status.get(t["symbol"], {}).get("price") or t["entry"]
                 self._close(t, price, reason)
                 self._save()
         return self.snapshot()
+
+    def _exit_price(self, t: dict) -> float:
+        """What closing this trade now really gives: the bid for a buy, the ask for a sell."""
+        q = self._safe_quote(t["symbol"])
+        if q and q.get("bid") and q.get("ask"):
+            return float(q["bid"] if t["dir"] > 0 else q["ask"])
+        bid = self.status.get(t["symbol"], {}).get("price")
+        if not bid:  # just started: no round has looked at this market yet
+            try:
+                bid = float(self.fetch(t["symbol"])[0]["close"].iloc[-1])
+            except Exception:  # noqa: BLE001 - no price at all: out where it got in
+                return t["entry"]
+        return bid + (float(t.get("spread") or 0) if t["dir"] < 0 else 0)
 
     # ---------------------------------------------------------------- account
 
@@ -222,7 +239,7 @@ class AutoBot:
                 ],  # fmt: skip
                 "closed": self.state["closed"][-30:][::-1],
                 "log": self.state["log"][:50],
-                "markets": self.status,
+                "markets": {k: dict(v) for k, v in self.status.items()},  # copies: the bot keeps writing
                 "notifications": bool(self.topic()),
                 "telegram": self.telegram,
                 "protection": self.guard.status(),

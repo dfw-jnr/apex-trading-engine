@@ -42,7 +42,13 @@ def from_records(records: list[dict]) -> pd.DataFrame:
     df.columns = [c.strip().lower() for c in df.columns]
     if "time" not in df.columns:
         raise ValueError("each candle needs a 'time' field")
-    df["time"] = pd.to_datetime(df["time"], utc=True)
+    if pd.api.types.is_numeric_dtype(
+        df["time"]
+    ):  # seconds, as APEX's own candles have them (or milliseconds)
+        unit = "ms" if df["time"].max() > 1e11 else "s"
+        df["time"] = pd.to_datetime(df["time"], unit=unit, utc=True)
+    else:
+        df["time"] = pd.to_datetime(df["time"], utc=True)
     return validate_ohlcv(df.set_index("time"))
 
 

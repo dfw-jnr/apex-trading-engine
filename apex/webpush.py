@@ -259,10 +259,16 @@ class WebPush:
         self._post = post or _post
         self.clock = clock
         self._lock = threading.Lock()
-        doc = read_json(self.path, None)
-        self.subs: dict[str, list[dict]] = doc if isinstance(doc, dict) else {}
+        self.subs: dict[str, list[dict]] = {}
+        self.reload()
         self._private: int | None = None
         self.last: list[int] = []  # what the push services answered the last send (for the test button)
+
+    def reload(self) -> None:
+        """Read the phones (again: another laptop may have added one while this one stood by)."""
+        doc = read_json(self.path, None)
+        with self._lock:
+            self.subs = doc if isinstance(doc, dict) else {}
 
     # -- the key pair
     def _key(self) -> int:

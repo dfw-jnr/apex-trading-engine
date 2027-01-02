@@ -62,6 +62,10 @@ DEMO_MARKETS = {
 }
 
 
+class MissingField(KeyError):
+    """A field the request needs isn't there (other KeyErrors are unknown markets)."""
+
+
 class NumpyJSONProvider(DefaultJSONProvider):
     """numpy scalars, NaN and Timestamps are not JSON by default (a classic source of HTTP 500s)."""
 
@@ -171,9 +175,16 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     def _frame(body: dict) -> tuple[str, pd.DataFrame]:
         if body.get("candles"):
-            return body.get("symbol", "CUSTOM"), from_records(body["candles"])
+            df = from_records(body["candles"])
+            df.attrs["own"] = True
+            return body.get("symbol") or "CUSTOM", df
         symbol = body.get("symbol") or request.args.get("symbol") or _symbols()[0]
         return symbol, _market(symbol)
+
+    def _need(body: dict, *fields: str) -> None:
+        for field in fields:
+            if body.get(field) in (None, ""):
+                raise MissingField(field)
 
     # ------------------------------------------------------------------ errors
 
@@ -195,6 +206,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.errorhandler(KeyError)
     def _not_found(exc):
+        if isinstance(exc, MissingField):
+            return jsonify(error=f"{exc.args[0]} is missing"), 400
         return jsonify(error=f"unknown symbol {exc.args[0]}"), 404
 
     # Candles and signals are big JSON (hundreds of KB); compressed they are about a sixth of that,
@@ -349,19 +362,22 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         # The same market asked again within the same candle (another device, a refresh): reuse the answer.
         key = (
             symbol,
-            bool(body.get("candles")),
             engine.timeframes,
             engine.weights,
             engine.threshold,
             len(df),
             df.index[-1],
         )
-        hit = analysis_cache.get(symbol)
+        own = bool(
+            body.get("candles")
+        )  # candles sent along: another set can have the same length and last time
+        hit = None if own else analysis_cache.get(symbol)
         if hit and hit[0] == key and time.time() - hit[2] < 60:
             return {**hit[1], "news": _news(symbol)}
         plain = not any(k in body for k in ("candles", "timeframes", "weights", "threshold"))
         out = _analysis(symbol, df, engine, plain)
-        analysis_cache[symbol] = (key, out, time.time())
+        if not own:
+            analysis_cache[symbol] = (key, out, time.time())
         return {**out, "news": _news(symbol)}
 
     analysis_cache: dict = {}
@@ -504,6 +520,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def risk_size():
         body = request.get_json(silent=True) or {}
         _no_trading(body.get("symbol"))
+        _need(body, "equity", "entry", "stop")
         equity, entry, stop = float(body["equity"]), float(body["entry"]), float(body["stop"])
         if body.get("symbol"):
             pct = min(
@@ -525,6 +542,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def account():
         if no := _owner_only():  # the laptop's own paper broker: the owner's
             return no
+        _guard_now()
         return {
             "broker": settings.broker,
             "balance": round(broker.balance(), 2),
@@ -532,6 +550,18 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             "positions": [p.to_dict() for p in broker.positions()],
             "protection": guard.status(),
         }
+
+    guard_bar: list = [None]  # the 15-minute candle the loss protection last counted
+
+    def _guard_now() -> None:
+        """Keep the loss protection's clock going: it counts candles, and nothing else here calls it. Without
+        this a losing streak paused the account for good and the daily limit never applied."""
+        now = pd.Timestamp.now(tz="UTC")
+        bar = now.floor("15min")
+        gone = 1 if guard_bar[0] is None else int((bar - guard_bar[0]) / pd.Timedelta("15min"))
+        for _ in range(min(gone, settings.risk.cooldown_bars + 1)):
+            guard.on_bar(now, broker.equity())
+        guard_bar[0] = bar
 
     @app.post("/api/orders")
     def place_order():
@@ -541,12 +571,14 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             return no
         body = request.get_json(silent=True) or {}
         _no_orders(body.get("symbol"))
+        _need(body, "symbol", "side", "volume")
+        _guard_now()
         ok, why = guard.can_trade(broker.equity())
         if not ok:
             return jsonify(error=f"blocked by loss protection: {why}"), 409
         position = broker.place_order(
             symbol=body["symbol"],
-            side=Side(body["side"].upper()),
+            side=Side(str(body["side"]).upper()),
             volume=float(body["volume"]),
             price=_clean(body.get("price")),
             stop_loss=_clean(body.get("stop_loss")),
@@ -588,6 +620,16 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         forwarded = request.headers.get("X-Forwarded-For") or request.headers.get("X-Forwarded-Host")
         if (host not in LOCAL_HOSTS or forwarded) and not request.headers.get("ngrok-auth-user-email"):
             return {"error": "Sign in first: open APEX through its phone link with your Google account."}, 403
+        return None
+
+    @app.before_request
+    def _no_other_sites():
+        # Another website open in the same browser can post here, and on this PC no sign-in is needed: a page
+        # somewhere could reset the bot or close its trades. Browsers say where a request comes from.
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return None
+        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+            return {"error": "That request came from another website, so APEX refused it."}, 403
         return None
 
     def _is_owner() -> bool:
@@ -888,7 +930,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.post("/api/telegram/test")
     def telegram_test():
-        if _who() != owner_email:
+        if not _is_owner():
             return {"error": "only the owner can do this"}, 403
         if not telegram.token:
             return {"ok": False, "error": "APEX_TELEGRAM_TOKEN is not set in .env"}
@@ -915,7 +957,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     for part in (telegram, status_bot, bots, maps, practice, live, guest_brokers):
         part.active = active
-    active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload]
+    active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload, push.reload, alerts.reload]
 
     from apex.features_api import register as register_my_trading
 
@@ -931,7 +973,10 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     def active_take_over():
         if no := _owner_only():
             return no
-        return active.take_over()
+        try:
+            return active.take_over()
+        except OSError:  # OneDrive holds the file
+            return {"error": "The shared folder is busy. Try again in a few seconds."}, 503
 
     if start_bot:
         active.start()

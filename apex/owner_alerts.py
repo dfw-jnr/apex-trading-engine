@@ -25,6 +25,7 @@ from apex.files import read_json, save_text
 
 log = logging.getLogger("apex.owner_alerts")
 DEDUPE = 6 * 3600  # seconds the same alert stays said
+RETRY = 60  # an alert that reached nobody may be said again after this many seconds
 PER_HOUR = 20
 
 
@@ -37,10 +38,15 @@ class OwnerAlerts:
         self.clock = clock
         self.push: Callable[[str, str, bool], bool] | None = None  # (text, title, urgent): the owner's phones
         self._lock = threading.Lock()
+        self.reload()
+
+    def reload(self) -> None:
+        """Read the file (again: another laptop may have changed it while this one stood by)."""
         doc = read_json(self.path, None)
-        self.state = doc if isinstance(doc, dict) else {}
-        self.state.setdefault("telegram", True)
-        self.state.setdefault("sent", {})
+        with self._lock:
+            self.state = doc if isinstance(doc, dict) else {}
+            self.state.setdefault("telegram", True)
+            self.state.setdefault("sent", {})
 
     @property
     def telegram(self) -> bool:
@@ -82,6 +88,11 @@ class OwnerAlerts:
         topic = self.topic()
         if topic:
             ok = ntfy.post(topic, text, title=title, tags="warning" if urgent else "bell") or ok
+        if not ok:
+            with self._lock:
+                if self.state["sent"].get(key) == now:
+                    self.state["sent"][key] = now - DEDUPE + RETRY
+                    self._save()
         return ok
 
 
@@ -91,8 +102,9 @@ def telegram_dm(
     """A sender for the owner's private chat with the bot: the chat id of a private chat is the user's id."""
 
     def send(text: str) -> bool:
-        t, who = token(), owner()
-        if not (t and who):
+        t = token()
+        who = owner() if t else None  # finding the owner asks Telegram, which needs the token
+        if not who:
             return False
         r = api(t, "sendMessage", {"chat_id": who, "text": text})
         return bool(r.get("ok"))

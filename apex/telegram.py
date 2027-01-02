@@ -38,7 +38,7 @@ import pandas as pd
 from apex.checks import pips, stale_reason, unit
 from apex.data import resample
 from apex.files import read_json, save_text
-from apex.hours import is_synthetic, market_open
+from apex.hours import is_synthetic, market_open, reopened
 from apex.news import GUARD as NEWS
 from apex.practice import past_stop
 from apex.profiles import risk_for
@@ -481,7 +481,7 @@ class TelegramSignals:
         self._sync(symbols)
         self.follow(now)  # first, so a signal that has just ended doesn't hold back a new one
         for symbol in symbols:
-            if not market_open(symbol, now):
+            if not market_open(symbol, now) and not reopened(symbol, now, self.fetch):
                 # Weekend: nothing to send for a shut market. Its signals start again once it opens.
                 self.state.setdefault("pending", {}).pop(symbol, None)
                 continue
@@ -528,8 +528,8 @@ class TelegramSignals:
                 s["updated"] = now.isoformat()
                 self.send(format_update(s, now, self._price_for(s)), reply_to=s.get("msg"))
         report = self.weekly(now)
-        if report:
-            self.send(report)
+        if report and not self.send(report):
+            self.state.pop("weekly", None)  # not delivered: the next round tries again
         self._save()
 
     def start(self) -> None:

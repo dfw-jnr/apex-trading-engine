@@ -940,3 +940,13 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .draw-layer .dl.emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
 .draw-bar .dgrp.fav button { color: var(--text); }
 .draw-flyout small:not(:first-child) { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
+
+/* The pointer: a hand over everything on the chart you can pick or drag (and while dragging it); the
+   crosshair on the empty chart, or the dot, the arrow or the eraser picked in the left bar. */
+.draw-layer .hit, .draw-layer .hit-fill, .draw-layer .handle, .draw-layer .grab, .draw-layer .dg text { cursor: pointer !important; }
+html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
+[data-pointer="dot"] tr:not(:last-child) > td:nth-child(2) canvas { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Ccircle cx='6' cy='6' r='3' fill='%232962ff' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E") 6 6, crosshair !important; }
+[data-pointer="arrowptr"] tr:not(:last-child) > td:nth-child(2) canvas { cursor: default !important; }
+[data-pointer="cursor"] tr:not(:last-child) > td:nth-child(2) canvas { cursor: crosshair !important; }
+[data-pointer="eraser"] tr:not(:last-child) > td:nth-child(2) canvas { cursor: default !important; }
+[data-pointer="eraser"] .draw-layer .dg, [data-pointer="eraser"] .draw-layer .dg * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='white' stroke='%23131722' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5l7-7.5a1.6 1.6 0 0 1 2.3 0l3 3a1.6 1.6 0 0 1 0 2.3L10 17H7.5z'/%3E%3C/svg%3E") 4 16, pointer !important; }

@@ -9,7 +9,10 @@ import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const I = {
-  cursor: '<path d="M5 3l12 7-5 1.5L9.5 17z"/>',
+  cursor: '<path d="M10 2v6M10 12v6M2 10h6M12 10h6"/>',
+  dot: '<circle cx="10" cy="10" r="2.2" fill="currentColor"/>',
+  arrowptr: '<path d="M5 3l12 7-5 1.5L9.5 17z"/>',
+  eraser: '<path d="M8 17h9M3.5 12.5l7-7.5a1.6 1.6 0 0 1 2.3 0l3 3a1.6 1.6 0 0 1 0 2.3L10 17H7.5z"/><path d="M7 9l5 5"/>',
   trend: '<path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="4" r="1.6"/>',
   ray: '<path d="M4 16L19 1"/><circle cx="4" cy="16" r="1.6"/><circle cx="11" cy="9" r="1.6"/>',
   extended: '<path d="M1 19L19 1"/><circle cx="7" cy="13" r="1.6"/><circle cx="13" cy="7" r="1.6"/>',
@@ -48,12 +51,13 @@ const I = {
   trash: '<path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/>',
 };
 const NAMES = {
-  cursor: "Pointer", trend: "Trend line", arrow: "Arrow", ray: "Ray", extended: "Extended line", hline: "Horizontal line",
+  cursor: "Cross", dot: "Dot", arrowptr: "Arrow", eraser: "Eraser", trend: "Trend line", arrow: "Arrow", ray: "Ray", extended: "Extended line", hline: "Horizontal line",
   hray: "Horizontal ray", vline: "Vertical line", channel: "Parallel channel", fib: "Fib retracement",
   rect: "Rectangle", ellipse: "Ellipse", brush: "Brush", text: "Text", arrowup: "Arrow up", arrowdown: "Arrow down",
   long: "Long position", short: "Short position", range: "Price and time", prange: "Price range", drange: "Time range", vwap: "Anchored VWAP", alert: "Price alert",
 };
 const HOW = {
+  eraser: "tap a drawing to delete it",
   trend: "drag between two points; hold Shift to keep it level", arrow: "drag; it points where you let go", ray: "drag; it carries on to the right", extended: "drag; it runs both ways",
   hline: "tap a price", hray: "tap a price; it runs to the right", vline: "tap a time", channel: "drag the first line, then move and tap to set the width",
   fib: "drag from a swing low to high (or high to low)", rect: "drag across a zone", ellipse: "drag across an area",
@@ -64,7 +68,7 @@ const HOW = {
 };
 // The left bar, laid out like the big chart platforms: one button per family, its menu split by "#headings".
 const GROUPS = [
-  ["cursor"],
+  ["#Pointer", "cursor", "dot", "arrowptr", "eraser"],
   ["#Lines", "trend", "ray", "info", "extended", "angle", "hline", "hray", "vline", "cross",
     "#Channels", "channel", "regression", "flat", "disjoint", "#Pitchforks", "pitchfork", "schiff", "modschiff", "insidefork"],
   ["#Fibonacci", "fib", "fibext", "fibchannel", "fibtime", "fibfan", "fibtrendtime", "fibcircles", "fibspiral", "fibarcs", "fibwedge", "pitchfan",
@@ -82,6 +86,9 @@ const tools = (g) => g.filter((id) => !id.startsWith("#"));
 const INK = "var(--text)"; // black on a light chart, white on a dark one
 const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
+// The chart's pointer: a cross, a dot or an arrow, or the eraser (a tap on a drawing deletes it).
+const POINTERS = ["cursor", "dot", "arrowptr", "eraser"];
+const SELECTING = new Set(["cursor", "eraser"]); // tools that pick drawings instead of drawing one
 const TOUCH = matchMedia("(pointer: coarse)").matches; // fingers get bigger handles
 // How strong a fill is until the slider is used: a picked colour has to be seen, or every dark one looks the same grey.
 const strength = (d, at, op) => d[op] ?? (isPos(d) ? 30 : d[at] ? 45 : 10);
@@ -126,7 +133,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const btn = (id, extra = "") => `<button data-tool="${id}" title="${NAMES[id] || id}${HOW[id] ? `: ${HOW[id]}` : ""}" aria-label="${NAMES[id] || id}" ${extra}><svg viewBox="0 0 20 20">${I[id]}</svg></button>`;
   function renderBar() {
     bar.innerHTML = GROUPS.map((g, i) => {
-      const id = tools(g).includes(groupPick[i]) ? groupPick[i] : tools(g)[0];
+      const id = i === 0 ? (tool === "eraser" ? "eraser" : pointerNow()) : tools(g).includes(groupPick[i]) ? groupPick[i] : tools(g)[0];
       return `<div class="dgrp">${btn(id, `data-group="${i}"`)}${tools(g).length > 1 ? `<span class="more" data-more="${i}" title="More tools">›</span>` : ""}</div>`;
     }).join("") + `<div class="dsep"></div>` +
       (opts.favs || []).filter((id) => I[id]).map((id) => `<div class="dgrp fav">${btn(id)}</div>`).join("") +
@@ -139,7 +146,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       `<button data-act="lock" title="Lock all drawings so they can't be moved" class="${opts.lock ? "on" : ""}"><svg viewBox="0 0 20 20">${I.lock}</svg></button>` +
       `<button data-act="hide" title="Hide all drawings" class="${opts.hide ? "on" : ""}"><svg viewBox="0 0 20 20">${I.eye}</svg></button>` +
       `<button data-act="trash" title="Delete the selected drawing, or all drawings on this market"><svg viewBox="0 0 20 20">${I.trash}</svg></button>`;
-    bar.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
+    const lit = (id) => (POINTERS.includes(id) ? (tool === "eraser" ? id === "eraser" : tool === "cursor" && id === pointerNow()) : id === tool);
+    bar.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", lit(b.dataset.tool)));
   }
   function openFlyout(i, anchor) {
     const r = anchor.getBoundingClientRect(), w = wrap.getBoundingClientRect();
@@ -164,6 +172,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (!b) return;
     if (b.dataset.act) return act(b.dataset.act);
     if (pressed) { pressed = false; return; } // a long press opened the menu: that's not a tap on the tool
+    if (POINTERS.includes(b.dataset.tool)) return pickPointer(b.dataset.tool === "eraser" && tool === "eraser" ? pointerNow() : b.dataset.tool);
     toggleTool(b.dataset.tool);
   });
   // A long press on a group also opens its fly-out (phones have no hover).
@@ -188,9 +197,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     }
     const b = e.target.closest("[data-pick]");
     if (!b) return;
+    flyout.classList.add("hidden");
+    if (POINTERS.includes(b.dataset.pick)) return pickPointer(b.dataset.pick);
     groupPick[+b.dataset.group] = b.dataset.pick;
     opts.groupPick = groupPick; saveOpts();
-    flyout.classList.add("hidden");
     toggleTool(b.dataset.pick);
   });
   document.addEventListener("click", (e) => { if (!flyout.contains(e.target)) flyout.classList.add("hidden"); });
@@ -213,13 +223,26 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (!history.length) { toast("Nothing to undo"); return; }
     drawings = JSON.parse(history.pop()); selected = null; save(); render();
   }
+  const pointerNow = () => (POINTERS.includes(opts.pointer) && opts.pointer !== "eraser" ? opts.pointer : "cursor");
+  function pickPointer(id) {
+    if (id !== "eraser") { reloadOpts(); opts.pointer = id; saveOpts(); }
+    setTool(id === "eraser" ? "eraser" : "cursor");
+  }
+  // The cross, the dot or the arrow over the chart: the crosshair lines show only with the cross.
+  function applyPointer() {
+    const p = tool === "eraser" ? "eraser" : pointerNow();
+    wrap.dataset.pointer = p;
+    const show = p === "cursor";
+    chart.applyOptions({ crosshair: { vertLine: { visible: show }, horzLine: { visible: show } } });
+  }
   function setTool(id) {
     tool = id;
     draft = null;
     flyout.classList.add("hidden");
     renderBar();
-    capture.style.pointerEvents = tool === "cursor" ? "none" : "auto";
-    capture.style.cursor = tool === "cursor" ? "" : "crosshair";
+    capture.style.pointerEvents = SELECTING.has(tool) ? "none" : "auto";
+    capture.style.cursor = SELECTING.has(tool) ? "" : "crosshair";
+    applyPointer();
     if (tool !== "cursor" && HOW[tool]) toast(`${NAMES[tool]}: ${HOW[tool]}`);
     render();
   }
@@ -967,7 +990,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   // Selecting and moving drawings with the pointer.
   svg.addEventListener("pointerdown", (e) => {
     const g = e.target.closest(".dg");
-    if (!g || tool !== "cursor") return;
+    if (!g || !SELECTING.has(tool)) return;
+    if (tool === "eraser") { e.stopPropagation(); e.preventDefault(); const d = drawings[+g.dataset.idx]; if (d) drop(d); return; }
     e.stopPropagation();
     e.preventDefault();
     const d = drawings[+g.dataset.idx];
@@ -976,6 +1000,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     selected = d;
     if ((e.ctrlKey || e.metaKey) && !opts.lock) { remember(); selected = clone(d, 0); drawings.push(selected); drag = { d: selected, key: "all", last: pointAt(e, false), moved: true }; }
     else if (!opts.lock && !d.lock) { remember(); drag = { d, key: e.target.dataset.key || "all", last: pointAt(e, false), moved: false }; }
+    if (drag) document.documentElement.classList.add("drawing-drag"); // the hand stays while dragging
     render();
   });
   svg.addEventListener("dblclick", (e) => {
@@ -1022,6 +1047,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (!drag) return;
     if (!drag.moved) history.pop(); // a plain tap to select changes nothing
     drag = null;
+    document.documentElement.classList.remove("drawing-drag");
     save();
   });
   chart.subscribeClick(() => { if (tool === "cursor" && selected && !drag) { selected = null; render(); } });

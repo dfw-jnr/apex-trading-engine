@@ -117,7 +117,9 @@ export function renderSettings(el, owner = null) {
     ${owner ? `<label class="row-check"><input type="checkbox" data-act="tg" ${owner.telegram ? "checked" : ""} ${owner.ready ? "" : "disabled"}> Also send the important ones (challenge, Algo Trading off, stop loss / take profit, price alerts) to my private chat with the Telegram bot</label>
       ${owner.ready ? "" : '<p class="muted small-note">Needs the Telegram bot set up on the laptop.</p>'}` : ""}
     <button class="ghost" data-act="test">Test sound and notification</button>
+    <div class="phone-push"></div>
   </div>`;
+  phonePush(el.querySelector(".phone-push"));
   el.onchange = async (e) => {
     const t = e.target, cur = settings();
     if (t.dataset.s === "on" || t.dataset.s === "desk") cur[t.dataset.s] = t.checked;
@@ -146,4 +148,74 @@ export function renderSettings(el, owner = null) {
 async function askPermission() {
   if (!("Notification" in window) || Notification.permission !== "default") return;
   try { await Notification.requestPermission(); } catch { /* old Safari: callback form only */ }
+}
+
+// ---------------------------------------------------------------- phone notifications (Web Push)
+// The laptop sends them through Apple's or Google's push service (apex/webpush.py), so they come even with
+// APEX closed. On iPhone that only works in the app added to the Home Screen (iOS 16.4 or later).
+const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat(-s.length & 3)), (c) => c.charCodeAt(0));
+async function pushApi(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const doc = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(doc.error || `Error ${r.status}`);
+  return doc;
+}
+async function phonePush(el) {
+  if (!el) return;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const head = '<h4>Phone notifications</h4><p class="muted small-note">Challenge and Algo Trading warnings, the bot\'s closed trades and price alerts, on this phone even when APEX is closed.</p>';
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    el.innerHTML = head + (ios && !installed
+      ? '<p class="small-note">On iPhone: tap Share → <b>Add to Home Screen</b>, open APEX from the Home Screen icon, then come back here.</p>'
+      : '<p class="muted small-note">This browser can\'t get them. On a phone, add APEX to the Home Screen and open it from there.</p>');
+    return;
+  }
+  let reg = await navigator.serviceWorker.getRegistration("/").catch(() => null);
+  let sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  let st;
+  try { st = await pushApi(`/api/push${sub ? `?endpoint=${encodeURIComponent(sub.endpoint)}` : ""}`); } catch (e) { el.innerHTML = head + `<p class="neg small-note">${esc(e.message)}</p>`; return; }
+  if (sub && !st.on) { await pushApi("/api/push/subscribe", { subscription: sub.toJSON() }).catch(() => {}); st = await pushApi(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`); }
+  const draw = (msg = "") => {
+    const on = !!(sub && st.on), blocked = Notification.permission === "denied";
+    el.innerHTML = head + (on
+      ? `<p class="pos small-note">On for this ${ios ? "phone" : "device"}.</p>
+        <div class="kinds">${Object.entries(st.kinds).map(([k, v]) => `<label><input type="checkbox" data-pk="${k}" ${st.this?.[k] !== false ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div>
+        <button class="ghost" data-p="test">Send a test</button> <button class="ghost" data-p="off">Turn off</button>`
+      : blocked ? '<p class="neg small-note">Notifications are blocked for APEX. Allow them in the phone\'s Settings → Notifications → APEX, then come back.</p>'
+      : '<button class="primary" data-p="on">Turn on phone notifications</button>') + (msg ? `<p class="small-note">${msg}</p>` : "");
+  };
+  draw();
+  el.onchange = async (e) => {
+    const k = e.target.dataset.pk;
+    if (!k || !sub) return;
+    try { st = { ...st, ...(await pushApi("/api/push/kinds", { endpoint: sub.endpoint, kinds: { [k]: e.target.checked } })) }; } catch (err) { e.target.checked = !e.target.checked; draw(esc(err.message)); }
+  };
+  el.onclick = async (e) => {
+    const b = e.target.closest("button[data-p]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    b.disabled = true;
+    try {
+      if (b.dataset.p === "on") {
+        const perm = await Notification.requestPermission(); // first, straight from the tap: iPhone insists
+        if (perm !== "granted") return draw(perm === "denied" ? "" : "Tap Allow when the phone asks.");
+        reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+        await navigator.serviceWorker.ready;
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(st.key) });
+        st = await pushApi("/api/push/subscribe", { subscription: sub.toJSON() });
+        draw("Done. Tap “Send a test” to check.");
+      } else if (b.dataset.p === "test") {
+        await pushApi("/api/push/test", { endpoint: sub.endpoint });
+        draw("Sent. It should arrive in a few seconds, also with APEX closed.");
+      } else if (b.dataset.p === "off") {
+        const end = sub.endpoint;
+        await sub.unsubscribe().catch(() => {});
+        st = await pushApi("/api/push/unsubscribe", { endpoint: end });
+        sub = null;
+        draw("Off for this device.");
+      }
+    } catch (err) { draw(`<span class="neg">${esc(err.message)}</span>`); }
+    finally { b.disabled = false; }
+  };
 }

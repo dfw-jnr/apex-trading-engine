@@ -2,7 +2,8 @@
 hit, a price alert reached.
 
 They go to the owner's PRIVATE chat with the Telegram bot (the chat /status answers in; the owner is the
-same person apex.status_bot knows), never to the signals group. ntfy is used only when APEX_NTFY_TOPIC is set.
+same person apex.status_bot knows), never to the signals group, and to the owner's phones through the Home
+Screen app (apex.webpush). ntfy is used only when APEX_NTFY_TOPIC is set.
 
 Each alert is sent once: the same text again within DEDUPE seconds is dropped, and at most PER_HOUR go out in
 an hour, so a loop somewhere (a close tried every few seconds) can't flood the chat. Switched on by default;
@@ -34,6 +35,7 @@ class OwnerAlerts:
         self.send_dm = send_dm  # (text) -> delivered; the private chat with the owner
         self.topic = topic or (lambda: os.getenv("APEX_NTFY_TOPIC") or None)
         self.clock = clock
+        self.push: Callable[[str, str, bool], bool] | None = None  # (text, title, urgent): the owner's phones
         self._lock = threading.Lock()
         doc = read_json(self.path, None)
         self.state = doc if isinstance(doc, dict) else {}
@@ -72,6 +74,11 @@ class OwnerAlerts:
                 ok = bool(self.send_dm(f"{'🚨' if urgent else '🔔'} {title}\n{text}"))
             except Exception:  # noqa: BLE001 - a lost alert must not stop anything
                 log.warning("owner alert: Telegram failed", exc_info=True)
+        if self.push:  # the Home Screen app on the owner's phone (apex.webpush), whatever the Telegram switch
+            try:
+                ok = bool(self.push(text, title, urgent)) or ok
+            except Exception:  # noqa: BLE001
+                log.warning("owner alert: phone push failed", exc_info=True)
         topic = self.topic()
         if topic:
             ok = ntfy.post(topic, text, title=title, tags="warning" if urgent else "bell") or ok

@@ -128,6 +128,7 @@ class PracticeBook:
         self.fetch = fetch  # symbol -> (DataFrame, meta)
         self.owner_topic = owner_topic
         self.owner_tell = None  # (message) -> the owner's private alert (apex.owner_alerts), set by the app
+        self.push = None  # (account id, message) -> a guest's own phones (apex.webpush), set by the app
         self.owner_ids = {account_id(None)} | ({account_id(owner_email)} if owner_email else set())
         self.interval = interval
         self.lock = threading.Lock()
@@ -288,6 +289,11 @@ class PracticeBook:
                         owner(m)
                     except Exception:  # noqa: BLE001
                         log.warning("owner alert failed", exc_info=True)
+                elif self.push:
+                    try:
+                        self.push(path.stem, m)
+                    except Exception:  # noqa: BLE001
+                        log.warning("phone push failed", exc_info=True)
                 notify(topic, m, "APEX practice")
 
     def start(self) -> None:

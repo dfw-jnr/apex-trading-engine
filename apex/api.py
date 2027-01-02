@@ -232,16 +232,13 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         return send_from_directory(STATIC_DIR, "index.html", max_age=0)
 
     @app.get("/sw.js")
-    def stale_service_worker():
-        # APEX has no service worker. Browsers kept asking for /sw.js (one left on this address by
-        # another app): this one removes itself, so the requests stop and nothing caches APEX.
-        body = (
-            "self.addEventListener('install',()=>self.skipWaiting());"
-            "self.addEventListener('activate',()=>self.registration.unregister());"
-        )
-        return app.response_class(
-            body, mimetype="application/javascript", headers={"Cache-Control": "no-store"}
-        )
+    def service_worker():
+        # Only shows the phone notifications (apex.webpush) and opens APEX when one is tapped. It caches
+        # nothing, so the page is always fresh. Served from the root so it covers the whole app.
+        resp = send_from_directory(STATIC_DIR, "sw.js", max_age=0)
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
 
     # A file asked for with ?v=... (index.html stamps every one) never changes under that name: a new
     # version gets a new ?v=, so the phone keeps it for a year and asks nothing on the next visit. Over
@@ -624,6 +621,57 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     )
     app.config["ALERTS"] = alerts
 
+    # Phone notifications through the Home Screen app, even with APEX closed (apex.webpush).
+    from apex.webpush import WebPush, kind_of
+
+    push = WebPush(Path(settings.data_dir) / "push.json")
+    app.config["PUSH"] = push
+    owner_ids = [account_id(None)] + ([account_id(owner_email)] if owner_email else [])
+
+    def _push_owner(text: str, title: str, urgent: bool) -> bool:
+        if not any(push.subs.get(i) for i in owner_ids):
+            return False
+        push.send_later(owner_ids, title, text, kind=kind_of(title), urgent=urgent)
+        return True
+
+    alerts.push = _push_owner
+
+    def _push_body() -> dict:
+        return request.get_json(silent=True) or {}
+
+    @app.get("/api/push")
+    def push_state():
+        return push.mine(account_id(_who()), request.args.get("endpoint"))
+
+    @app.post("/api/push/subscribe")
+    def push_subscribe():
+        b = _push_body()
+        try:
+            return push.subscribe(account_id(_who()), b.get("subscription") or {}, b.get("kinds"),
+                                  request.headers.get("User-Agent", "")[:60])  # fmt: skip
+        except ValueError as e:
+            return {"error": str(e)}, 400
+
+    @app.post("/api/push/unsubscribe")
+    def push_unsubscribe():
+        b = _push_body()
+        push.unsubscribe(account_id(_who()), str(b.get("endpoint") or ""))
+        return push.mine(account_id(_who()))
+
+    @app.post("/api/push/kinds")
+    def push_kinds():
+        b = _push_body()
+        return push.set_kinds(account_id(_who()), str(b.get("endpoint") or ""), b.get("kinds") or {})
+
+    @app.post("/api/push/test")
+    def push_test():
+        b = _push_body()
+        n = push.send(account_id(_who()), "APEX test", "Phone notifications from APEX work.", kind="warn",
+                      only=str(b.get("endpoint") or "") or None)  # fmt: skip
+        if not n:
+            return {"error": "The test didn't go through. Turn phone notifications off and on again."}, 502
+        return {"sent": n}
+
     @app.route("/api/alerts", methods=["GET", "POST"])
     def owner_alert_settings():
         if no := _owner_only():
@@ -635,6 +683,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     practice = PracticeBook(Path(settings.data_dir) / "accounts", _market_meta,
                             owner_topic=os.getenv("APEX_NTFY_TOPIC") or None, owner_email=owner_email)  # fmt: skip
     app.config["PRACTICE"] = practice
+    practice.push = lambda stem, m: push.send_later(stem, "APEX price alert", m, kind="alert")  # guests' own
     practice.owner_tell = lambda m: alerts.tell(
         m, "APEX price alert" if " reached " in m else "APEX practice"
     )

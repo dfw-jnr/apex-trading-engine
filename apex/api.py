@@ -41,6 +41,7 @@ from apex.providers import (
     VIEW_INTERVALS,
     MarketData,
     ProviderError,
+    fetch_mt5_older,
     practice_only,
     typical_spread,
     watch_only,
@@ -330,6 +331,23 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         if request.args.get("cols"):
             return {"symbol": symbol, "timeframe": tf, "meta": meta, "cols": pack_candles(df)}
         return {"symbol": symbol, "timeframe": tf, "meta": meta, "candles": _rows(df)}
+
+    @app.get("/api/candles/older")
+    def candles_older():
+        """Older 15-minute candles for scrolling back on the chart: a read of its own from MetaTrader, which
+        the bot, the signals and their caches never see. `skip` is how many candles the page already has."""
+        symbol = request.args.get("symbol") or ""
+        skip, count = int(request.args.get("skip", 0)), max(1, min(int(request.args.get("count", 2000)), 5000))
+        none = {"symbol": symbol, "cols": None, "done": True}
+        if symbol in DEMO_MARKETS or symbol not in {i["symbol"] for i in market.catalogue()} or skip <= 0:
+            return none
+        try:
+            if _market_meta(symbol)[1].get("source") != "mt5":
+                return none  # only MetaTrader keeps a long history to scroll back through
+            df = fetch_mt5_older(symbol, skip, count)
+        except ProviderError as exc:
+            return {**none, "error": str(exc)}
+        return {"symbol": symbol, "cols": pack_candles(df) if len(df) else None, "done": len(df) < count * 9 // 10}
 
     def _rows(df: pd.DataFrame) -> list[dict]:
         """Candles as JSON rows, column by column (iterrows took ~0.3 s for 6,000 candles)."""

@@ -1031,7 +1031,13 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const pt = pointAt(e);
     if (!pt) return;
     capture.setPointerCapture(e.pointerId);
-    if (tool === "alert") { onAlert?.(pt.p); setTool("cursor"); return; }
+    // The alert tool sets an alert on a tap only: a drag (moving the chart, a slip near the price scale) sets none.
+    if (tool === "alert") {
+      const x0 = e.clientX, y0 = e.clientY;
+      const up = (u) => { capture.removeEventListener("pointerup", up); if (Math.hypot(u.clientX - x0, u.clientY - y0) < 6) { onAlert?.(pt.p); setTool("cursor"); } };
+      capture.addEventListener("pointerup", up);
+      return;
+    }
     if (ONE_POINT.has(tool) || TOOLS[tool]?.n === 1) {
       const base = newDrawing(pt);
       if (tool === "text") {

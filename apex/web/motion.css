@@ -4,7 +4,10 @@
 :root { --ease: cubic-bezier(.2, .8, .2, 1); }
 
 /* ---- under the finger ---- */
-button { transition: background-color .16s, border-color .16s, color .16s, opacity .16s, transform .16s var(--ease), filter .16s; }
+/* A tapped button lights up at once (a colour fade read as a slow button); only the press itself eases. */
+button { transition: transform .1s var(--ease); }
+/* No waiting to see if a tap is a double tap (zoom) on phones: every control answers the first tap. */
+button, a, input, select, label, summary, [role="button"], [data-tab], .watch-row, .mkt, .rail, .draw-bar, .draw-flyout { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 button:active:not(:disabled) { transform: scale(.97); }
 .rail button:active:not(:disabled), .pk-list > button:active, .watch-row:active, .ctx-menu button:active, .tz-menu button:active, .pl-list button:active { transform: none; }
 .mkt { transition: background-color .35s, border-color .35s, filter .16s, transform .2s var(--ease); }

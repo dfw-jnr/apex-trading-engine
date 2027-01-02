@@ -1,5 +1,5 @@
 import { onSynced } from "/static/sync.js?v=20261231ze";
-import { initDrawing } from "/static/draw.js?v=20270103t2";
+import { initDrawing } from "/static/draw.js?v=20270103t3";
 import { initAlerts } from "/static/alerts.js?v=20270103u";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
@@ -336,6 +336,32 @@ function renderChart(fit = false) {
     }
   }
   updatePrices();
+}
+
+// Scrolling back past the oldest candle brings older ones from MetaTrader, 2,000 at a time, for the chart
+// alone (the bot's candles are never touched), without moving what's on screen. About a year at most per
+// market; switching market lets them go.
+const older = { busy: false, done: new Set() };
+chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 15) loadOlder(); });
+async function loadOlder() {
+  const symbol = state.symbol, key = `${symbol}|${state.loadedAt}`;
+  if (older.busy || older.done.has(key) || state.replay || state.meta?.source !== "mt5" || VIEW_TF[state.displayMin] || !state.allCandles.length) return;
+  if (state.allCandles.length >= 36000) { older.done.add(key); return; }
+  older.busy = true;
+  try {
+    const res = await api(`/api/candles/older?symbol=${encodeURIComponent(symbol)}&skip=${Math.max(1, state.allCandles.length - 100)}&count=2000`);
+    if (state.symbol !== symbol || state.replay || `${symbol}|${state.loadedAt}` !== key) return;
+    const first = state.allCandles[0].time, add = (res.candles || []).filter((b) => b.time < first);
+    if (!add.length || res.done) older.done.add(key);
+    if (add.length) {
+      const ts = chart.timeScale(), before = viewBars().length, r = ts.getVisibleLogicalRange();
+      state.allCandles = add.concat(state.allCandles);
+      state.candles = state.allCandles;
+      renderChart(false);
+      const shift = viewBars().length - before;
+      if (r) ts.setVisibleLogicalRange({ from: r.from + shift, to: r.to + shift });
+    }
+  } catch { /* no older candles this time: scrolling back again tries again */ } finally { older.busy = false; }
 }
 
 function showBar(b) {
@@ -1925,7 +1951,7 @@ const chartAlerts = initAlerts({
     add: (p) => addAlert(state.symbol, +p.toFixed(decimals(p))),
     line: (p) => drawing.level(p),
     // moved: a new alert, because which side the price must come from can change
-    move(id, p, note) { const { symbol } = this.find(id); account.alerts = account.alerts.filter((x) => x.id !== id); addAlert(symbol, +p.toFixed(decimals(p)), note); },
+    move(id, p, note) { const { symbol } = this.find(id); account.alerts = account.alerts.filter((x) => x.id !== id); addAlert(symbol, +p.toFixed(decimals(p)), note, true); },
     remove: (id) => { removeAlert(id); toast("Alert removed"); },
   },
 });
@@ -1988,13 +2014,13 @@ function renderAccount() {
 
 // ------------------------------------------------------------------ price alerts
 
-function addAlert(symbol, price, note = "") {
+function addAlert(symbol, price, note = "", moved = false) {
   const now = account.price(symbol) ?? price;
   account.alerts.push({ id: crypto.randomUUID().slice(0, 6), symbol, price, dir: price >= now ? "above" : "below", note: note.slice(0, 60), created: Math.floor(Date.now() / 1000) });
   account.save();
   renderAccount();
   drawBoxes();
-  toast(`Alert set: ${marketName(symbol)} ${price >= now ? "rises to" : "falls to"} ${fmt(price, decimals(price))}`);
+  toast(`${moved ? "Alert moved" : "Alert set"}: ${marketName(symbol)} ${price >= now ? "rises to" : "falls to"} ${fmt(price, decimals(price))}`);
 }
 function removeAlert(id) {
   account.alerts = account.alerts.filter((x) => x.id !== id);
@@ -2432,6 +2458,14 @@ function closePanel() {
   document.querySelectorAll(".rail button").forEach((b) => b.classList.remove("on"));
 }
 
+// A tap shows its answer (the button lit, the page open) in the next frame; the heavier work of filling
+// it in runs just after that frame, so no button waits on it.
+function afterPaint(fn) {
+  let done = false;
+  const go = () => { if (!done) { done = true; fn(); } };
+  requestAnimationFrame(() => setTimeout(go, 0));
+  setTimeout(go, 100); // a hidden page gets no frames
+}
 const scrollKeep = { moved: 0 };
 function openPanel(name) {
   scrollKeep.moved = Date.now(); // a new page may open at its top
@@ -2442,16 +2476,19 @@ function openPanel(name) {
   }
   document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("on", b.dataset.open === name));
   $("home").classList.toggle("hidden", name !== "home");
-  if (name === "home") { $("panel").classList.add("closed"); $("home").scrollTop = 0; loadHome(); loadHomeWatch(); return; }
+  if (name === "home") { $("panel").classList.add("closed"); $("home").scrollTop = 0; afterPaint(() => { loadHome(); loadHomeWatch(); }); return; }
   document.querySelectorAll(".panel-body").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
   $("panel").classList.remove("closed");
   $("panel").scrollTop = 0; // every page opens at its top, not where the last one was left
-  if (name === "watch") loadWatch();
-  // Maps used to wait until the chart and its signal had loaded (seconds over the phone link): opened
-  // before that, they load now.
-  if (name === "maps" && mapState.loaded !== state.symbol) loadMaps();
-  if (name === "desk") runDesk();
-  if (name === "account") { renderAccount(); import("/static/guestbroker.js?v=20261231za").then((m) => m.show(window.apex)).catch((e) => console.error("guestbroker.js", e)); }
+  afterPaint(() => {
+    if (!document.querySelector(`.rail button.on[data-open="${name}"]`)) return; // already left for another page
+    if (name === "watch") loadWatch();
+    // Maps used to wait until the chart and its signal had loaded (seconds over the phone link): opened
+    // before that, they load now.
+    if (name === "maps" && mapState.loaded !== state.symbol) loadMaps();
+    if (name === "desk") runDesk();
+    if (name === "account") { renderAccount(); import("/static/guestbroker.js?v=20261231za").then((m) => m.show(window.apex)).catch((e) => console.error("guestbroker.js", e)); }
+  });
 }
 
 document.querySelectorAll(".rail button[data-open]").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.open)));
@@ -2477,9 +2514,13 @@ document.querySelectorAll("#tf button").forEach((b) => b.addEventListener("click
   state.displayMin = +b.dataset.tf;
   localStorage.setItem("apex-tf", state.displayMin);
   syncChartBar();
-  panes.changed();
-  if (VIEW_TF[state.displayMin] && !state.replay) loadView().then(() => renderChart(true));
-  else renderChart(true);
+  const min = state.displayMin;
+  afterPaint(() => {
+    if (state.displayMin !== min) return; // tapped another one already
+    panes.changed();
+    if (VIEW_TF[min] && !state.replay) loadView().then(() => renderChart(true));
+    else renderChart(true);
+  });
 }));
 const marketPicker = initPicker({ select: $("symbol"), api, fmt, decimals, escapeHtml, spark });
 $("symbol").addEventListener("change", (e) => { localStorage.setItem("apex-symbol", e.target.value); loadSymbol(e.target.value); });

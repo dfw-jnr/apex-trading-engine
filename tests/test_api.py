@@ -107,3 +107,9 @@ def test_dotenv_loader(tmp_path, monkeypatch):
 
     assert os.environ["APEX_TEST_A"] == "1" and "APEX_TEST_B" not in os.environ
     monkeypatch.delenv("APEX_TEST_A")
+
+
+def test_older_candles_only_for_metatrader(client):
+    # Demo markets have no long history to scroll back through: the page is told there is no more.
+    r = client.get("/api/candles/older?symbol=DEMO:EURUSD&skip=5000").get_json()
+    assert r["cols"] is None and r["done"] is True

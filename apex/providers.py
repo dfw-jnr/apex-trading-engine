@@ -419,6 +419,46 @@ def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min")
     return _to_utc(df)
 
 
+def fetch_mt5_older(ticker: str, skip: int, count: int = 2000, mt5=None, interval: str = "15min") -> pd.DataFrame:
+    """Older candles for the chart alone: `count` candles that end `skip` candles before the newest.
+
+    A read of its own, for scrolling back on the chart. Nothing the bot, the signals or their caches use
+    goes through here, and nothing here is kept: the page asks again if it needs the candles again."""
+    with MT5_LOCK:
+        if mt5 is None:
+            try:
+                import MetaTrader5 as mt5  # type: ignore[import-not-found]
+            except ImportError as exc:
+                raise ProviderError("MetaTrader5 package not installed (Windows only)") from exc
+            from apex.mt5remote import init_main
+
+            if not init_main(mt5):
+                raise ProviderError(f"MT5 initialize failed: {mt5.last_error()}")
+        name = _mt5_names.get(ticker)
+        if not name:
+            symbols = (mt5.symbols_get() if hasattr(mt5, "symbols_get") else None) or []
+            name = resolve_mt5_symbol(ticker, [s.name for s in symbols]) if symbols else None
+        if not name:
+            raise ProviderError(f"mt5: your broker has no symbol like {ticker}")
+        tf = getattr(mt5, INTERVALS[interval]["mt5"])
+        newest = mt5.copy_rates_from_pos(name, tf, 0, 1)
+        rates = mt5.copy_rates_from_pos(name, tf, max(0, int(skip)), int(count))
+    if rates is None or len(rates) == 0 or newest is None or len(newest) == 0:
+        return pd.DataFrame()
+    r = pd.DataFrame(rates)
+    ref = r["close"].rolling(21, min_periods=1, center=True).median()
+    ok = (r[["open", "high", "low", "close"]].div(ref, axis=0).sub(1).abs() <= 0.5).all(axis=1)
+    r = r[ok]
+    if r.empty:
+        return pd.DataFrame()
+    df = _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
+    # the broker's clock, worked out from the newest candle the same way as for the live candles
+    ahead = round((pd.Timestamp(int(newest[-1]["time"]), unit="s", tz="UTC") - pd.Timestamp.now(tz="UTC")).total_seconds() / 3600)
+    if ahead >= 1:
+        df.index = df.index - pd.Timedelta(hours=ahead)
+    return df
+
+
 def _to_utc(df: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
     """MT5 stamps candles in the broker's server time, which is often UTC+2 or +3, not UTC.
     A newest candle that seems to start an hour or more in the future gives the offset away."""

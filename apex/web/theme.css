@@ -968,3 +968,4 @@ html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
 .draw-flyout .emo-cells button { padding: 0; height: 34px; justify-content: center; font-size: 22px; line-height: 1; }
 .emo-wait { padding: 20px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (hover: none) { .draw-flyout .emo-cells button { height: 40px; font-size: 26px; } .emo-cells { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); } }
+.draw-pop .swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: middle; }

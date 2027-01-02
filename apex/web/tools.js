@@ -454,24 +454,63 @@ const shown = (k, list) => {
 };
 
 /** Volume at each price between two times, as bars sideways from x0. */
-function profile(k, t0, t1, x0, width) {
-  const c = k.bars.filter((b) => b.time >= Math.min(t0, t1) && b.time <= Math.max(t0, t1));
-  if (c.length < 2) return k.guide();
-  const lo = Math.min(...c.map((b) => b.low)), hi = Math.max(...c.map((b) => b.high)), N = 24, step = (hi - lo) / N || 1, vol = new Array(N).fill(0);
-  for (const b of c) {
-    const i0 = Math.min(N - 1, Math.floor((b.low - lo) / step)), i1 = Math.min(N - 1, Math.floor((b.high - lo) / step)), v = (b.volume || 1) / (i1 - i0 + 1);
-    for (let i = i0; i <= i1; i++) vol[i] += v;
+// A volume profile as the big chart platforms draw it: a faint box over the range, rows of up (teal) and down
+// (pink) volume from its left edge, the value area strong and the rest light, and the most traded price (POC).
+// Counted once per change of range, candles or settings, not on every redraw.
+const vpKept = new Map();
+function vpCount(k, t0, t1, N, vaPct) {
+  const last = k.bars.at(-1), key = `${t0}|${t1}|${N}|${vaPct}|${k.step}|${k.bars.length}|${last?.time}|${last?.close}|${last?.volume}`;
+  const kept = vpKept.get(k.d.id);
+  if (kept?.key === key) return kept.v;
+  const c = shown(k, k.bars.filter((b) => b.time >= Math.min(t0, t1) && b.time <= Math.max(t0, t1)));
+  let v = null;
+  if (c.length >= 2) {
+    let lo = Infinity, hi = -Infinity;
+    for (const b of c) { if (b.low < lo) lo = b.low; if (b.high > hi) hi = b.high; }
+    const step = (hi - lo) / N || 1, up = new Array(N).fill(0), dn = new Array(N).fill(0);
+    for (const b of c) {
+      // the candle's volume spread over its high-low, row by row; up when it closed at or above its open
+      const vol = b.volume || 1, span = b.high - b.low, rows = b.close >= b.open ? up : dn;
+      const i0 = Math.max(0, Math.min(N - 1, Math.floor((b.low - lo) / step))), i1 = Math.max(0, Math.min(N - 1, Math.floor((b.high - lo) / step)));
+      for (let i = i0; i <= i1; i++) {
+        const part = span > 0 ? (Math.min(b.high, lo + (i + 1) * step) - Math.max(b.low, lo + i * step)) / span : 1 / (i1 - i0 + 1);
+        rows[i] += vol * Math.max(0, part);
+      }
+    }
+    const tot = up.map((u, i) => u + dn[i]), all = tot.reduce((x, y) => x + y, 0), poc = tot.indexOf(Math.max(...tot));
+    // the value area: out from the POC, the busier neighbour first, until it holds vaPct of the volume
+    let a = poc, z = poc, inside = tot[poc];
+    while (inside < (all * vaPct) / 100 && (a > 0 || z < N - 1)) {
+      const below = a > 0 ? tot[a - 1] : -1, above = z < N - 1 ? tot[z + 1] : -1;
+      if (above >= below) inside += tot[++z]; else inside += tot[--a];
+    }
+    v = { lo, hi, step, up, dn, tot, most: tot[poc] || 1, poc, va: [a, z] };
   }
-  const most = Math.max(...vol), poc = vol.indexOf(most), dir = width >= 0 ? 1 : -1;
-  vol.forEach((v, i) => {
-    const ya = k.y(lo + i * step), yb = k.y(lo + (i + 1) * step); if (ya == null || yb == null) return;
-    const w = Math.abs(width) * (v / most);
-    k.fill("rect", { x: dir > 0 ? x0 : x0 - w, y: Math.min(ya, yb) + 0.5, width: w, height: Math.max(1, Math.abs(yb - ya) - 1), class: `fillc vp${i === poc ? " poc" : ""}` });
-  });
-  const yp = k.y(lo + (poc + 0.5) * step), span = k.x(Math.max(t0, t1)) ?? x0 + width;
-  if (yp != null) { k.lvl(x0, yp, Math.max(span, x0 + Math.abs(width)), yp, "var(--down, #f23645)"); k.label(x0 + 4, yp - 4, `Most traded ${k.price(lo + (poc + 0.5) * step)}`, "start"); }
-  const ya = k.y(hi), yb = k.y(lo);
-  if (ya != null && yb != null) k.hitFill("rect", { x: dir > 0 ? x0 : x0 - Math.abs(width), y: ya, width: Math.abs(width), height: yb - ya });
+  vpKept.set(k.d.id, { key, v });
+  return v;
+}
+function profile(k, t0, t1, x0, x1) {
+  const d = k.d, N = d.rows || 24, v = vpCount(k, t0, t1, N, d.va || 70);
+  if (!v) return k.guide();
+  const yHi = k.y(v.hi), yLo = k.y(v.lo); if (yHi == null || yLo == null) return;
+  const L = Math.min(x0, x1), R = Math.max(x0, x1), width = Math.max(30, (R - L) * 0.3);
+  const upC = d.upc || "#22a8c4", dnC = d.dnc || "#ec5b93";
+  // the faint box over the whole range, which is also what you pick it by
+  k.fill("rect", { x: L, y: yHi, width: R - L, height: yLo - yHi, class: "fillc vpbox" }, `;fill:color-mix(in srgb, ${upC} 7%, transparent)`);
+  k.hitFill("rect", { x: L, y: yHi, width: R - L, height: yLo - yHi });
+  for (let i = 0; i < N; i++) {
+    const ya = k.y(v.lo + i * v.step), yb = k.y(v.lo + (i + 1) * v.step); if (ya == null || yb == null) continue;
+    const y = Math.min(ya, yb) + 0.5, h = Math.max(1, Math.abs(yb - ya) - 1), inVa = i >= v.va[0] && i <= v.va[1];
+    const wu = width * (v.up[i] / v.most), wd = width * (v.dn[i] / v.most), op = inVa ? 75 : 32;
+    if (wu > 0.3) k.fill("rect", { x: L, y, width: wu, height: h, class: "fillc vp" }, `;fill:color-mix(in srgb, ${upC} ${op}%, transparent)`);
+    if (wd > 0.3) k.fill("rect", { x: L + wu, y, width: wd, height: h, class: "fillc vp" }, `;fill:color-mix(in srgb, ${dnC} ${op}%, transparent)`);
+  }
+  if (!d.nopoc) {
+    const price = v.lo + (v.poc + 0.5) * v.step, yp = k.y(price);
+    if (yp != null) { k.lvl(L, yp, R, yp, d.pocc || "#f23645"); k.tag(yp, k.price(price), d.pocc || "#f23645"); }
+  }
+  // the two anchors sit on the box's corners
+  k.handleAt(0, x0 <= x1 ? L : R, yHi); k.handleAt(1, x0 <= x1 ? R : L, yLo);
 }
 
 Object.assign(TOOLS, {
@@ -588,11 +627,11 @@ Object.assign(TOOLS, {
 
   fixedvp: {
     name: "Fixed range volume profile", how: "drag across the candles to count", n: 2, icon: '<path d="M3 4h6M3 7h10M3 10h14M3 13h8M3 16h4" stroke-width="1.8"/>',
-    draw(k) { const [[x0], [x1]] = k.pts; profile(k, k.at[0].t, k.at[1].t, Math.min(x0, x1), Math.max(40, Math.abs(x1 - x0) * 0.7)); },
+    draw(k) { const [[x0], [x1]] = k.pts; profile(k, k.at[0].t, k.at[1].t, x0, x1); },
   },
   anchoredvp: {
     name: "Anchored volume profile", how: "tap the candle to count from", n: 1, icon: '<path d="M3 3v14M5 5h5M5 8h9M5 11h12M5 14h6" stroke-width="1.6"/>',
-    draw(k) { const [[x0]] = k.pts; k.line(x0, 0, x0, k.H); profile(k, k.at[0].t, k.bars.at(-1)?.time ?? k.at[0].t, x0, 140); },
+    draw(k) { const [[x0]] = k.pts, t1 = k.bars.at(-1)?.time ?? k.at[0].t; profile(k, k.at[0].t, t1, x0, Math.max(x0 + 60, k.x(t1) ?? k.W)); },
   },
 });
 

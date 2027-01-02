@@ -4,7 +4,7 @@
 
 import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231q";
 import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231q";
-import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103w";
+import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103y";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -435,6 +435,13 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
           ${chips([1, 2, 3, 4].map((n) => [`rr:${n}`, `${n}R`, Math.abs(rr - n) < 0.01]))}${row("pin", "Always show the figures", d.pin, 'role="switch"')}${row("flip", d.type === "long" ? "Turn into a short" : "Turn into a long")}`;
       } else if (d.type === "text") {
         out = `<small>Note</small><label class="fld"><input data-note type="text" maxlength="120" value="${escapeText(d.text)}"></label>${chips([[12, "Small"], [14, "Medium"], [19, "Large"]].map(([n, name]) => [`size:${n}`, name, (d.size || 14) === n]))}`;
+      } else if (d.type === "fixedvp" || d.type === "anchoredvp") {
+        const sw = (key, list, now) => `<div class="chips">${list.map(([c, name]) => `<button data-pop="${key}:${c}" class="${now === c ? "on" : ""}" title="${name}"><i class="swatch" style="background:${c}"></i></button>`).join("")}</div>`;
+        out = `<small>Rows</small>${chips([12, 24, 48, 96].map((n) => [`vpn:${n}`, `${n}`, (d.rows || 24) === n]))}
+          <small>Value area</small>${chips([60, 70, 80, 90].map((n) => [`va:${n}`, `${n}%`, (d.va || 70) === n]))}
+          <small>Up volume</small>${sw("upc", [["#22a8c4", "Teal"], ["#089981", "Green"], ["#2962ff", "Blue"], ["#9598a1", "Grey"]], d.upc || "#22a8c4")}
+          <small>Down volume</small>${sw("dnc", [["#ec5b93", "Pink"], ["#f23645", "Red"], ["#ff9800", "Orange"], ["#5d606b", "Dark grey"]], d.dnc || "#ec5b93")}
+          ${row("nopoc", "Show the most traded price (POC)", !d.nopoc, 'role="switch"')}`;
       } else if (TOOLS[d.type]) {
         out = `<small>${NAMES[d.type]}</small>${d.pts.slice(0, 6).map((q, i) => field(`p${i}`, d.pts.length > 1 ? `Point ${i + 1} price` : "Price", q.p)).join("")}`;
       } else if (!FREE.has(d.type) && d.type !== "vline" && d.type !== "drange" && d.type !== "vwap") {
@@ -495,6 +502,11 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (k === "w") change(() => { d.w = +v; });
     else if (k === "dash") change(() => { if (v) d.dash = v; else delete d.dash; });
     else if (k === "size") change(() => { d.size = +v; });
+    else if (k === "vpn") change(() => { d.rows = +v; });
+    else if (k === "va") change(() => { d.va = +v; });
+    else if (k === "upc") change(() => { d.upc = v; });
+    else if (k === "dnc") change(() => { d.dnc = v; });
+    else if (k === "nopoc") change(() => { if (d.nopoc) delete d.nopoc; else d.nopoc = true; });
     else if (k === "rr") change(() => { d.tp = d.a.p + (d.a.p - d.b.p) * +v; });
     else if (k === "pin") change(() => { d.pin = !d.pin; });
     else if (k === "tf") change(() => { if (d.tf) delete d.tf; else d.tf = minutes(); });
@@ -704,6 +716,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       stretch: (x1, y1, x2, y2, both) => stretch(x1, y1, x2, y2, both, W, H),
       pill: (x, y, lines, cls = "") => pill(x, y, lines, cls, g, W, H, c),
       guide: () => { const dp = `M${pts.map(([x, y]) => `${x},${y}`).join("L")}`; el("path", { d: dp, class: "hit" }, g); el("path", { d: dp, class: "stroke mid" }, g); },
+      // a point's handle somewhere other than where the point is (a volume profile's corners)
+      handleAt: (i, x, y) => { const h = handles.find((q) => q[0] === `p${i}`); if (h) { h[1] = x; h[2] = y; } },
+      // a small price tag on the price scale's edge
+      tag: (y, text, color) => pill(W, y, [text], "", g, W, H, color),
     };
     if (pts.length < (spec.n || 2)) return k.guide(); // still being placed
     spec.draw(k);

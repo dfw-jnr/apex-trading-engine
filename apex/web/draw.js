@@ -87,7 +87,18 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   let history = []; // undo stack (JSON snapshots)
   const opts = JSON.parse(localStorage.getItem("apex-draw-opts") || "{}");
   const saveOpts = () => localStorage.setItem("apex-draw-opts", JSON.stringify(opts));
-  const groupPick = opts.groupPick || {};
+  const groupPick = (opts.groupPick ||= {});
+  // What another device or tab saved since (the chart sync, apex/web/sync.js), so a look picked on the phone
+  // is how the next one starts here too, and this page's older copy never writes over it.
+  const reloadOpts = () => {
+    let now; try { now = JSON.parse(localStorage.getItem("apex-draw-opts") || "{}"); } catch { return; }
+    for (const k of Object.keys(opts)) delete opts[k];
+    Object.assign(opts, now);
+    for (const k of Object.keys(groupPick)) delete groupPick[k];
+    Object.assign(groupPick, now.groupPick || {});
+    opts.groupPick = groupPick;
+  };
+  addEventListener("storage", (e) => { if (e.key === "apex-draw-opts") reloadOpts(); });
   const key = () => `apex-drawings:${symbol()}`;
   const load = () => { try { drawings = JSON.parse(localStorage.getItem(key())) || []; } catch { drawings = []; } selected = null; history = []; render(); };
   const save = () => localStorage.setItem(key(), JSON.stringify(drawings));
@@ -270,7 +281,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const kind = (d) => (isPos(d) ? "position" : d.type);
   // Like TradingView: the next drawing of a kind starts with the look last picked for that kind (thickness,
   // line style, colours, strength, text size). Kept in apex-draw-opts, which follows the account to the phone.
-  const keepLook = (d) => { (opts.def ||= {})[kind(d)] = lookOf(d); saveOpts(); };
+  const keepLook = (d) => { reloadOpts(); (opts.def ||= {})[kind(d)] = lookOf(d); saveOpts(); };
   const row = (k, name, on, extra = "") => `<button class="row${on ? " on" : ""}" data-pop="${k}" ${extra}><span>${name}</span></button>`;
   const chips = (list) => `<div class="chips">${list.map(([k, name, on]) => `<button data-pop="${k}" class="${on ? "on" : ""}">${name}</button>`).join("")}</div>`;
   const field = (k, name, v) => `<label class="fld"><span>${name}</span><input data-price="${k}" type="text" inputmode="decimal" value="${(+v).toFixed(decimals(v))}"></label>`;
@@ -953,5 +964,5 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       drawings.length > 1 && ["up", "Bring to front", front(true)], drawings.length > 1 && ["down", "Send to back", front(false)], "-",
       ["bin", "Delete", () => drop(d), "Del"]] };
   }
-  return { load, render, undo, level, place, clear, menuAt, count: () => drawings.length };
+  return { load, render, undo, level, place, clear, menuAt, reloadOpts, count: () => drawings.length };
 }

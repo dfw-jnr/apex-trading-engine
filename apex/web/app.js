@@ -1,5 +1,5 @@
 import { onSynced } from "/static/sync.js?v=20261231ze";
-import { initDrawing } from "/static/draw.js?v=20270102u";
+import { initDrawing } from "/static/draw.js?v=20270102x";
 import { initAlerts } from "/static/alerts.js?v=20261231za";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
@@ -651,6 +651,7 @@ function makeSeries(id) {
 // A change made on your other device (apex/web/sync.js): drawings and indicators follow at once.
 onSynced((keys) => {
   if (keys.some((k) => k === `apex-drawings:${state.symbol}`)) drawing.load();
+  if (keys.includes("apex-draw-opts")) drawing.reloadOpts(); // a look picked on another device
   let ind = false;
   if (keys.includes("apex-indicators")) {
     const on = new Set(JSON.parse(localStorage.getItem("apex-indicators") || "[]"));

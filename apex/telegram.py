@@ -123,7 +123,7 @@ def format_update(s: dict, now: pd.Timestamp, price: float | None = None) -> str
     if s["hit"]:
         bits.append(f"TP{s['hit']} hit")
     moved = s["hit"] >= s.get("move_at", 1)
-    bits.append("stop at entry" if moved else f"stop {s['stop']:,.{d}f}")
+    bits.append("stop loss at entry" if moved else f"stop loss {s['stop']:,.{d}f}")
     return f"🔁 4-hour update: {shown(s['symbol'])} {s['side']} still running. " + ", ".join(bits)
 
 

@@ -342,13 +342,14 @@ def test_telegram_four_hour_update_is_a_short_reply_four_hours_after_each_signal
     ((text, under),) = calls
     assert under == 7  # a reply under the signal itself
     assert (
-        text == "🔁 4-hour update: XAUUSD SELL still running. Price 3,569.50 (+0.3%), TP1 hit, stop 3,594.69"
+        text
+        == "🔁 4-hour update: XAUUSD SELL still running. Price 3,569.50 (+0.3%), TP1 hit, stop loss 3,594.69"
     )
     live["hit"] = 3
     tg.step(pd.Timestamp("2026-12-15 15:45", tz="UTC"))
     assert len(calls) == 1  # 4 hours from the last update
     tg.step(pd.Timestamp("2026-12-15 15:46", tz="UTC"))
-    assert calls[-1][0].endswith("TP3 hit, stop at entry")
+    assert calls[-1][0].endswith("TP3 hit, stop loss at entry")
     tg.state["live"] = []
     tg.step(pd.Timestamp("2026-12-16 04:00", tz="UTC"))
     assert len(calls) == 2  # nothing running, nothing posted
@@ -368,7 +369,9 @@ def test_telegram_new_signals_move_the_stop_at_tp3_and_running_ones_keep_tp2(tmp
         "hit": 2,
         "move_at": 2,
     }
-    assert format_update(old, None).endswith("TP2 hit, stop at entry")  # it was told TP2, so TP2 it stays
+    assert format_update(old, None).endswith(
+        "TP2 hit, stop loss at entry"
+    )  # it was told TP2, so TP2 it stays
 
 
 def test_telegram_shows_spx500_with_its_everyday_name():

@@ -374,6 +374,10 @@ async function showProp() {
   page.appendChild(box);
   let s;
   try { s = await read("/api/prop"); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const split = (d) => { // the day's trades and fees apart, where MetaTrader's history gave them
+    const [t, f] = (s.split || {})[d] || [];
+    return f ? ` <small class="muted">(trades ${money(t)}, fees ${money(f)})</small>` : "";
+  };
   if (s.linked) { // the account being traded comes first, the paper challenge below it
     page.prepend(box);
     if (!page.querySelector(".prop-other")) box.insertAdjacentHTML("afterend", '<h3 class="prop-other">Practice challenge, from closed trades</h3><p class="muted">This one is separate from your demo above: it only counts closed trades. To change the demo\'s firm, tap <b>Change firm</b> next to its name.</p>');
@@ -435,7 +439,8 @@ async function showProp() {
             <span><b>Enforce the rules like the firm</b><small class="muted">On this demo only. Breaking the daily or max loss closes every open trade, yours too, cancels pending orders and ends the try. While a try is over, anything opened here is closed at once.</small></span></label>
         </section>
         <section><h4>Day by day</h4>
-          ${s.results.length ? `<table class="prop-days"><tr><th>Day</th><th>Result</th></tr>${s.results.slice().reverse().map(([d, v]) => `<tr><td>${esc(d)}</td><td class="${cls(v)}">${money(v)}</td></tr>`).join("")}</table>` : `<p class="muted">The first day appears after the next check.</p>`}
+          ${s.results.length ? `<table class="prop-days"><tr><th>Day</th><th>Result</th></tr>${s.results.slice().reverse().map(([d, v]) => `<tr><td>${esc(d)}</td><td class="${cls(v)}">${money(v)}${split(d)}</td></tr>`).join("")}</table>
+          <p class="muted">A day's result is its closed trades minus the fees (commission, swap), as the balance moves. MetaTrader's history list shows trades without the fees.</p>` : `<p class="muted">The first day appears after the next check.</p>`}
           <h4>Tries</h4>
           ${s.tries.length ? `<table class="prop-days"><tr><th>Try</th><th>Phase</th><th>Result</th></tr>${s.tries.slice().reverse().map((t) => `<tr><td>${t.try}</td><td>${t.phase}</td><td class="${t.result === "passed" ? "pos" : t.result === "stopped" ? "" : "neg"}">${t.result === "passed" ? "Passed" : t.result === "stopped" ? "Stopped" : "Failed"} · ${money(t.profit)}</td></tr>`).join("")}</table>` : `<p class="muted">No finished phases yet.</p>`}
         </section>

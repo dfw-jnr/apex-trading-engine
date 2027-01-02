@@ -815,7 +815,7 @@ function onLiveBar(c, closedPrev) {
   account.onBar(c);
   updatePrices();
   clearTimeout(onLiveBar.ind); onLiveBar.ind = setTimeout(renderIndicators, 500); // keep indicators on the live candle
-  if (closedPrev) analyze().then(botOnBarClosed); // a bar closed: re-run the engine
+  if (closedPrev) analyze(); // a bar closed: re-run the engine
 }
 
 function stopLive() {
@@ -850,7 +850,7 @@ function startLive(symbol, meta) {
         if (state.replay || state.symbol !== symbol) return; // switched market while this poll was in flight
         const before = state.candles.at(-1)?.time;
         candles.forEach((c) => onLiveBar(c, false));
-        if (state.candles.at(-1)?.time !== before) analyze().then(botOnBarClosed);
+        if (state.candles.at(-1)?.time !== before) analyze();
       } catch { /* keep the last data on a failed poll */ }
       busy = false;
     }, ["mt5", "deriv"].includes(meta.source) ? 2_000 : 30_000);
@@ -1271,60 +1271,8 @@ function renderPlan(res) {
 
 // ------------------------------------------------------------------ auto-trader
 
-const bot = { on: false };
-function botLog(msg) {
-  const el = $("bot-log");
-  if (el.querySelector("p")) el.innerHTML = "";
-  const when = stamp(state.candles.at(-1).time, true);
-  el.insertAdjacentHTML("afterbegin", `<div><span class="muted">${when}</span> ${msg}</div>`);
-  while (el.children.length > 50) el.lastChild.remove();
-}
-
-// Signals of bars that have finished. The newest live bar is still forming, so its signal keeps
-// changing until it closes; the backtest only ever acts on closed bars, and so does the bot.
-function closedSignals() {
-  const sigs = knownSignals();
-  if (state.replay) return sigs;
-  const now = Date.now() / 1000;
-  return sigs.filter((s) => s.time + BASE_MIN * 60 <= now);
-}
-
-let lastBotSignal = null;
-let botBusy = false;
-// `joinNow` (when the bot is switched on or the page reopens) acts on the signal already showing,
-// instead of waiting for the next change of signal, which can take hours.
-async function botOnBarClosed(joinNow = false) {
-  // Live trading is done by the always-on bot on the laptop (see the Bot panel). This page-side
-  // bot only trades Replay, where the laptop bot can't follow you back in time.
-  if (!state.replay) return;
-  if (!bot.on || !state.candles.length || botBusy) return;
-  // One decision at a time: two overlapping runs used to open the same trade twice.
-  botBusy = true;
-  try {
-    const sigs = closedSignals();
-    const sig = sigs.at(-1), prev = sigs.at(-2);
-    if (!sig || sig.signal === "HOLD") {
-      if (joinNow) botLog("No BUY or SELL right now. Waiting for the next signal.");
-      return;
-    }
-    // Remembered in localStorage too, so a second open tab doesn't act on the same signal again.
-    const key = `${state.symbol}:${sig.time}`;
-    const seen = state.replay ? lastBotSignal : localStorage.getItem("apex-bot-last");
-    if (!joinNow && (key === seen || sig.signal === prev?.signal)) return;
-    lastBotSignal = key;
-    if (!state.replay) localStorage.setItem("apex-bot-last", key);
-    account.sync();
-    const dir = sig.signal === "BUY" ? 1 : -1;
-    for (const t of account.open.filter((t) => t.symbol === state.symbol)) {
-      if (t.dir === dir) return botLog(`${sig.signal} signal, already in a ${t.side}. Holding.`);
-      account.close(t.id, account.price(), "opposite signal");
-      botLog(`Closed ${t.side} on opposite signal.`);
-    }
-    if (await account.trade(sig.signal, "bot")) botLog(`Opened ${sig.signal} (score ${sig.score.toFixed(2)}).`);
-  } finally {
-    botBusy = false;
-  }
-}
+// The bot trades live markets only, from the laptop (see the Bot panel). It never trades inside a replay:
+// those trades are yours, and only your taps, stops and targets open or close them.
 
 // ------------------------------------------------------------------ practice account (client side)
 
@@ -2097,7 +2045,6 @@ function replayStep() {
   renderSignalPanel();
   updatePrices();
   replayTime();
-  botOnBarClosed();
   renderBtStats();
   // A trade hit its stop or target: stop right on that candle, so the result can be looked at.
   if (hit.length && $("rb-autopause").checked) {
@@ -2188,13 +2135,13 @@ function saveBacktest() {
   localStorage.setItem("apex-backtests", JSON.stringify(list.slice(0, 20)));
   // each trade also goes to the Journal, tagged "backtest"
   const jt = JSON.parse(localStorage.getItem("apex-backtest-trades") || "[]");
-  for (const x of account.closed) jt.unshift({ key: `bt-${x.id}-${x.time}`, tag: "backtest", symbol: x.symbol, side: x.side, open: x.time, close: x.exitTime, minutes: ((x.exitTime ?? x.time) - x.time) / 60, pnl: x.pnl, entry: x.entry, exit: x.exit });
+  for (const x of account.closed) jt.unshift({ key: `bt-${x.id}-${x.time}`, tag: "backtest", by: "you", symbol: x.symbol, side: x.side, open: x.time, close: x.exitTime, minutes: ((x.exitTime ?? x.time) - x.time) / 60, pnl: x.pnl, entry: x.entry, exit: x.exit });
   localStorage.setItem("apex-backtest-trades", JSON.stringify(jt.slice(0, 500)));
 }
 function renderBtHistory() {
   const list = JSON.parse(localStorage.getItem("apex-backtests") || "[]");
   const day = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : "?");
-  $("bt-history").innerHTML = list.length ? `<h3>Your past backtests</h3><div class="bt-trades">${list.map((b) => `<div><span>${escapeHtml(b.symbol)}</span><span>${day(b.from)} → ${day(b.to)}</span><span class="${b.pnl >= 0 ? "pos" : "neg"}">${b.n} trades · ${Math.round((100 * b.wins) / b.n)}% · ${b.pnl >= 0 ? "+" : ""}${fmt(b.pnl, 2)}</span></div>`).join("")}</div>` : "";
+  $("bt-history").innerHTML = list.length ? `<h3>Your past backtests</h3><div class="bt-trades">${list.map((b) => `<div><span>${escapeHtml(b.symbol)}</span><span>${day(b.from)} → ${day(b.to)}</span><span class="${b.pnl >= 0 ? "pos" : "neg"}">${b.n} trades · ${Math.round((100 * b.wins) / b.n)}% · ${b.pnl >= 0 ? "+" : ""}${fmt(b.pnl, 2)}</span><button type="button" class="ghost" data-bt-remove="${b.at}" title="Remove this backtest and its trades">Remove</button></div>`).join("")}</div>` : "";
 }
 renderBtHistory();
 
@@ -2381,14 +2328,12 @@ async function loadBot() {
     const old = serverBot.state;
     serverBot.state = await api("/api/bot");
     announceBot(old, serverBot.state);
-    bot.on = serverBot.state.enabled;
     renderBot();
   } catch { /* keep the last view */ }
 }
 async function postBot(body) {
   try {
     serverBot.state = await api("/api/bot", body);
-    bot.on = serverBot.state.enabled;
     renderBot();
   } catch (e) { toast(e.message); }
 }
@@ -2430,7 +2375,7 @@ function renderBot() {
   $("bot-trial").innerHTML = (s.trials || []).map(trialHtml).join("");
   $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
   $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
-  if (!state.replay) $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
+  $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
   $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
 }
 // A practice trial (apex/trial.py, apex/asia_trial.py, apex/structure_trial.py): its own trades, never copied to an account.
@@ -3029,6 +2974,8 @@ async function replayTrade(symbol, openTime) {
   startReplayAt(Math.max(50, i - 40));
   closePanel();
 }
+import("/static/btclean.js?v=20270101c").then((m) => m.initClean({ box: $("bt-clean"), history: $("bt-history"), api, fmt, decimals, escapeHtml, stamp, toast, changed: renderBtHistory }))
+  .catch((e) => console.error("btclean.js", e));
 import("/static/coach.js?v=20261230u").then((m) => {
   coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, note, pause: pauseReplay, stats: renderBtStats, renderAccount,
     save: () => { saveBacktest(); renderBtHistory(); } });
@@ -3101,4 +3048,4 @@ function watchElsewhere() {
   setInterval(checkProp, 30_000);
   setInterval(checkNews, 60_000);
 }
-import("/static/mine.js?v=20261231z").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20270101b").catch((e) => console.error("mine.js", e));

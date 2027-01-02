@@ -973,3 +973,30 @@ html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
 .emo-wait { padding: 20px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (hover: none) { .draw-flyout .emo-cells button { height: 40px; font-size: 26px; } .emo-cells { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); } }
 .draw-pop .swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: middle; }
+
+/* Pending orders: order type in the trade bar, and their dashed lines on the chart */
+.otype { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; gap: 2px; }
+.otype button { padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; font-weight: 600; }
+.otype button.on { background: var(--surface-2, var(--line)); color: var(--text); }
+.oprice { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.oprice.hidden { display: none; }
+.oprice input { width: 92px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: 600 13px/1 inherit; font-variant-numeric: tabular-nums; }
+.oprice select { padding: 5px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
+.porder { position: absolute; left: 0; height: 0; border-top: 1px dashed var(--up); }
+.porder.sell { border-top-color: var(--down); }
+.box-layer .porder span { position: absolute; right: 8px; top: -10px; display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 4px 0 7px; border: 1px solid var(--up); border-radius: 5px; background: var(--surface); color: var(--up); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: auto; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.porder.sell span { border-color: var(--down); color: var(--down); }
+.porder i { font-style: normal; padding: 0 4px; color: var(--muted); cursor: pointer; }
+.porder i:hover { color: var(--text); }
+.row.pending { opacity: .85; }
+@media (max-width: 700px) { .otype button { padding: 5px 8px; } .oprice input { width: 96px; } }
+@media (min-width: 901px) {
+  .tradebar > .otype, .tradebar > .oprice { order: 0; margin-right: 14px; }
+  .tradebar > .acct-mini { margin-right: 14px; min-width: 80px; }
+  .tradebar:has(.oprice:not(.hidden)) > .sltp { display: none; }
+}
+@media (max-width: 700px) {
+  .tradebar > .otype { grid-row: 3; grid-column: 1 / span 3; justify-self: start; }
+  .tradebar > .oprice { grid-row: 3; grid-column: 4 / span 3; justify-self: end; }
+  .tradebar > .oprice > span { display: none; }
+}

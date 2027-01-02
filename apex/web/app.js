@@ -13,6 +13,7 @@ import { notify, renderSettings } from "/static/notify.js?v=20270102r";
 import { calm, flash, pulse, reveal, roll } from "/static/motion.js?v=20270102w";
 import { initLink } from "/static/link.js?v=20270102w";
 import { initPalette } from "/static/palette.js?v=20270102w";
+let orderDrag = null; // a pending order being dragged on the chart
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -988,6 +989,28 @@ const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "
 
 const lastSignal = {}; // what the top bar said for each market this visit
 const seenCandles = new Map();
+// This device's copy of each market's last candles (the last 2,000, up to 8 markets), kept between visits.
+const CANDLE_BOX = "apex-candles-v1";
+async function keptCandles(symbol) {
+  try {
+    const r = await Promise.race([caches.match(`/kept/${encodeURIComponent(symbol)}`, { cacheName: CANDLE_BOX }), new Promise((ok) => setTimeout(ok, 300))]);
+    const d = r && (await r.json());
+    return d && Date.now() - d.at < 7 * 86400_000 && d.candles?.length ? d.candles : null;
+  } catch { return null; }
+}
+let keepTimer = null;
+function keepCandles(symbol, candles) {
+  if (!window.caches || state.replay) return;
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(async () => { // out of the way of the first paint
+    try {
+      const box = await caches.open(CANDLE_BOX), key = `/kept/${encodeURIComponent(symbol)}`;
+      await box.put(key, new Response(JSON.stringify({ at: Date.now(), candles: candles.slice(-2000) }), { headers: { "Content-Type": "application/json" } }));
+      const keys = await box.keys();
+      for (const k of keys.slice(0, Math.max(0, keys.length - 8))) if (!k.url.endsWith(key)) await box.delete(k);
+    } catch { /* private window or no room: next time */ }
+  }, 3000);
+}
 async function loadSymbol(symbol, again = false) {
   // In a bar replay, a new market opens at the same moment, with the same practice balance and trades.
   if (state.replay) for (const t of account.open.filter((x) => x.symbol === state.symbol)) {
@@ -1034,8 +1057,9 @@ async function loadSymbol(symbol, again = false) {
   const viewSoon = VIEW_TF[state.displayMin] ? loadView() : null; // 5m candles come alongside, not after
   // A market looked at a moment ago shows its last candles at once, as a picture only (nothing is priced
   // from them), while the fresh ones load.
-  const seen = !state.carry && !VIEW_TF[state.displayMin] && seenCandles.get(symbol);
-  if (seen) {
+  // Opening APEX: the candles this device kept from last time, so the chart is there before the link answers.
+  const seen = !state.carry && !VIEW_TF[state.displayMin] && (seenCandles.get(symbol) || await keptCandles(symbol));
+  if (seen && state.symbol === symbol && !state.allCandles.length) {
     const bars = aggregate(seen, state.displayMin);
     candleSeries.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
     volumeSeries.setData([]);
@@ -1048,6 +1072,7 @@ async function loadSymbol(symbol, again = false) {
     const res = await api(candlesPath(symbol));
     if (state.symbol !== symbol) return; // the user switched again while loading
     seenCandles.delete(symbol); seenCandles.set(symbol, res.candles);
+    keepCandles(symbol, res.candles);
     if (seenCandles.size > 4) seenCandles.delete(seenCandles.keys().next().value); // the last 4 markets only
     state.allCandles = res.candles;
     meta = res.meta;
@@ -1462,6 +1487,7 @@ const account = {
   start: 10_000,
   balance: 10_000,
   open: [],
+  pending: [], // buy/sell limit and stop orders waiting for their price
   closed: [],
   prices: {}, // last known price of every market, so positions on other markets are valued correctly
   alerts: [], // price alerts, watched by the laptop and sent to your phone
@@ -1484,7 +1510,7 @@ const account = {
   },
   // The trade a tap would open right now: prices, size and money. trade() places exactly this, and
   // "What this trade means" (coach.js) explains it.
-  async plan(side) {
+  async plan(side, at = null) {
     const symbol = state.symbol, replay = state.replay, risk = state.analysis?.risk;
     const bid = this.price();
     const sig = currentSignal();
@@ -1495,7 +1521,7 @@ const account = {
     // it is the source, otherwise a typical spread for the market.
     const q = replay ? quotes[symbol] : (await refreshQuote(symbol));
     const spread = q ? Math.max(0, q.ask - q.bid) : 0;
-    const price = dir > 0 ? bid + spread : bid;
+    const price = at ?? (dir > 0 ? bid + spread : bid); // a pending order: its own price
     const mr = { ...r, ...(risk || {}) }; // this market's stop and target sizes
     const stopDist = sig.atr * mr.stop_atr_multiple;
     const stop = price - dir * stopDist;
@@ -1529,6 +1555,51 @@ const account = {
     if (state.replay) renderBtStats();
     return true;
   },
+  // Buy limit, sell limit, buy stop, sell stop: waits for its price, then opens like a market trade
+  // (the laptop fills it too, with every page closed). Stop and target keep their distance from the fill.
+  async placeOrder(side, kind) {
+    if (watchOnly.has(state.symbol)) { toast(`${state.symbol} is for watching only. It can't be traded.`); return false; }
+    if (state.replay) { toast("Limit and stop orders work on the practice account, not in Replay."); return false; }
+    const at = parseFloat(String($("oprice").value).replace(/,/g, ""));
+    if (!(at > 0)) { toast("Type the price for the order first."); $("oprice").focus(); return false; }
+    const symbol = state.symbol, q = await refreshQuote(symbol), bid = q?.bid ?? this.price(), ask = q?.ask ?? bid;
+    if (!bid) { toast("Waiting for data..."); return false; }
+    const dir = side === "BUY" ? 1 : -1, now = dir > 0 ? ask : bid, name = `${side === "BUY" ? "Buy" : "Sell"} ${kind}`;
+    const below = (dir > 0) === (kind === "limit"); // a buy limit and a sell stop wait for the price to come down
+    if (below ? at >= now : at <= now) {
+      toast(`A ${name.toLowerCase()} goes ${below ? "below" : "above"} the ${dir > 0 ? "ask" : "bid"} (${fmt(now, decimals(now))}). ${below ? "Lower" : "Raise"} the price, or use ${kind === "limit" ? "Stop" : "Limit"}.`);
+      return false;
+    }
+    await this.pull();
+    if (state.symbol !== symbol) return false;
+    const p = await this.plan(side, at);
+    if (p.error) { toast(p.error); return false; }
+    if (p.sized.too_small) { toast(`Too small: even 0.01 lot risks ${fmt(p.sized.min_risk, 2)}, more than your ${p.riskPct}%. Raise the risk %.`); return false; }
+    const day = new Date(); day.setUTCHours(24, 0, 0, 0);
+    this.sync();
+    this.pending.push({ id: crypto.randomUUID().slice(0, 6), symbol, by: "you", side, dir, kind, price: at, stop: p.stop, target: p.target,
+      volume: p.sized.volume, spread: p.spread, usd: p.sized.usd_per_unit, strategy: state.analysis?.strategy?.name,
+      time: Math.floor(Date.now() / 1000), expires: $("oexp").value === "day" ? Math.floor(day / 1000) : null });
+    toast(`${name} ${lots(symbol, p.sized.volume)} @ ${fmt(at, decimals(at))} placed${$("oexp").value === "day" ? ", for today" : ""}`);
+    this.save();
+    renderAccount();
+    return true;
+  },
+  cancelOrder(id) {
+    this.sync();
+    const o = this.pending.find((x) => x.id === id);
+    if (!o) return;
+    this.pending = this.pending.filter((x) => x.id !== id);
+    this.save(); renderAccount(); toast(`${o.side === "BUY" ? "Buy" : "Sell"} ${o.kind} cancelled`);
+  },
+  moveOrder(id, price) {
+    this.sync();
+    const o = this.pending.find((x) => x.id === id);
+    if (!o || !(price > 0)) return;
+    const shift = price - o.price;
+    Object.assign(o, { price, stop: o.stop + shift, target: o.target + shift });
+    this.save(); renderAccount();
+  },
   close(id, price, reason = "closed by you", time = null) {
     this.sync();
     const i = this.open.findIndex((t) => t.id === id);
@@ -1548,6 +1619,7 @@ const account = {
     if (state.replay) renderBtStats();
   },
   onBar(bar, symbol = state.symbol) {
+    if (!state.replay) this.fillOrders(bar, symbol);
     // Same rules as the Python PaperBroker: if stop and target are both inside the bar the stop wins,
     // and a bar that opens beyond the stop fills at the open.
     // The bot's trades are closed by the laptop, which follows the bot's own stops (and their moves):
@@ -1579,13 +1651,34 @@ const account = {
     }
     renderAccount();
   },
+  // The same rules as the laptop's (apex/practice.py fill_order): the candle the order was placed in
+  // only counts its close; a limit that a candle opens past fills better, a stop worse.
+  fillOrders(bar, symbol) {
+    const step = BASE_MIN * 60, now = Math.floor(Date.now() / 1000);
+    let done = false;
+    for (const o of this.pending.filter((x) => x.symbol === symbol)) {
+      if (o.expires && now >= o.expires) { this.pending = this.pending.filter((x) => x.id !== o.id); done = true; continue; }
+      if (bar.time + step <= o.time) continue;
+      const fresh = bar.time <= o.time, sp = o.dir > 0 ? (o.spread || 0) : 0;
+      const op = (fresh ? bar.close : bar.open) + sp, hi = (fresh ? bar.close : bar.high) + sp, lo = (fresh ? bar.close : bar.low) + sp;
+      const below = (o.dir > 0) === (o.kind === "limit");
+      if (!(below ? lo <= o.price : hi >= o.price)) continue;
+      const gapped = !fresh && (below ? op < o.price : op > o.price), price = gapped ? op : o.price, shift = price - o.price;
+      this.pending = this.pending.filter((x) => x.id !== o.id);
+      this.open.push({ id: o.id, symbol, by: "you", side: o.side, dir: o.dir, entry: price, stop: o.stop + shift, target: o.target + shift,
+        volume: o.volume, spread: o.spread, usd: o.usd, strategy: o.strategy, time: Math.max(bar.time, o.time), order: o.kind });
+      toast(`${o.side === "BUY" ? "Buy" : "Sell"} ${o.kind} filled: ${o.side} ${lots(symbol, o.volume)} @ ${fmt(price, decimals(price))}`);
+      done = true;
+    }
+    if (done) { this.save(); renderAccount(); }
+  },
   reset() { this.balance = this.start; this.open = []; this.closed = []; this.save(); renderAccount(); renderSignals(); },
   // Pick up changes another open tab saved, so two tabs never overwrite each other's trades.
   sync() {
     if (state.replay) return;
     try {
       const s = JSON.parse(localStorage.getItem("apex-account"));
-      if (s) Object.assign(this, { balance: s.balance, open: s.open, closed: s.closed, alerts: s.alerts ?? this.alerts, ntfy: s.ntfy ?? this.ntfy, prices: { ...s.prices, ...this.prices }, rev: Math.max(s.rev ?? 0, this.rev) });
+      if (s) Object.assign(this, { balance: s.balance, open: s.open, closed: s.closed, pending: s.pending ?? [], alerts: s.alerts ?? this.alerts, ntfy: s.ntfy ?? this.ntfy, prices: { ...s.prices, ...this.prices }, rev: Math.max(s.rev ?? 0, this.rev) });
     } catch { /* ignore */ }
   },
   save() {
@@ -1596,10 +1689,10 @@ const account = {
   },
   // The account also lives on the laptop, so your phone and laptop show the same one.
   rev: 0,
-  shared() { return JSON.stringify([this.balance, this.open, this.closed, this.alerts, this.ntfy]); },
-  stored() { return JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, prices: this.prices, alerts: this.alerts, ntfy: this.ntfy, rev: this.rev }); },
+  shared() { return JSON.stringify([this.balance, this.open, this.closed, this.alerts, this.ntfy, this.pending]); },
+  stored() { return JSON.stringify({ balance: this.balance, open: this.open, closed: this.closed, pending: this.pending, prices: this.prices, alerts: this.alerts, ntfy: this.ntfy, rev: this.rev }); },
   adopt(doc) {
-    Object.assign(this, { balance: doc.balance ?? this.start, open: doc.open ?? [], closed: doc.closed ?? [], alerts: doc.alerts ?? [], ntfy: doc.ntfy ?? null,
+    Object.assign(this, { balance: doc.balance ?? this.start, open: doc.open ?? [], closed: doc.closed ?? [], pending: doc.pending ?? [], alerts: doc.alerts ?? [], ntfy: doc.ntfy ?? null,
       prices: { ...(doc.prices || {}), ...this.prices }, rev: doc.rev });
     this.ownerNotifications = !!doc.owner_notifications;
     this.lastPushed = this.shared();
@@ -1626,10 +1719,10 @@ const account = {
       else if (res.status === 409) {
         // Someone else changed the account first (your other device, or the laptop closing a trade at
         // its stop). Keep both: their version plus what this device did since.
-        const mine = { open: this.open, closed: this.closed, alerts: this.alerts, ntfy: this.ntfy };
+        const mine = { open: this.open, closed: this.closed, alerts: this.alerts, ntfy: this.ntfy, pending: this.pending };
         const base = this.lastPushed ? JSON.parse(this.lastPushed) : null; // what both sides last agreed on
         this.adopt(doc);
-        if (mergeAccount(this, mine, base && { open: base[1], closed: base[2], alerts: base[3], ntfy: base[4] })) { this.lastPushed = null; this.push(); }
+        if (mergeAccount(this, mine, base && { open: base[1], closed: base[2], alerts: base[3], ntfy: base[4], pending: base[5] })) { this.lastPushed = null; this.push(); }
         else toast("Updated with changes from your other device");
       }
     } catch { /* offline: the next save or check sends it */ }
@@ -1648,6 +1741,7 @@ const account = {
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem("apex-account")) || {}); } catch { /* ignore */ }
     this.rev ??= 0;
+    this.pending ??= [];
     if (repairAccount(this)) this.save();
     this.pull();
     let tick = 0; // in the background only every 30 s: enough to notice an alert being reached
@@ -1674,6 +1768,12 @@ function mergeAccount(acct, mine, base) {
   for (const x of mine.alerts) if (!alertsThere.has(x.id) && !alertsAgreed.has(x.id)) { acct.alerts.push(x); changed = true; }
   const gone = (x) => alertsAgreed.has(x.id) && !alertsMine.has(x.id); // deleted on this device
   if (acct.alerts.some(gone)) { acct.alerts = acct.alerts.filter((x) => !gone(x)); changed = true; }
+  // Pending orders the same way; one that became a trade on either side is no longer pending.
+  acct.pending ??= [];
+  const ordersAgreed = ids(base?.pending), ordersMine = ids(mine.pending), ordersThere = ids(acct.pending), traded = ids([...acct.open, ...acct.closed, ...mine.open, ...mine.closed]);
+  for (const o of mine.pending || []) if (!ordersThere.has(o.id) && !ordersAgreed.has(o.id) && !traded.has(o.id)) { acct.pending.push(o); changed = true; }
+  const dropped = (o) => traded.has(o.id) || (ordersAgreed.has(o.id) && !ordersMine.has(o.id));
+  if (acct.pending.some(dropped)) { acct.pending = acct.pending.filter((o) => !dropped(o)); changed = true; }
   if (!base) return changed;
   // Edited here (a note, a moved stop or alert) and untouched there: this device's version stands.
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1949,6 +2049,13 @@ function drawBoxes() {
     }
     entry(t, (mine.length > 1 ? `${t.side} ${lots(t.symbol, t.volume)} · ${mine.length} open` : `${t.side} ${lots(t.symbol, t.volume)}`) + live);
   }
+  // pending orders on this market: a dashed line, dragged to move it, ✕ to cancel
+  for (const o of (account.pending || []).filter((x) => x.symbol === state.symbol)) {
+    const price = orderDrag?.id === o.id && orderDrag.price != null ? orderDrag.price : o.price, y = yOf(price);
+    if (y == null) continue;
+    const name = `${o.side} ${o.kind.toUpperCase()}`, shift = price - o.price;
+    html.push(`<div class="porder ${o.dir > 0 ? "buy" : "sell"}" style="top:${y}px;width:${W}px"><span data-order="${o.id}" title="Drag to move the order">${name} ${lots(o.symbol, o.volume)} · ${f(price)} · SL ${f(o.stop + shift)} · TP ${f(o.target + shift)}<i data-cancel-order="${o.id}" title="Cancel the order">✕</i></span></div>`);
+  }
   // price alerts on this market: a thin dashed line with a bell
   for (const x of account.alerts.filter((x) => x.symbol === state.symbol && !x.triggered)) {
     const y = yOf(chartAlerts.priceOf(x));
@@ -1987,6 +2094,34 @@ document.addEventListener("pointermove", (e) => {
   drawBoxes();
 });
 document.addEventListener("pointerup", () => { if (btDrag) document.documentElement.classList.remove("drawing-drag"); btDrag = null; });
+// Pending orders on the chart: drag the label to a new price, ✕ cancels.
+orderDrag = null;
+boxLayer.addEventListener("pointerdown", (e) => {
+  const x = e.target.closest("[data-cancel-order]");
+  if (x) { e.preventDefault(); e.stopPropagation(); account.cancelOrder(x.dataset.cancelOrder); return; }
+  const tag = e.target.closest("[data-order]");
+  if (!tag || e.button) return;
+  e.preventDefault(); e.stopPropagation();
+  orderDrag = { id: tag.dataset.order, y: e.clientY, price: null };
+  document.documentElement.classList.add("drawing-drag");
+});
+document.addEventListener("pointermove", (e) => {
+  if (!orderDrag || (orderDrag.price == null && Math.abs(e.clientY - orderDrag.y) < 4)) return;
+  const p = candleSeries.coordinateToPrice(e.clientY - chartEl.getBoundingClientRect().top);
+  if (p > 0) { orderDrag.price = p; drawBoxes(); }
+});
+document.addEventListener("pointerup", () => {
+  const d = orderDrag; orderDrag = null;
+  if (!d) return;
+  document.documentElement.classList.remove("drawing-drag");
+  if (d.price == null) return;
+  const o = account.pending.find((x) => x.id === d.id), now = account.price(o?.symbol);
+  const p = +d.price.toFixed(decimals(d.price));
+  const below = o && (o.dir > 0) === (o.kind === "limit");
+  if (o && now && (below ? p >= now : p <= now)) { toast(`A ${o.side === "BUY" ? "buy" : "sell"} ${o.kind} must stay ${below ? "below" : "above"} the price. Left where it was.`); drawBoxes(); return; }
+  account.moveOrder(d.id, p);
+  toast(`Order moved to ${fmt(p, decimals(p))}`);
+});
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawBoxes));
 new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
 // The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.
@@ -2027,6 +2162,9 @@ function renderAccount() {
     const u = account.unrealized(t);
     return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
   }).join("") : `<p class="muted">No open positions.</p>`;
+  if (account.pending.length) $("positions").insertAdjacentHTML("beforeend", account.pending.map((o) => `<div class="row pending"><b class="${o.dir > 0 ? "pos" : "neg"}">${o.side} ${o.kind.toUpperCase()}</b><span>${marketIcon(o.symbol)}<b>${marketName(o.symbol)}</b> ${lots(o.symbol, o.volume)} @ ${fmt(o.price, decimals(o.price))}${o.expires ? ` <small class="muted">today</small>` : ""}</span><span class="muted">pending</span><button data-cancel-order="${o.id}">Cancel</button></div>`).join(""));
+  const pend = state.symbol + JSON.stringify(account.pending.map((o) => [o.id, o.price]));
+  if (pend !== renderAccount.pend) { renderAccount.pend = pend; drawBoxes(); }
   renderAlerts();
   announceAlerts();
   if (!document.activeElement?.dataset?.noteText) renderJournal();
@@ -2553,8 +2691,25 @@ async function tapTrade(side) {
   catch (e) { trading = false; toast(e.message); return; }
   $("buy").disabled = $("sell").disabled = true;
   const had = account.open.length;
+  if (orderKind !== "market") {
+    try { await account.placeOrder(side, orderKind); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
+    return;
+  }
   try { await account.trade(side); if (account.open.length > had) pulse($(side.toLowerCase())); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
 }
+// Market, limit or stop: the two trade buttons say which, and a price box comes up for the last two.
+let orderKind = "market";
+document.querySelector(".otype").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-otype]")?.dataset.otype;
+  if (!k) return;
+  orderKind = k;
+  document.querySelectorAll(".otype button").forEach((b) => b.classList.toggle("on", b.dataset.otype === k));
+  document.querySelector(".oprice").classList.toggle("hidden", k === "market");
+  const word = k === "market" ? "" : ` ${k.toUpperCase()}`;
+  $("buy").firstChild.textContent = `BUY${word}`; $("sell").firstChild.textContent = `SELL${word}`;
+  if (k !== "market" && !$("oprice").value) { const p = account.price(); if (p) $("oprice").value = p.toFixed(decimals(p)); }
+  if (k !== "market") $("oprice").focus();
+});
 $("buy").addEventListener("click", () => tapTrade("BUY"));
 $("sell").addEventListener("click", () => tapTrade("SELL"));
 $("risk-up").addEventListener("click", () => ($("risk").value = Math.min(2, +$("risk").value + 0.1).toFixed(1)));
@@ -2563,7 +2718,7 @@ document.querySelector(".risk-chips")?.addEventListener("click", (e) => {
   if (v) { $("risk").value = v; document.querySelectorAll(".risk-chips button").forEach((b) => b.classList.toggle("on", b.dataset.risk === v)); }
 });
 $("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, +$("risk").value - 0.1).toFixed(1)));
-$("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); });
+$("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); if (e.target.dataset.cancelOrder) account.cancelOrder(e.target.dataset.cancelOrder); });
 $("acct-reset").addEventListener("click", () => {
   if (state.replay || confirm("Reset your practice account to 10,000? Its open trades and history are cleared.")) account.reset();
 });

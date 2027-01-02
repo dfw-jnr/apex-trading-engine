@@ -43,7 +43,7 @@
   <link rel="modulepreload" href="/static/palette.js?v=20270102w" />
   <link rel="stylesheet" href="/static/style.css?v=20261231z" />
   <link rel="stylesheet" href="/static/mine.css?v=20261231z" />
-  <link rel="stylesheet" href="/static/theme.css?v=20270103nt" />
+  <link rel="stylesheet" href="/static/theme.css?v=20270103lm" />
   <link rel="stylesheet" href="/static/mobile.css?v=20270101a" />
   <link rel="stylesheet" href="/static/motion.css?v=20270103t3" />
 </head>
@@ -251,6 +251,8 @@
   <footer class="tradebar">
     <div class="acct-mini"><small class="muted">Equity</small><b id="equity">10,000.00</b></div>
     <div class="acct-mini"><small class="muted">Open P/L</small><b id="upnl">0.00</b></div>
+    <div class="otype" role="group" aria-label="Order type"><button type="button" data-otype="market" class="on">Market</button><button type="button" data-otype="limit">Limit</button><button type="button" data-otype="stop">Stop</button></div>
+    <label class="oprice hidden"><span>at</span><input id="oprice" type="text" inputmode="decimal" autocomplete="off" aria-label="Order price" /><select id="oexp" aria-label="How long the order waits"><option value="gtc" title="Until cancelled">GTC</option><option value="day" title="Today only">Today</option></select></label>
     <button id="sell" class="sell">SELL<br /><span id="bid">-</span></button>
     <span id="spread" class="spread-tag"></span>
     <div class="risk">
@@ -271,7 +273,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js?v=20261230v"></script>
-  <script src="/static/app.js?v=20270103sp" type="module"></script>
+  <script src="/static/app.js?v=20270103lm" type="module"></script>
   <script src="/static/mobile.js?v=20270102w" type="module"></script>
 </body>
 </html>

@@ -3,7 +3,9 @@
 Every 20 seconds the watcher goes through each account:
 - each open trade's stop loss and take profit, candle by candle since it was opened, so a stop
   is honoured even while every phone and browser is closed;
-- each price alert ("tell me when gold reaches 3,680").
+- each price alert ("tell me when gold reaches 3,680");
+- each pending order (buy limit, sell limit, buy stop, sell stop): filled when the price gets there,
+  or dropped when it expires.
 Whatever happens is written back (the account's revision goes up, so open pages pick it up)
 and sent to the person's phone through ntfy when they have a topic set.
 """
@@ -25,7 +27,7 @@ from apex.files import read_json, save_text
 from apex.hours import is_synthetic
 
 log = logging.getLogger("apex.practice")
-KEYS = ("balance", "open", "closed", "prices", "alerts", "ntfy")
+KEYS = ("balance", "open", "closed", "prices", "alerts", "ntfy", "pending")
 
 
 def account_id(email: str | None) -> str:
@@ -113,6 +115,38 @@ def settle(t: dict, bars: pd.DataFrame) -> tuple[float, str, int] | None:
     return None
 
 
+def fill_order(o: dict, bars: pd.DataFrame) -> tuple[float, int] | None:
+    """(fill price, time) if a pending order's price was reached in `bars` (bid candles), else None.
+
+    A buy fills at the ask, so its checks add the spread. A limit fills at its price, or better when a
+    candle opens past it; a stop fills at its price, or worse when a candle opens past it. The candle the
+    order was placed in only counts its close, like a trade's first candle."""
+    rule_sec = int((bars.index[1] - bars.index[0]).total_seconds()) if len(bars) > 1 else 900
+    placed, price, limit = int(o["time"]), float(o["price"]), o.get("kind") == "limit"
+    spread = float(o.get("spread") or 0) if o["dir"] > 0 else 0.0
+    below = (o["dir"] > 0) == limit  # a buy limit and a sell stop wait for the price to come down
+    for when, bar in bars.iterrows():
+        start = int(when.timestamp())
+        if start + rule_sec <= placed:
+            continue
+        fresh = start <= placed
+        op, hi, lo = bar["open"] + spread, bar["high"] + spread, bar["low"] + spread
+        if fresh:
+            op = hi = lo = bar["close"] + spread
+        if (lo <= price) if below else (hi >= price):
+            gapped = not fresh and ((op < price) if below else (op > price))
+            return (float(op) if gapped else price), max(start, placed)
+    return None
+
+
+def order_trade(o: dict, price: float, when: int) -> dict:
+    """The trade a filled order becomes: same id, stop and target kept the same distance from the fill."""
+    shift = price - float(o["price"])
+    keep = ("id", "symbol", "side", "dir", "volume", "spread", "usd", "strategy")
+    return {**{k: o[k] for k in keep if k in o}, "by": "you", "entry": price, "stop": float(o["stop"]) + shift,
+            "target": float(o["target"]) + shift, "time": when, "order": o.get("kind")}  # fmt: skip
+
+
 def close_trade(doc: dict, t: dict, price: float, reason: str, when: int) -> float:
     pnl = (price - t["entry"]) * t["volume"] * t["dir"] * float(t.get("usd") or 1)
     doc["open"] = [p for p in doc["open"] if p["id"] != t["id"]]
@@ -161,7 +195,7 @@ class PracticeBook:
             if not isinstance(rev, int | float) or int(rev) != current.get("rev", 0):
                 return {"conflict": True, **current}, 409
             doc = {k: body.get(k, current.get(k)) for k in KEYS}
-            for k in ("open", "closed", "alerts"):
+            for k in ("open", "closed", "alerts", "pending"):
                 doc[k] = doc.get(k) or []
                 if not isinstance(doc[k], list) or not all(isinstance(x, dict) for x in doc[k]):
                     raise ValueError("bad account")
@@ -195,6 +229,8 @@ class PracticeBook:
                     doc["open"].append(keep[t["id"]])
             doc["closed"] = doc["closed"][-1000:]
             doc["alerts"] = doc["alerts"][-100:]
+            taken = {t.get("id") for t in doc["open"] + doc["closed"]}  # filled meanwhile on the laptop
+            doc["pending"] = [o for o in doc["pending"] if o.get("id") not in taken][-50:]
             doc["rev"] = current.get("rev", 0) + 1
             self._write(path, doc)
             return doc, 200
@@ -270,6 +306,25 @@ class PracticeBook:
                         messages.append(
                             f"{t['symbol']}: {t['side']} closed by {reason}, {'+' if pnl >= 0 else ''}{pnl:,.2f}."
                         )
+                now = int(time.time())
+                for o in list(doc.get("pending") or []):
+                    try:
+                        name = f"{o['side']} {o.get('kind', 'limit')}"
+                        if o.get("expires") and now >= int(o["expires"]):
+                            doc["pending"].remove(o)
+                            changed = True
+                            messages.append(
+                                f"{o['symbol']}: {name} at {o['price']:,} expired without filling."
+                            )
+                            continue
+                        hit = fill_order(o, bars(o["symbol"]))
+                        if hit:
+                            doc["pending"].remove(o)
+                            doc.setdefault("open", []).append(order_trade(o, *hit))
+                            changed = True
+                            messages.append(f"{o['symbol']}: {name} filled at {hit[0]:,}.")
+                    except Exception:  # noqa: BLE001 - one broken order must not stop the rest
+                        continue
                 for a in doc.get("alerts") or []:
                     try:
                         if a.get("triggered"):

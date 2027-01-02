@@ -1,7 +1,8 @@
 // APEX's service worker. It shows the phone notifications the laptop sends (apex/webpush.py) and opens APEX when
 // one is tapped. It also steps in when APEX itself doesn't answer (the PC is off, asleep or restarting, or the
 // phone has no signal): a page that says so and opens APEX by itself when it's back, instead of a browser or ngrok
-// error. It keeps no copy of the app or its data, so what you see in APEX is always fresh.
+// error. It keeps a copy of the page's versioned files only (never the page itself or its data), so what you see
+// in APEX is always fresh and a new version is picked up on the next reload.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
@@ -44,7 +45,25 @@ async function look(){if(document.hidden)return;say();try{const r=await fetch("/
 say();setInterval(look,8000);addEventListener("online",look);addEventListener("offline",say);document.addEventListener("visibilitychange",look)</script></body></html>`;
 // ngrok's own error pages for a PC that is off (3200) or an APEX that isn't running (8012).
 const gone = (r) => [502, 503, 504].includes(r.status) || /ERR_NGROK_(3200|8012)$/.test(r.headers.get("ngrok-error-code") || "");
+// The page's own files carry their version in the name (?v=...), so a copy never goes stale: kept here, the
+// phone opens APEX without asking the laptop for any of them. An old version's files are let go below.
+const FILES = "apex-files-v1";
 self.addEventListener("fetch", (e) => {
-  if (e.request.mode !== "navigate" || new URL(e.request.url).pathname !== "/") return; // everything else goes its usual way
+  const u = new URL(e.request.url);
+  if (e.request.method === "GET" && u.origin === self.location.origin && u.pathname.startsWith("/static/") && u.searchParams.has("v")) {
+    e.respondWith(caches.open(FILES).then(async (box) => {
+      const kept = await box.match(e.request);
+      if (kept) return kept;
+      const r = await fetch(e.request);
+      if (r.ok && r.type === "basic") {
+        box.put(e.request, r.clone()).catch(() => {});
+        // the same file's older versions go
+        box.keys().then((keys) => keys.forEach((k) => { const o = new URL(k.url); if (o.pathname === u.pathname && o.search !== u.search) box.delete(k); })).catch(() => {});
+      }
+      return r;
+    }).catch(() => fetch(e.request)));
+    return;
+  }
+  if (e.request.mode !== "navigate" || u.pathname !== "/") return; // everything else goes its usual way
   e.respondWith(fetch(e.request).then((r) => (gone(r) ? Promise.reject(r) : r)).catch(() => new Response(GONE, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
 });

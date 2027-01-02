@@ -268,6 +268,9 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const lookOf = (d) => Object.fromEntries(LOOK.filter((k) => d[k] != null).map((k) => [k, d[k]]));
   const wear = (d, look) => { for (const k of LOOK) delete d[k]; Object.assign(d, JSON.parse(JSON.stringify(look))); };
   const kind = (d) => (isPos(d) ? "position" : d.type);
+  // Like TradingView: the next drawing of a kind starts with the look last picked for that kind (thickness,
+  // line style, colours, strength, text size). Kept in apex-draw-opts, which follows the account to the phone.
+  const keepLook = (d) => { (opts.def ||= {})[kind(d)] = lookOf(d); saveOpts(); };
   const row = (k, name, on, extra = "") => `<button class="row${on ? " on" : ""}" data-pop="${k}" ${extra}><span>${name}</span></button>`;
   const chips = (list) => `<div class="chips">${list.map(([k, name, on]) => `<button data-pop="${k}" class="${on ? "on" : ""}">${name}</button>`).join("")}</div>`;
   const field = (k, name, v) => `<label class="fld"><span>${name}</span><input data-price="${k}" type="text" inputmode="decimal" value="${(+v).toFixed(decimals(v))}"></label>`;
@@ -356,7 +359,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (b.dataset.hue != null) {
       const at = PAINT[pop.arg][1];
       change(() => { if (b.dataset.hue) d[at] = b.dataset.hue; else { delete d[at]; delete d[PAINT[pop.arg][2]]; } });
-      if (at === "color") { opts.color = d.color; saveOpts(); } // the next drawing starts in the same colour
+      keepLook(d);
       return fillPop();
     }
     const [k, v] = (b.dataset.pop || "").split(":");
@@ -372,6 +375,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (k === "keep") { looks.push({ name: `Look ${looks.length + 1}`, ...lookOf(d) }); if (looks.length > 8) looks.shift(); saveOpts(); toast("Look saved"); }
     else if (k === "forget") { looks.splice(+v, 1); saveOpts(); }
     else if (k === "wear") change(() => { const { name, ...look } = looks[+v]; wear(d, look); });
+    if (["w", "dash", "size", "pin", "wear"].includes(k)) keepLook(d);
     else if (k === "default") { (opts.def ||= {})[kind(d)] = lookOf(d); saveOpts(); toast("New ones will look like this"); }
     else if (k === "plain") { if (opts.def) delete opts.def[kind(d)]; delete opts.color; saveOpts(); change(() => wear(d, {})); }
     else if (k === "ring") { onAlert?.(+v); return closePop(); }
@@ -384,7 +388,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   pop.addEventListener("change", (e) => {
     const t = e.target, d = pop.d;
     if (!d) return;
-    if (t.dataset.op) { save(); return; }
+    if (t.dataset.op) { save(); keepLook(d); return; }
     if ("note" in t.dataset) { const s = t.value.trim(); if (s) change(() => { d.text = s; }); return; }
     const k = t.dataset.price, p = parseFloat(t.value.replace(/[^\d.-]/g, ""));
     if (!k) return;

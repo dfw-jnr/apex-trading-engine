@@ -2,7 +2,7 @@
 // challenge mode, remembered setups and the pre-trade checklist, in a "Me" panel; the "News" page is in news.js. Everything here reads and warns: it never places or closes a broker trade.
 
 import { marketIcon } from "/static/market.js?v=20261230aa";
-import { firmCards } from "/static/firms.js?v=20270102b";
+import { firmCards } from "/static/firms.js?v=20270102c";
 import { initNews } from "/static/news.js?v=20261231k";
 
 const A = window.apex;

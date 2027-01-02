@@ -17,7 +17,7 @@ export function firmCards(el, { programs, esc, fmt, practising, practise, mine }
   const firmCard = (name) => {
     const own = programs.filter((p) => p.firm === name);
     const tag = demo?.current && firmOf(demo.current) === name ? "On your demo" : firmOf(practising) === name ? "Practising" : "";
-    return `<button type="button" class="firm" data-firm="${esc(name)}" aria-pressed="${name === firm}">
+    return `<button type="button" class="firm" data-tint="${MARK[name] || "other"}" data-firm="${esc(name)}" aria-pressed="${name === firm}">
       <span class="firm-top"><i aria-hidden="true">${MARK[name] || "··"}</i><b>${esc(name)}</b>${tag ? `<em>${tag}</em>` : ""}</span>
       <span class="firm-row"><small>First target</small>${range(own.map((p) => p.phases[0]))}</span>
       <span class="firm-row"><small>Daily loss</small>${range(own.map((p) => p.daily_loss_pct))}</span>
@@ -29,7 +29,7 @@ export function firmCards(el, { programs, esc, fmt, practising, practise, mine }
   const card = (p) => {
     const onDemo = demo?.current === p.key, now = practising === p.key;
     const follows = p.trailing === "eod" ? "follows your best day's end" : p.trailing ? "climbs with your balance" : "line never moves";
-    return `<article class="plan${onDemo || now ? " now" : ""}">
+    return `<article class="plan${onDemo || now ? " now" : ""}" data-tint="${MARK[p.firm] || "other"}">
       <header><h4>${esc(p.program)}</h4>${onDemo ? "<em>On your demo</em>" : ""}${now ? "<em>Practising</em>" : ""}</header>
       <ol class="plan-road">${p.phases.map((t, k) => `<li><small>${p.phases.length > 1 ? `Phase ${k + 1}` : "Target"}</small><b>+${t}%</b><span>${cash(t)}</span></li>`).join("")}<li><small>Then</small><b>Funded</b><span>no target</span></li></ol>
       <dl>${row("Daily loss", `${p.daily_loss_pct}%`, cash(p.daily_loss_pct))}

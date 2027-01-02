@@ -3,9 +3,9 @@ import { initDrawing } from "/static/draw.js?v=20261231za";
 import { initAlerts } from "/static/alerts.js?v=20261231za";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
-import { initPanes } from "/static/panes.js?v=20261231za";
+import { initPanes } from "/static/panes.js?v=20270102s";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
-import { smartMoney } from "/static/smc.js?v=20261231h";
+import { previousDays, smartMoney } from "/static/smc.js?v=20270102s";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
 import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
 import { SHOWS, openSettings } from "/static/indset.js?v=20261231q";
@@ -31,7 +31,10 @@ const state = {
 
 // ------------------------------------------------------------------ helpers
 
-const api = async (path, body, tries = 3) => {
+// Safe to ask twice: they only work something out. Anything else that changes something is sent once: when the
+// connection drops after it arrived, a second try would do it again (close a trade, place an order, make a map).
+const REPEATABLE = new Set(["/api/analyze", "/api/risk/size", "/api/desk", "/api/backtest", "/api/evaluate"]);
+const api = async (path, body, tries = !body || REPEATABLE.has(path) ? 3 : 1) => {
   // A dropped phone connection or APEX restarting on the laptop shows up as a failed fetch or a
   // non-JSON page from the tunnel: wait a moment and try again before giving up.
   for (let i = 1; ; i++) {
@@ -277,9 +280,10 @@ async function loadView() {
   const min = state.displayMin, symbol = state.symbol, tf = VIEW_TF[min];
   if (!tf || state.replay || viewLoading) return;
   viewLoading = true;
+  const at = Date.now();
   try {
     const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${tf}&limit=3000`);
-    if (state.symbol === symbol && state.displayMin === min) state.view = { symbol, min, candles };
+    if (state.symbol === symbol && state.displayMin === min) state.view = { symbol, min, candles, at };
   } catch (e) { toast("Couldn't load 5m candles, trying again"); }
   viewLoading = false;
 }
@@ -579,8 +583,8 @@ function indicatorData(id, b) {
     return [pts(out)];
   }
   if (id === "pdhl") {
-    const days = new Map(); for (const x of b) { const d = Math.floor(x.time / 86400); const r = days.get(d) || { h: -Infinity, l: Infinity }; r.h = Math.max(r.h, x.high); r.l = Math.min(r.l, x.low); days.set(d, r); }
-    const prev = (x) => days.get(Math.floor(x.time / 86400) - 1) || days.get(Math.floor(x.time / 86400) - 3); // Monday looks back to Friday
+    const days = new Map(); for (const x of b) { const d = Math.floor(x.time / 86400); const r = days.get(d) || { h: -Infinity, l: Infinity }; r.h = Math.max(r.h, x.high); r.l = Math.min(r.l, x.low); r.n = (r.n || 0) + 1; days.set(d, r); }
+    const before = previousDays(days), prev = (x) => days.get(before.get(Math.floor(x.time / 86400)));
     return [pts(b.map((x) => prev(x)?.h)), pts(b.map((x) => prev(x)?.l))];
   }
   if (id === "rsi") return [pts(rsi(c))];
@@ -645,7 +649,7 @@ onSynced((keys) => {
     overRev++;
     ind = true;
   }
-  if (ind) { renderIndicators(); renderIndMenu(); drawBoxes(); }
+  if (ind) { renderIndicators(); renderIndMenu(); renderSignals(); drawBoxes(); }
 });
 function renderIndicators() {
   const b = viewBars();
@@ -780,6 +784,8 @@ function syncChartBar() { $("cb-tf-label").textContent = tfLabel(state.displayMi
 
 // On 5m / 1D / 1W charts, fold each live price into the shown candle (and refresh 5m candles).
 let viewBusy = false;
+// How many candles to ask for to miss none since `at` (the page asleep, the phone locked): at least the last three.
+const missedSince = (at, min) => Math.min(6000, Math.max(3, Math.ceil((Date.now() - at) / (min * 60_000)) + 2));
 async function updateViewBar(c) {
   const v = state.view;
   if (!v || v.symbol !== state.symbol || v.min !== state.displayMin) {
@@ -787,18 +793,28 @@ async function updateViewBar(c) {
     loadView().then(() => { if (state.view?.min === state.displayMin) renderChart(true); });
     return;
   }
-  if (state.displayMin === 5 && !viewBusy) {
+  if (state.displayMin === 5) {
+    if (viewBusy) return;
     viewBusy = true;
     try {
-      const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(v.symbol)}&timeframe=5min&limit=3`);
-      for (const n of candles) { const i = v.candles.findIndex((x) => x.time === n.time); if (i >= 0) v.candles[i] = n; else if (n.time > v.candles.at(-1).time) v.candles.push(n); }
-      showBar(v.candles.at(-1));
-    } catch { /* next time */ }
-    viewBusy = false;
+      const at = Date.now();
+      const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(v.symbol)}&timeframe=5min&limit=${missedSince(v.at, 5)}`);
+      if (state.view !== v || v.symbol !== state.symbol || v.min !== state.displayMin || state.replay) return; // another market or candle size by now
+      let added = 0;
+      for (const n of candles) { const i = v.candles.findLastIndex((x) => x.time === n.time); if (i >= 0) v.candles[i] = n; else if (!v.candles.length || n.time > v.candles.at(-1).time) { v.candles.push(n); added++; } }
+      v.at = at;
+      if (added > 1) renderChart(); else if (v.candles.length) showBar(v.candles.at(-1)); // the chart can only add one candle at a time
+    } catch { /* next time */ } finally { viewBusy = false; }
     return;
   }
   const last = v.candles.at(-1);
   if (!last) return;
+  // A new day or week has begun: its candle comes from the server, instead of growing yesterday's for ever.
+  if (c.time >= last.time + v.min * 60 && Date.now() - v.at > 60_000) {
+    v.at = Date.now();
+    loadView().then(() => { if (state.view && state.view !== v && state.view.min === state.displayMin) renderChart(); });
+    return;
+  }
   last.close = c.close; last.high = Math.max(last.high, c.high); last.low = Math.min(last.low, c.low);
   showBar(last);
 }
@@ -819,22 +835,40 @@ function onLiveBar(c, closedPrev) {
 }
 
 function stopLive() {
-  state.ws?.close();
-  state.ws = null;
+  const ws = state.ws;
+  state.ws = null; // first, so its closing doesn't open a new one
+  ws?.close();
   clearInterval(state.poll);
   state.poll = null;
 }
 
 function startLive(symbol, meta) {
   stopLive();
+  let fresh = state.loadedAt ?? Date.now(); // up to when this market's candles are complete
+  const catchUp = async () => {
+    const at = Date.now();
+    const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=${missedSince(fresh, BASE_MIN)}`);
+    if (state.replay || state.symbol !== symbol) return; // switched market while this was in flight
+    const before = state.candles.at(-1)?.time;
+    candles.forEach((c) => onLiveBar(c, false));
+    fresh = at;
+    if (state.candles.at(-1)?.time !== before) analyze();
+  };
   if (meta.source === "binance") {
     // Real-time crypto ticks straight from Binance's public stream.
-    const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${meta.ticker.toLowerCase()}@kline_${BASE_MIN}m`);
-    ws.onmessage = (ev) => {
-      const k = JSON.parse(ev.data).k;
-      onLiveBar({ time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v }, k.x);
+    const connect = (again) => {
+      const ws = new WebSocket(`wss://stream.binance.com:9443/ws/${meta.ticker.toLowerCase()}@kline_${BASE_MIN}m`);
+      ws.onmessage = (ev) => {
+        const k = JSON.parse(ev.data).k;
+        onLiveBar({ time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v }, k.x);
+        if (!again) fresh = Date.now();
+      };
+      if (again) ws.onopen = () => catchUp().then(() => { again = false; }, () => {}); // what was missed while it was gone
+      // Binance drops every stream within a day, and a phone that sleeps loses it: open it again.
+      ws.onclose = () => { if (state.ws === ws) setTimeout(() => { if (state.ws === ws) connect(true); }, 5000); };
+      state.ws = ws;
     };
-    state.ws = ws;
+    connect(false);
   } else if (meta.source !== "demo" && meta.source !== "csv") {
     // Other feeds: poll the server. MetaTrader runs on the laptop and Deriv has no limit that matters, so ask every 2 seconds; web feeds
     // are cached on the server for 30 seconds, so asking more often would gain nothing.
@@ -843,16 +877,8 @@ function startLive(symbol, meta) {
       if (busy || document.hidden || state.replay || state.symbol !== symbol) return;
       busy = true;
       try {
-        const [{ candles }] = await Promise.all([
-          api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=3`),
-          refreshQuote(symbol),
-        ]);
-        if (state.replay || state.symbol !== symbol) return; // switched market while this poll was in flight
-        const before = state.candles.at(-1)?.time;
-        candles.forEach((c) => onLiveBar(c, false));
-        if (state.candles.at(-1)?.time !== before) analyze();
-      } catch { /* keep the last data on a failed poll */ }
-      busy = false;
+        await Promise.all([catchUp(), refreshQuote(symbol)]);
+      } catch { /* keep the last data on a failed poll */ } finally { busy = false; }
     }, ["mt5", "deriv"].includes(meta.source) ? 2_000 : 30_000);
   }
 }
@@ -867,14 +893,19 @@ async function refreshQuote(symbol) {
 const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5", deriv: "Deriv" };
 
 const lastSignal = {}; // what the top bar said for each market this visit
-async function loadSymbol(symbol) {
+async function loadSymbol(symbol, again = false) {
   // In a bar replay, a new market opens at the same moment, with the same practice balance and trades.
   if (state.replay) for (const t of account.open.filter((x) => x.symbol === state.symbol)) {
     account.close(t.id, account.exitPrice(t, state.candles.at(-1).close), "closed: market changed in the replay");
   }
-  const carry = state.replay ? { at: state.candles.at(-1).time, acct: { balance: account.balance, open: account.open, closed: account.closed }, live: liveAccount } : null;
-  if (carry) { pauseReplay(); state.replay = null; liveAccount = null; $("replay-bar").classList.add("hidden"); }
-  else exitReplay(false);
+  // The real practice account goes back in its place meanwhile: saving, pulling and the other markets' watch
+  // all work on `account`, and would otherwise write the replay's money over it.
+  if (state.replay) {
+    state.carry = { at: state.candles.at(-1).time, acct: { balance: account.balance, open: account.open, closed: account.closed } };
+    pauseReplay(); state.replay = null; $("replay-bar").classList.add("hidden");
+    if (liveAccount) Object.assign(account, liveAccount);
+    liveAccount = null;
+  }
   clearPlan();
   stopLive();
   state.symbol = symbol;
@@ -904,17 +935,22 @@ async function loadSymbol(symbol) {
   state.view = null;
   const viewSoon = VIEW_TF[state.displayMin] ? loadView() : null; // 5m candles come alongside, not after
   let meta;
+  const asked = Date.now();
   try {
     const res = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=6000`);
+    if (state.symbol !== symbol) return; // the user switched again while loading
     state.allCandles = res.candles;
     meta = res.meta;
   } catch (e) {
-    toast(e.message);
+    if (state.symbol !== symbol) return;
+    if (!again) toast(e.message);
+    if (state.carry) { state.carry = null; coach?.end(); toast("The backtest ended: that market didn't load."); }
     $("mode").className = "badge"; $("mode").textContent = "No data";
+    setTimeout(() => { if (state.symbol === symbol && !state.allCandles.length) loadSymbol(symbol, true); }, 20_000); // APEX may just be restarting
     return;
   }
-  if (state.symbol !== symbol) return; // the user switched again while loading
   state.meta = meta;
+  state.loadedAt = asked;
   state.candles = state.allCandles;
   setModeBadge();
   await viewSoon;
@@ -924,9 +960,10 @@ async function loadSymbol(symbol) {
   renderAccount();
   setupReplayDates();
   startLive(symbol, meta);
+  const carry = state.carry;
+  state.carry = null;
   if (carry) {
     const i = state.allCandles.findIndex((c) => c.time > carry.at);
-    liveAccount = carry.live;
     startReplayAt(i < 0 ? state.allCandles.length - 1 : i, carry.acct);
   }
   refreshQuote(symbol).then(updatePrices);
@@ -1158,10 +1195,10 @@ function renderAiBox() {
   const next = n.blocked ?? n.upcoming?.[0];
   const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
   $("ai-box").innerHTML = [
-    `<div><small>In charge on this market</small><b>${a.strategy.name}</b><br><span class="muted">${a.strategy.reason}</span></div>`,
+    `<div><small>In charge on this market</small><b>${escapeHtml(a.strategy.name)}</b><br><span class="muted">${escapeHtml(a.strategy.reason)}</span></div>`,
     a.regime?.now ? `<div><small>Market mood</small>${a.regime.text}</div>` : "",
     a.ml_score != null ? `<div><small>Learning model</small>Leans <b class="${a.ml_score > 0.1 ? "pos" : a.ml_score < -0.1 ? "neg" : ""}">${a.ml_score > 0.1 ? "up" : a.ml_score < -0.1 ? "down" : "nowhere"}</b> over the next 4 hours (${a.ml_score >= 0 ? "+" : ""}${a.ml_score.toFixed(2)})</div>` : "",
-    next ? `<div><small>${n.blocked ? "News: no new trades now" : "Next big release"}</small>${next.currency} ${next.title}, ${when(next.time)}</div>` : `<div><small>News</small>No high-impact releases in the next 24 hours.</div>`,
+    next ? `<div><small>${n.blocked ? "News: no new trades now" : "Next big release"}</small>${escapeHtml(next.currency)} ${escapeHtml(next.title)}, ${when(next.time)}</div>` : `<div><small>News</small>No high-impact releases in the next 24 hours.</div>`,
   ].join("");
   renderStrategyTable();
 }
@@ -1198,23 +1235,26 @@ const LABELS = {
 };
 const label = (n) => LABELS[n] ?? n;
 
+let deskAsked = 0;
 async function runDesk() {
+  const symbol = state.symbol, replay = state.replay, turn = ++deskAsked;
   $("desk-list").innerHTML = `<p class="muted">The analysts are reading the chart...</p>`;
   try {
-    const res = await api("/api/desk", { symbol: state.symbol, ...(state.replay ? { candles: state.candles.map(toApi) } : {}), equity: account.equity() });
+    const res = await api("/api/desk", { symbol, ...(state.replay ? { candles: state.candles.map(toApi) } : {}), equity: account.equity() });
+    if (turn !== deskAsked || state.symbol !== symbol || state.replay !== replay) return; // an older answer: not this chart's
     const cls = { BUY: "v-buy", SELL: "v-sell", WAIT: "v-wait", "STAND ASIDE": "v-stand" }[res.verdict];
     $("desk-verdict").className = `verdict ${cls}`;
-    $("desk-verdict").innerHTML = `<small class="muted">Verdict at ${new Date(res.time).toLocaleString()}</small><b>${res.verdict}</b>${res.summary}`;
+    $("desk-verdict").innerHTML = `<small class="muted">Verdict at ${new Date(res.time).toLocaleString()}</small><b>${escapeHtml(res.verdict)}</b>${escapeHtml(res.summary)}`;
     if (watchOnly.has(state.symbol)) { clearPlan(); $("desk-plan").innerHTML = `<p class="muted">${escapeHtml(state.symbol)} is for watching only, so there's no trade plan.</p>`; }
     else renderPlan(res);
     $("desk-list").innerHTML = res.opinions.map((o) => `
       <article class="opinion">
         <header><i class="face ${o.stance}">${o.analyst[0]}</i><span>${o.analyst}</span><span class="stance ${o.stance}">${o.stance}</span></header>
-        <p>${o.argument}</p>
-        ${o.evidence.length ? `<details><summary>Evidence</summary>${o.evidence.map((e) => `<div>${e}</div>`).join("")}</details>` : ""}
+        <p>${escapeHtml(o.argument)}</p>
+        ${o.evidence.length ? `<details><summary>Evidence</summary>${o.evidence.map((e) => `<div>${escapeHtml(e)}</div>`).join("")}</details>` : ""}
       </article>`).join("");
   } catch (e) {
-    $("desk-list").innerHTML = `<p class="neg">${e.message}</p>`;
+    if (turn === deskAsked) $("desk-list").innerHTML = `<p class="neg">${escapeHtml(e.message)}</p>`;
   }
 }
 
@@ -1249,22 +1289,39 @@ function renderPlan(res) {
         <span>Entry</span><b>${fmt(plan.entry, d)}</b>
         <span>Stop loss</span><b class="neg">${fmt(plan.stop_loss, d)}</b>
         <span>Take profit</span><b class="pos">${fmt(plan.take_profit, d)}</b>
-        <span>Size</span><b>${lots(state.symbol, plan.volume)}</b>
-        <span>Risk</span><b>${fmt(plan.risk_cash, 2)} (${plan.reward_risk}R target)</b>
+        <span>Size</span><b id="plan-size">${lots(state.symbol, plan.volume)}</b>
+        <span>Risk</span><b id="plan-risk">${fmt(plan.risk_cash, 2)} (${plan.reward_risk}R target)</b>
       </div>
       <div class="actions"><button class="accept" id="plan-accept">Accept</button><button id="plan-reject">Reject</button></div>
     </div>`;
-  $("plan-accept").onclick = () => {
-    const price = account.price();
-    // Re-anchor the stop and target to the live price, keeping the plan's distances.
-    const shift = price - plan.entry;
-    account.sync();
-    account.open.push({ id: crypto.randomUUID().slice(0, 6), symbol: state.symbol, by: "you", side: plan.side, dir: plan.side === "BUY" ? 1 : -1, entry: price,
-      stop: plan.stop_loss + shift, target: plan.take_profit + shift, volume: plan.volume, time: state.candles.at(-1).time });
-    account.save();
-    toast(`Accepted: ${plan.side} ${lots(state.symbol, plan.volume)} @ ${fmt(price, d)}`);
-    clearPlan();
-    renderAccount();
+  const symbol = state.symbol, replay = state.replay, dir = plan.side === "BUY" ? 1 : -1;
+  // Sized like the Buy and Sell buttons: whole 0.01 lots, and in dollars on markets that aren't priced in them.
+  const size = (entry, stop) => api("/api/risk/size", { symbol, equity: account.equity(), entry, stop, risk_pct: Math.min(+$("risk").value || 1, state.config.risk.max_risk_per_trade * 100) });
+  size(plan.entry, plan.stop_loss).then((z) => {
+    if (currentPlan !== plan) return;
+    $("plan-size").textContent = lots(symbol, z.volume);
+    $("plan-risk").textContent = `${fmt(z.risk_cash, 2)} (${plan.reward_risk}R target)`;
+  }, () => {});
+  $("plan-accept").onclick = async () => {
+    if (!state.candles.length) return toast("Waiting for data...");
+    $("plan-accept").disabled = true; // one tap, one trade
+    try {
+      const q = replay ? quotes[symbol] : await refreshQuote(symbol);
+      const spread = q ? Math.max(0, q.ask - q.bid) : 0, bid = account.price(symbol);
+      const price = dir > 0 ? bid + spread : bid;
+      // Re-anchor the stop and target to the live price, keeping the plan's distances.
+      const shift = price - plan.entry, stop = plan.stop_loss + shift;
+      const z = await size(price, stop);
+      if (currentPlan !== plan || state.symbol !== symbol || state.replay !== replay) return; // another market by now
+      if (z.too_small) return toast(`Too small: even 0.01 lot risks ${fmt(z.min_risk, 2)}. Raise the risk %.`);
+      account.sync();
+      account.open.push({ id: crypto.randomUUID().slice(0, 6), symbol, by: "you", side: plan.side, dir, entry: price,
+        stop, target: plan.take_profit + shift, volume: z.volume, spread, usd: z.usd_per_unit, time: state.candles.at(-1).time });
+      account.save();
+      toast(`Accepted: ${plan.side} ${lots(symbol, z.volume)} @ ${fmt(price, d)}`);
+      clearPlan();
+      renderAccount();
+    } catch (e) { toast(e.message); } finally { if ($("plan-accept")) $("plan-accept").disabled = false; }
   };
   $("plan-reject").onclick = () => { clearPlan(); toast("Plan rejected"); };
 }
@@ -1303,6 +1360,7 @@ const account = {
   // The trade a tap would open right now: prices, size and money. trade() places exactly this, and
   // "What this trade means" (coach.js) explains it.
   async plan(side) {
+    const symbol = state.symbol, replay = state.replay, risk = state.analysis?.risk;
     const bid = this.price();
     const sig = currentSignal();
     if (!bid || !sig?.atr) return { error: "Waiting for data..." };
@@ -1310,22 +1368,25 @@ const account = {
     const r = state.config.risk;
     // Like a real account: buy at the ask, sell at the bid. The spread comes from MetaTrader when
     // it is the source, otherwise a typical spread for the market.
-    const q = state.replay ? quotes[state.symbol] : (await refreshQuote(state.symbol));
+    const q = replay ? quotes[symbol] : (await refreshQuote(symbol));
     const spread = q ? Math.max(0, q.ask - q.bid) : 0;
     const price = dir > 0 ? bid + spread : bid;
-    const mr = { ...r, ...(state.analysis?.risk || {}) }; // this market's stop and target sizes
+    const mr = { ...r, ...(risk || {}) }; // this market's stop and target sizes
     const stopDist = sig.atr * mr.stop_atr_multiple;
     const stop = price - dir * stopDist;
     const target = price + dir * stopDist * mr.reward_risk_ratio;
     const riskPct = Math.min(+$("risk").value || 1, r.max_risk_per_trade * 100);
     const equity = this.equity();
-    const sized = await api("/api/risk/size", { symbol: state.symbol, equity, entry: price, stop, risk_pct: riskPct });
+    const sized = await api("/api/risk/size", { symbol, equity, entry: price, stop, risk_pct: riskPct });
+    if (state.symbol !== symbol || !!state.replay !== !!replay) return { error: "The market changed meanwhile, so nothing was opened." };
     return { dir, price, stop, target, spread, riskPct, equity, sized };
   },
   async trade(side, by = "you") {
     if (watchOnly.has(state.symbol)) { toast(`${state.symbol} is for watching only. It can't be traded.`); return false; }
     if (state.replay && coach?.ended()) { toast("This challenge try has ended. Start the next one on the replay bar."); return false; }
+    const symbol = state.symbol, replay = !!state.replay;
     await this.pull(); // pick up trades made on your other device first
+    if (state.symbol !== symbol || !!state.replay !== replay) { toast("The market changed meanwhile, so nothing was opened."); return false; }
     this.sync();
     const p = await this.plan(side);
     if (p.error) { toast(p.error); return false; }
@@ -1343,7 +1404,7 @@ const account = {
     if (state.replay) renderBtStats();
     return true;
   },
-  close(id, price, reason = "closed by you", time = Math.floor(Date.now() / 1000)) {
+  close(id, price, reason = "closed by you", time = null) {
     this.sync();
     const i = this.open.findIndex((t) => t.id === id);
     if (i < 0) return;
@@ -1352,7 +1413,7 @@ const account = {
     price ??= this.exitPrice(t, this.price(t.symbol) ?? t.entry);
     // Never settle a trade at another market's price (e.g. gold closed at a Nasdaq quote).
     if (!plausible(t.entry, price)) price = this.exitPrice(t, this.price(t.symbol) ?? t.entry);
-    if (t.symbol === state.symbol && state.candles.length) time = state.candles.at(-1).time;
+    time ??= t.symbol === state.symbol && state.candles.length ? state.candles.at(-1).time : Math.floor(Date.now() / 1000);
     const pnl = this.pnlAt(t, price);
     this.balance += pnl;
     this.closed.push({ ...t, exit: price, exitTime: time, pnl, reason });
@@ -1429,13 +1490,21 @@ const account = {
       const res = await fetch("/api/practice", { method: "PUT", headers: { "Content-Type": "application/json" },
         body: this.stored() });
       const doc = await res.json();
+      if (state.replay) { // a backtest began meanwhile: its money is in `this` now, so only note the new number
+        if (res.ok) {
+          this.rev = doc.rev; this.lastPushed = trades;
+          localStorage.setItem("apex-account", JSON.stringify({ ...JSON.parse(localStorage.getItem("apex-account")), rev: doc.rev }));
+        }
+        return;
+      }
       if (res.ok) { this.rev = doc.rev; this.lastPushed = trades; localStorage.setItem("apex-account", this.stored()); }
       else if (res.status === 409) {
         // Someone else changed the account first (your other device, or the laptop closing a trade at
         // its stop). Keep both: their version plus what this device did since.
-        const mine = { open: this.open, closed: this.closed, alerts: this.alerts };
+        const mine = { open: this.open, closed: this.closed, alerts: this.alerts, ntfy: this.ntfy };
+        const base = this.lastPushed ? JSON.parse(this.lastPushed) : null; // what both sides last agreed on
         this.adopt(doc);
-        if (mergeAccount(this, mine)) { this.lastPushed = null; this.push(); }
+        if (mergeAccount(this, mine, base && { open: base[1], closed: base[2], alerts: base[3], ntfy: base[4] })) { this.lastPushed = null; this.push(); }
         else toast("Updated with changes from your other device");
       }
     } catch { /* offline: the next save or check sends it */ }
@@ -1445,7 +1514,7 @@ const account = {
     try {
       const res = await fetch("/api/practice");
       const doc = await res.json();
-      if (!res.ok) return;
+      if (!res.ok || state.replay) return; // a backtest began meanwhile
       this.ownerNotifications = !!doc.owner_notifications;
       if (doc.rev > this.rev) this.adopt(doc);
       else if (doc.rev === 0 && (this.open.length || this.closed.length)) this.push(); // first time: move this browser's account up
@@ -1462,7 +1531,8 @@ const account = {
 };
 
 // Combine the server's account with trades this device made or closed that the server hasn't seen.
-function mergeAccount(acct, mine) {
+// `base` is what both last agreed on: it tells a new trade or alert from one the other side removed.
+function mergeAccount(acct, mine, base) {
   const known = new Set([...acct.open, ...acct.closed].map((t) => t.id));
   const closedIds = new Set(acct.closed.map((t) => t.id));
   let changed = false;
@@ -1473,9 +1543,26 @@ function mergeAccount(acct, mine) {
     acct.balance += t.pnl;
     changed = true;
   }
-  for (const t of mine.open) if (!known.has(t.id)) { acct.open.push(t); changed = true; }
-  const alertIds = new Set(acct.alerts.map((x) => x.id));
-  for (const x of mine.alerts) if (!alertIds.has(x.id) && !x.deleted) { acct.alerts.push(x); changed = true; }
+  const ids = (list) => new Set((list || []).map((x) => x.id));
+  const agreed = ids(base?.open), alertsAgreed = ids(base?.alerts), alertsMine = ids(mine.alerts), alertsThere = ids(acct.alerts);
+  for (const t of mine.open) if (!known.has(t.id) && !agreed.has(t.id)) { acct.open.push(t); changed = true; }
+  for (const x of mine.alerts) if (!alertsThere.has(x.id) && !alertsAgreed.has(x.id)) { acct.alerts.push(x); changed = true; }
+  const gone = (x) => alertsAgreed.has(x.id) && !alertsMine.has(x.id); // deleted on this device
+  if (acct.alerts.some(gone)) { acct.alerts = acct.alerts.filter((x) => !gone(x)); changed = true; }
+  if (!base) return changed;
+  // Edited here (a note, a moved stop or alert) and untouched there: this device's version stands.
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  for (const k of ["open", "closed", "alerts"]) {
+    const was = new Map((base[k] || []).map((x) => [x.id, x])), here = new Map(mine[k].map((x) => [x.id, x]));
+    acct[k] = acct[k].map((x) => {
+      const b = was.get(x.id), m = here.get(x.id);
+      if (!b || !m || same(m, b) || same(m, x)) return x;
+      if (same(x, b)) { changed = true; return m; }
+      if (m.note !== b.note && x.note === b.note) { changed = true; return { ...x, note: m.note }; }
+      return x;
+    });
+  }
+  if (mine.ntfy !== base.ntfy && acct.ntfy === base.ntfy) { acct.ntfy = mine.ntfy; changed = true; }
   return changed;
 }
 
@@ -1871,7 +1958,7 @@ const journalState = { days: 30, noteOpen: null };
 function stats(trades) {
   const n = trades.length, wins = trades.filter((t) => t.pnl > 0);
   const gross = wins.reduce((s, t) => s + t.pnl, 0), loss = -trades.filter((t) => t.pnl <= 0).reduce((s, t) => s + t.pnl, 0);
-  const rs = trades.map((t) => { const risk = Math.abs(t.entry - t.stop) * t.volume * (t.usd || 1); return risk ? t.pnl / risk : 0; });
+  const rs = trades.map((t) => { const risk = Math.abs(t.entry - (t.stop0 ?? t.stop)) * (t.vol0 ?? t.volume) * (t.usd || 1); return risk ? t.pnl / risk : 0; });
   return { n, win: n ? Math.round((100 * wins.length) / n) : null, pnl: gross - loss, pf: loss ? gross / loss : gross ? Infinity : null, r: n ? rs.reduce((s, x) => s + x, 0) / n : null };
 }
 function statRows(groups) {
@@ -2006,13 +2093,11 @@ function startReplay() {
 
 function startReplayAt(startIdx, carryAcct = null) {
   clearPlan();
-  if (startIdx < 50) return toast("Pick a later candle so there is enough history before it.");
+  if (startIdx < 50) { if (carryAcct) coach?.end(); return toast("Pick a later candle so there is enough history before it."); }
+  exitReplay(false); // one is running: finish and keep it first, so its money is never taken for the real account
   stopLive();
-  if (carryAcct) Object.assign(account, carryAcct);
-  else {
-    liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
-    Object.assign(account, { balance: account.start, open: [], closed: [] });
-  }
+  liveAccount = { balance: account.balance, open: account.open, closed: account.closed };
+  Object.assign(account, carryAcct ?? { balance: account.start, open: [], closed: [] });
   state.replay = { cursor: startIdx, start: startIdx, timer: null };
   state.candles = state.allCandles.slice(0, startIdx);
   $("mode").className = "badge replay";
@@ -2292,10 +2377,11 @@ $("symbol").addEventListener("change", (e) => { localStorage.setItem("apex-symbo
 let trading = false;
 async function tapTrade(side) {
   if (trading) return;
-  if (window.apexBeforeTrade && !(await window.apexBeforeTrade(side))) return; // the pre-trade checklist (mine.js)
   trading = true;
+  try { if (window.apexBeforeTrade && !(await window.apexBeforeTrade(side))) { trading = false; return; } } // the pre-trade checklist (mine.js)
+  catch (e) { trading = false; toast(e.message); return; }
   $("buy").disabled = $("sell").disabled = true;
-  try { await account.trade(side); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
+  try { await account.trade(side); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
 }
 $("buy").addEventListener("click", () => tapTrade("BUY"));
 $("sell").addEventListener("click", () => tapTrade("SELL"));
@@ -2306,7 +2392,9 @@ document.querySelector(".risk-chips")?.addEventListener("click", (e) => {
 });
 $("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, +$("risk").value - 0.1).toFixed(1)));
 $("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); });
-$("acct-reset").addEventListener("click", () => account.reset());
+$("acct-reset").addEventListener("click", () => {
+  if (state.replay || confirm("Reset your practice account to 10,000? Its open trades and history are cleared.")) account.reset();
+});
 $("desk-run").addEventListener("click", runDesk);
 // ------------------------------------------------------------------ always-on bot (runs on the laptop)
 
@@ -2335,10 +2423,11 @@ async function postBot(body) {
   try {
     serverBot.state = await api("/api/bot", body);
     renderBot();
-  } catch (e) { toast(e.message); }
+    return true;
+  } catch (e) { toast(e.message); renderBot(); return false; } // the switches go back to how the bot really is
 }
 function setBot(on) {
-  postBot({ enabled: on }).then(() => toast(on ? "Auto-trader on (practice money, runs on the laptop)" : "Auto-trader off"));
+  postBot({ enabled: on }).then((ok) => ok && toast(on ? "Auto-trader on (practice money, runs on the laptop)" : "Auto-trader off"));
 }
 function renderBot() {
   const s = serverBot.state;
@@ -2368,14 +2457,14 @@ function renderBot() {
   $("bot-status").innerHTML = s.symbols.map((sym) => {
     const m = s.markets[sym] || {};
     const sig = m.signal ?? "-";
-    const note = m.error ? `<span class="neg">${m.error}</span>` : s.enabled && typeof m.closed === "string" ? escapeHtml(m.closed) : s.enabled && weekend && !crypto.has(sym) ? "Closed for the weekend, opens Sunday 22:00 GMT" : m.news_block ? `Paused: ${m.news_block.currency} ${m.news_block.title}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
+    const note = m.error ? `<span class="neg">${escapeHtml(m.error)}</span>` : s.enabled && typeof m.closed === "string" ? escapeHtml(m.closed) : s.enabled && weekend && !crypto.has(sym) ? "Closed for the weekend, opens Sunday 22:00 GMT" : m.news_block ? `Paused: ${escapeHtml(m.news_block.currency)} ${escapeHtml(m.news_block.title)}` : `${m.strategy ?? (s.enabled ? "starting..." : "bot is off")}${m.regime ? ` · ${m.regime}` : ""}`;
     return `<div class="row"><b class="with-mi">${marketIcon(sym)}${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
   }).join("") || `<p class="muted">Pick at least one market.</p>`;
   $("bot-telegram").classList.toggle("hidden", !s.telegram);
   $("bot-trial").innerHTML = (s.trials || []).map(trialHtml).join("");
   $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
   $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
-  $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${l.msg}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
+  $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${escapeHtml(l.msg)}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
   $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
 }
 // A practice trial (apex/trial.py, apex/asia_trial.py, apex/structure_trial.py): its own trades, never copied to an account.
@@ -2396,8 +2485,7 @@ $("bot-positions").addEventListener("click", async (e) => {
 });
 $("bot-reset").addEventListener("click", async () => {
   if (!confirm("Reset the bot's practice account to 10,000? Its trades and history are cleared.")) return;
-  serverBot.state = await api("/api/bot/reset", {});
-  renderBot();
+  try { serverBot.state = await api("/api/bot/reset", {}); renderBot(); } catch (e) { toast(e.message); }
 });
 document.querySelectorAll("#bot-mode button").forEach((b) => b.addEventListener("click", () => setBot(b.dataset.mode === "on")));
 $("bt-run").addEventListener("click", runBacktest);
@@ -2469,7 +2557,7 @@ document.querySelector(".bt-tabs").addEventListener("click", (e) => {
   $("bt-auto").classList.toggle("hidden", t !== "auto");
 });
 document.addEventListener("keydown", (e) => {
-  if (!state.replay || e.target.tagName === "INPUT") return;
+  if (!state.replay || e.ctrlKey || e.metaKey || e.altKey || e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   if (e.key === "ArrowRight") { pauseReplay(); replayStep(); }
   if (e.key === "ArrowLeft") replayBack();
   if (e.key === "b" || e.key === "B") $("buy").click();
@@ -2482,10 +2570,12 @@ document.addEventListener("keydown", (e) => {
 const OUTCOME = { held: "Held", broke: "Broke", reached: "Reached", "not reached": "Not reached" };
 async function loadMaps() {
   if (state.replay) return;
+  const symbol = state.symbol;
   try {
-    const { maps, score } = await api(`/api/maps?symbol=${encodeURIComponent(state.symbol)}`);
+    const { maps, score } = await api(`/api/maps?symbol=${encodeURIComponent(symbol)}`);
+    if (state.symbol !== symbol) return; // the last market's maps
     mapState.items = maps;
-    mapState.loaded = state.symbol;
+    mapState.loaded = symbol;
     const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "-");
     $("map-score").innerHTML = !score.graded ? `<p class="muted" style="grid-column:1/-1;font-size:11px;margin:0">Scores appear once maps are a day old.</p>` : [["Maps checked", score.graded], ["Zone reached", pct(score.reached, score.graded)],
       ["Held after reaching", pct(score.held, score.reached)], ["Broke through", pct(score.broke, score.reached)]]
@@ -2583,9 +2673,14 @@ $("map-now").addEventListener("click", async () => {
 });
 
 (async function init() {
-  const symbolsSoon = api("/api/symbols"); // both at once, not one after the other
-  symbolsSoon.catch(() => {});
-  state.config = await api("/api/config");
+  // While APEX restarts these can fail for minutes: keep asking, or the page stays dead until it's reloaded.
+  const untilItAnswers = async (path) => {
+    for (let wait = 5; ; wait = Math.min(wait * 2, 30)) {
+      try { return await api(path); } catch { $("mode").textContent = "Waiting for APEX…"; await new Promise((r) => setTimeout(r, wait * 1000)); }
+    }
+  };
+  const symbolsSoon = untilItAnswers("/api/symbols"); // both at once, not one after the other
+  state.config = await untilItAnswers("/api/config");
   document.body.classList.toggle("guest", !!state.config.guest); // someone other than the owner: their own space
   BASE_MIN = Math.round(parseTf(state.config.timeframes[0]));
   if (BASE_MIN < 15 && !document.querySelector(`#tf button[data-tf="${BASE_MIN}"]`)) {
@@ -2659,8 +2754,10 @@ $("standby-take").addEventListener("click", async () => {
 // ------------------------------------------------------------------ broker account (owner only)
 
 const live = { s: null };
-async function loadLive() {
-  try { live.s = await api("/api/live"); } catch { $("live-section").classList.add("hidden"); return; }
+async function loadLive(quiet = false) {
+  try { live.s = await api("/api/live"); } catch { if (!quiet) $("live-section").classList.add("hidden"); return; }
+  const at = document.activeElement;
+  if (quiet && at?.type === "number" && $("live-status").contains(at)) return; // a number is being typed: don't wipe it
   renderLive();
 }
 async function postLive(body, done) {
@@ -2690,7 +2787,7 @@ function renderLive() {
       <small class="muted">${on ? `The bot is trading this account${a.copying ? ` (${a.copying} open)` : ""}.` : "The bot is not trading this account."}</small>
       <button class="ghost small" data-k="forget">Remove</button></div>`;
   }).join("");
-  $("live-log").innerHTML = (s.log || []).map((l) => `<div><small class="muted">${time(l.at)}</small> ${l.msg}</div>`).join("");
+  $("live-log").innerHTML = (s.log || []).map((l) => `<div><small class="muted">${time(l.at)}</small> ${escapeHtml(l.msg)}</div>`).join("");
 }
 // Before the bot's open trades are copied: every trade with its confidence, and a clear warning for the ones
 // below the account's rule (gold and NAS100 at 60%+, crypto at the account's own percentage).
@@ -2757,9 +2854,9 @@ $("live-form").addEventListener("submit", (e) => {
   });
 });
 loadLive();
-setInterval(() => { if (!document.hidden && live.s?.saved) loadLive(); }, 60_000);
+setInterval(() => { if (!document.hidden && live.s?.saved) loadLive(true); }, 60_000);
 
-$("bot-protect").addEventListener("change", (e) => postBot({ protect: e.target.checked }).then(() => toast(e.target.checked ? "Profit protection on" : "Profit protection off")));
+$("bot-protect").addEventListener("change", (e) => postBot({ protect: e.target.checked }).then((ok) => ok && toast(e.target.checked ? "Profit protection on" : "Profit protection off")));
 
 // ------------------------------------------------------------------ home and watchlist (they only show, never trade)
 const tone = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
@@ -3048,4 +3145,4 @@ function watchElsewhere() {
   setInterval(checkProp, 30_000);
   setInterval(checkNews, 60_000);
 }
-import("/static/mine.js?v=20270102c").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20270102s").catch((e) => console.error("mine.js", e));

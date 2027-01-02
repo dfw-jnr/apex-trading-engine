@@ -501,7 +501,7 @@ async function showChecklist() {
     <button class="primary" id="cl-save">Save my checklist</button>`;
   $("cl-ask").addEventListener("change", (e) => localStorage.setItem("apex-checklist-ask", e.target.checked ? "on" : "off"));
   $("cl-save").addEventListener("click", async () => {
-    await A.api("/api/my/checklist", { items: $("cl-items").value.split("\n") });
+    try { checklist = (await A.api("/api/my/checklist", { items: $("cl-items").value.split("\n") })).items; } catch (e) { A.toast(e.message); return; } // the next trade asks the new list
     A.toast("Checklist saved");
   });
 }
@@ -553,8 +553,10 @@ function showTrade(symbol, open, close) {
   const span = Math.max((close || open) - open, 3600);
   let tries = 0;
   const frame = () => {
+    // Not before the market's own candles are in: loading them would put the chart back on today.
+    if ((A.state.symbol !== symbol || !A.state.candles.length) && ++tries < 120) { setTimeout(frame, 500); return; }
     try { A.chart.timeScale().setVisibleRange({ from: open - span * 2, to: (close || open) + span * 2 }); }
-    catch { if (++tries < 10) setTimeout(frame, 500); }
+    catch { if (++tries < 130) setTimeout(frame, 500); }
   };
   setTimeout(frame, 1200);
 }

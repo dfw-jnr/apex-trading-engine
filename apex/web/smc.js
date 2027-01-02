@@ -17,6 +17,15 @@ function atrOf(b, n = 14) {
   return out;
 }
 
+// Each day's previous full day, from a map of day -> { n: candles }. The two or three hours on a Sunday evening
+// aren't a day of their own: on Monday the levels that matter are Friday's.
+export function previousDays(days) {
+  const usual = Math.max(0, ...[...days.values()].map((r) => r.n)), out = new Map();
+  let prev;
+  for (const d of [...days.keys()].sort((a, b) => a - b)) { out.set(d, prev); if (days.get(d).n >= usual / 4) prev = d; }
+  return out;
+}
+
 /** bars: [{time, open, high, low, close}] oldest first. Returns shapes in price/time terms. */
 export function smartMoney(bars, last = 400) {
   const b = bars.slice(-last);
@@ -115,8 +124,8 @@ export function smartMoney(bars, last = 400) {
   const day = (x) => Math.floor(x / 86400);
   const today = day(b[n - 1].time);
   const days = new Map();
-  for (const x of b) { const d = day(x.time); const r = days.get(d) || { h: -Infinity, l: Infinity, ah: -Infinity, al: Infinity, first: x.time }; r.h = Math.max(r.h, x.high); r.l = Math.min(r.l, x.low); if (x.time % 86400 < 7 * 3600) { r.ah = Math.max(r.ah, x.high); r.al = Math.min(r.al, x.low); } days.set(d, r); }
-  const prevKey = [...days.keys()].filter((d) => d < today).pop();
+  for (const x of b) { const d = day(x.time); const r = days.get(d) || { h: -Infinity, l: Infinity, ah: -Infinity, al: Infinity, first: x.time }; r.h = Math.max(r.h, x.high); r.l = Math.min(r.l, x.low); if (x.time % 86400 < 7 * 3600) { r.ah = Math.max(r.ah, x.high); r.al = Math.min(r.al, x.low); } r.n = (r.n || 0) + 1; days.set(d, r); }
+  const prevKey = previousDays(days).get(today);
   const level = (price, from, label, dir) => {
     if (!Number.isFinite(price)) return;
     let swept = null;

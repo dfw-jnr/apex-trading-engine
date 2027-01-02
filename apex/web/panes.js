@@ -188,11 +188,13 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
         this.source = meta?.source;
         if (!["mt5", "deriv"].includes(this.source)) this.next = Date.now() + 30_000; // web prices are kept for 30 s on the server
         if (candles.length && candles[0].time > this.rows.at(-1).time) { this.busy = false; this.load(); return; } // the page was asleep: fetch what was missed
+        let added = 0;
         for (const c of candles) {
           const last = this.rows.at(-1);
           if (c.time === last.time) this.rows[this.rows.length - 1] = c;
-          else if (c.time > last.time) this.rows.push(c);
+          else if (c.time > last.time) { this.rows.push(c); added++; }
         }
+        if (added > 1) { this.draw(); return; } // the chart can only add one candle at a time
         const bar = this.build(this.rows.slice(-Math.ceil(min / base()) - 1)).at(-1);
         if (bar.time === this.bars.at(-1)?.time) this.bars[this.bars.length - 1] = bar;
         else if (this.bars !== this.rows) this.bars.push(bar);

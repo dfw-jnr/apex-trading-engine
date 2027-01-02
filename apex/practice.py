@@ -216,6 +216,8 @@ class PracticeBook:
                 mine = next((p for p in doc["open"] if p.get("id") == t["id"]), None)
                 if not mine:
                     return
+                if t.get("stop0") is not None:  # the first stop: the journal measures R by it
+                    mine.setdefault("stop0", t["stop0"])
                 mine["stop"] = t["stop"]
                 mine["stop_at"] = int(t.get("stop_at") or time.time())
             else:

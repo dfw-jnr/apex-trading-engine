@@ -273,6 +273,15 @@ def guard_check(trades: list[dict], rules: dict, now: float) -> list[dict]:
 # trailing: False (static), True (follows the highest balance) or "eod" (follows the balance at each day's
 # start, up to the starting balance). news/weekend: False where the challenge forbids it. tz: where the firm's
 # trading day starts at midnight (FTMO: CE(S)T; FundedNext: server time GMT+2, GMT+3 in summer, help article 8394309).
+# day_from "higher": the day's loss counts from the balance or the equity at the day's start, whichever is higher,
+# and the limit is a % of that (FundingPips); without it, from the balance.
+# FundingPips: its own pages don't open for programs, so these come from two rule trackers that cite its help
+# center and agree (consistry.com and pipster.io, checked Nov-Dec 2026, read 2027-01-02), for accounts bought from
+# 28 Sep 2026. 2 Step Flex is the 80% split. Left out: Zero (no challenge to pass) and the Labs trial model.
+# The firm doesn't say what makes a trading day; a position opened is how others describe it.
+FUNDINGPIPS = {"trailing": False, "day_rule": "open", "day_from": "higher", "consistency": None, "inactivity_days": 30,
+               "news": True, "weekend": True, "leverage": "1:100 forex", "tz": "Europe/Athens",
+               "source": "FundingPips' help center, as listed by consistry.com and pipster.io", "read": "2 Jan 2027"}  # fmt: skip
 CHALLENGES = {
     "ftmo-2step": {"name": "FTMO 2-step (phase 1)", "target_pct": 10.0, "daily_loss_pct": 5.0, "max_loss_pct": 10.0,
                    "min_days": 4, "trailing": False, "day_rule": "open", "consistency": None, "inactivity_days": None,
@@ -292,6 +301,18 @@ CHALLENGES = {
                              "max_loss_pct": 6.0, "min_days": 2, "trailing": False, "day_rule": "pnl",
                              "consistency": None, "inactivity_days": 60, "news": True, "weekend": True,
                              "leverage": "1:30 forex", "tz": "Europe/Athens", "source": "fundednext.com/cfds/stellar-1-step"},
+    "fundingpips-2step": {"name": "FundingPips 2 Step Standard, 5% daily loss (phase 1)", "target_pct": 8.0, "daily_loss_pct": 5.0, "max_loss_pct": 10.0,
+            "min_days": 3, **FUNDINGPIPS},
+    "fundingpips-2step-3": {"name": "FundingPips 2 Step Standard, 3% daily loss (phase 1)", "target_pct": 8.0, "daily_loss_pct": 3.0, "max_loss_pct": 10.0,
+            "min_days": 0, **FUNDINGPIPS},
+    "fundingpips-pro": {"name": "FundingPips 2 Step Pro (phase 1)", "target_pct": 6.0, "daily_loss_pct": 3.0, "max_loss_pct": 6.0,
+            "min_days": 0, **FUNDINGPIPS},
+    "fundingpips-flex": {"name": "FundingPips 2 Step Flex (phase 1)", "target_pct": 10.0, "daily_loss_pct": 4.0, "max_loss_pct": 12.0,
+            "min_days": 1, **FUNDINGPIPS},
+    "fundingpips-1step": {"name": "FundingPips 1 Step Flex, 3% daily loss", "target_pct": 12.0, "daily_loss_pct": 3.0, "max_loss_pct": 12.0,
+            "min_days": 0, **FUNDINGPIPS},
+    "fundingpips-1step-2": {"name": "FundingPips 1 Step Flex, 2% daily loss", "target_pct": 12.0, "daily_loss_pct": 2.0, "max_loss_pct": 12.0,
+            "min_days": 0, **FUNDINGPIPS},
     "one-step-trailing": {"name": "1-step with trailing loss", "target_pct": 10.0, "daily_loss_pct": 4.0,
                           "max_loss_pct": 6.0, "min_days": 2, "trailing": True, "day_rule": "open",
                           "consistency": None, "inactivity_days": None, "news": True, "weekend": True,

@@ -6,8 +6,8 @@ terminal himself: APEX never sees or keeps the password. APEX then attaches to t
 (one helper process, apex/mt5remote.py) and reads balance, equity and open positions.
 
 Rules (the challenge presets in apex/mytrades.py, from each firm's published pages, or the owner's own):
-- daily loss: from the balance at the firm's day reset (midnight Prague time), measured on equity, so open
-  losses count as the firms count them;
+- daily loss: from the balance at the firm's day reset (midnight Prague time; FundingPips: the higher of
+  balance and equity), measured on equity, so open losses count as the firms count them;
 - maximum loss: from the starting balance, trailing from the highest balance, or (FTMO 1-step) trailing
   from each day's opening balance up to the starting balance;
 - profit target, counted only once the minimum trading days are met (and, where the firm has one, the
@@ -44,7 +44,9 @@ log = logging.getLogger("apex.propwatch")
 LEVELS = (50, 80, 95)
 # Profit target of each phase, from the firms' published rules; after the last one the account is funded.
 PHASES = {"ftmo-2step": [10.0, 5.0], "ftmo-2step-p2": [5.0], "ftmo-1step": [10.0],
-          "fundednext-stellar-2": [8.0, 5.0], "fundednext-stellar-1": [10.0], "one-step-trailing": [10.0]}  # fmt: skip
+          "fundednext-stellar-2": [8.0, 5.0], "fundednext-stellar-1": [10.0], "one-step-trailing": [10.0],
+          "fundingpips-2step": [8.0, 5.0], "fundingpips-2step-3": [8.0, 5.0], "fundingpips-pro": [6.0, 6.0],
+          "fundingpips-flex": [10.0, 8.0], "fundingpips-1step": [12.0], "fundingpips-1step-2": [12.0]}  # fmt: skip
 DEMO = 0  # MetaTrader's ACCOUNT_TRADE_MODE_DEMO
 NEWS_MIN = 2  # minutes either side of a high-impact release, where a challenge forbids news trading
 RESET_TZ = "Europe/Prague"  # where FTMO, FundedNext and most firms reset the trading day
@@ -74,16 +76,19 @@ def check(state: dict, balance: float, equity: float, now: float) -> dict:
     trailing = rule.get("trailing")
     if state.get("day") != key:  # a new trading day: its loss counts from this balance
         state["day"], state["day_start"], state["warned"] = key, balance, {}
+        state["day_from"] = max(balance, equity) if rule.get("day_from") == "higher" else balance
         if trailing == "eod":
             state["peak"] = max(float(state.get("peak", base)), balance)
     if trailing and trailing != "eod":
         state["peak"] = max(float(state.get("peak", base)), balance)
-    daily_limit = size * rule["daily_loss_pct"] / 100
+    day_from = float(state.get("day_from", state["day_start"]))
+    of = size + day_from - base if rule.get("day_from") == "higher" else size  # what the daily % is taken of
+    daily_limit = of * rule["daily_loss_pct"] / 100
     max_limit = size * rule["max_loss_pct"] / 100
     peak = float(state.get("peak", base))
     # "eod": moves up with each day's opening balance, up to the start
     floor = min(peak - max_limit, base) if trailing == "eod" else (peak if trailing else base) - max_limit
-    daily_used = max(0.0, state["day_start"] - equity)
+    daily_used = max(0.0, day_from - equity)
     max_used = max(0.0, (floor + max_limit) - equity)
     target = size * rule["target_pct"] / 100
     out = {
@@ -815,7 +820,9 @@ class PropWatch:
         out = [
             {"name": "Daily loss", "value": f"{rule['daily_loss_pct']:g}%", "state": lvl(st["daily"]["pct"]),
              "live": f"{st['daily']['used']:,.2f} of {st['daily']['limit']:,.2f} used today",
-             "how": f"Counted on equity from the balance when the firm's day starts (midnight {where}), so a "
+             "how": f"Counted on equity from the higher of balance and equity when the firm's day starts (midnight {where}), "
+                    "so profit still open at that moment counts as yours to lose." if rule.get("day_from") == "higher" else
+                    f"Counted on equity from the balance when the firm's day starts (midnight {where}), so a "
                     "trade's open loss carries into the new day, as the firm counts it."},
             {"name": "Max loss", "value": f"{rule['max_loss_pct']:g}%"
              + {"eod": ", trails daily", True: ", trailing"}.get(rule.get("trailing"), ", static"),
@@ -827,8 +834,8 @@ class PropWatch:
              "how": "Counts only once the minimum trading days are met."},
             {"name": "Minimum trading days", "value": str(rule.get("min_days") or 0),
              "state": "ok" if st["days"] >= st["min_days"] else "info", "live": f"{st['days']} so far",
-             "how": "A day with a position opened (FTMO) or a trade closed with a profit or loss (FundedNext), "
-                    f"midnight to midnight ({where})."},
+             "how": ("A day with a trade closed with a profit or loss, " if rule.get("day_rule") == "pnl" else
+                     "A day with a position opened, ") + f"midnight to midnight ({where})."},
         ]  # fmt: skip
         if rule.get("consistency"):
             share = best_day_share(s.get("results", {}), st["profit"])

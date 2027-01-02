@@ -446,12 +446,12 @@ async function showProp() {
         </section>
       </div>
       <section class="prop-rulelist"><h4>The rules, live</h4>${(s.rules || []).map((r) => `<div class="pr ${r.state}"><b>${esc(r.name)}</b><span>${esc(r.value)}</span><span data-rule="${esc(r.name)}">${esc(r.live)}</span>${r.how ? `<small class="muted">How it works here: ${esc(r.how)}</small>` : ""}</div>`).join("")}
-        <p class="muted">From the firm's own published rules${s.rule.source ? ` (${esc(s.rule.source)})` : ""}, read 30 Dec 2026.</p></section>
+        <p class="muted">The firm's published rules${s.rule.source ? ` (${esc(s.rule.source)})` : ""}, read ${s.rule.read || "30 Dec 2026"}.</p></section>
       <details class="prop-rules"><summary>The rules, in plain words</summary>
         <p><b>Profit target.</b> Reach +${s.rule.target_pct || 0}% on the balance with every trade closed. Open profit doesn't count. No time limit.</p>
-        <p><b>Daily loss ${s.rule.daily_loss_pct}%.</b> Each day starts at midnight ${s.tz === "Europe/Athens" ? "server time (GMT+2, GMT+3 in summer)" : "Prague time"}. That day's floor is the balance at the start of the day minus ${A.fmt(s.daily.limit, 0)}. Open losses count: touching it even for a moment fails the try.</p>
+        <p><b>Daily loss ${s.rule.daily_loss_pct}%.</b> Each day starts at midnight ${s.tz === "Europe/Athens" ? "server time (GMT+2, GMT+3 in summer)" : "Prague time"}. That day's floor is the ${s.rule.day_from === "higher" ? "higher of balance and equity" : "balance"} at the start of the day minus ${A.fmt(s.daily.limit, 0)}. Open losses count: touching it even for a moment fails the try.</p>
         <p><b>Max loss ${s.rule.max_loss_pct}%${s.rule.trailing ? ", trailing" : ", static"}.</b> ${s.rule.trailing ? `The floor sits ${A.fmt(s.max.limit, 0)} under the highest balance and moves up with it.` : `Equity may never reach ${A.fmt(s.max.floor, 0)}. The line never moves.`}</p>
-        <p><b>Minimum days ${s.min_days}.</b> Days with a trade open, in each phase.</p>
+        ${s.min_days ? `<p><b>Minimum days ${s.min_days}.</b> ${s.rule.day_rule === "pnl" ? "Days with a trade closed" : "Days with a trade opened"}, in each phase.</p>` : "<p><b>No minimum days.</b></p>"}
         <p class="muted">Numbers from the firm's published rules. Check the firm's own page before you pay: the fine print (news, weekends, server time) can differ.</p>
       </details>
       <button class="ghost" id="p-unlink">Unlink</button>`;

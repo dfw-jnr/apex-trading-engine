@@ -7,6 +7,13 @@ export const PROGRAMS = {
   "ftmo-2step": { name: "FTMO 2-Step", phases: [10, 5], daily: 5, max: 10, minDays: 4, tz: "Europe/Prague" },
   "fundednext-stellar-2": { name: "FundedNext Stellar 2-Step", phases: [8, 5], daily: 5, max: 10, minDays: 5, tz: "Europe/Athens" },
   "fundednext-stellar-1": { name: "FundedNext Stellar 1-Step", phases: [10], daily: 3, max: 6, minDays: 2, tz: "Europe/Athens" },
+  // FundingPips counts a day's loss from the higher of balance and equity, as a % of that (apex/mytrades.py says where from)
+  "fundingpips-2step": { name: "FundingPips 2 Step Standard", phases: [8, 5], daily: 5, max: 10, minDays: 3, tz: "Europe/Athens", higher: true },
+  "fundingpips-2step-3": { name: "FundingPips 2 Step Standard", phases: [8, 5], daily: 3, max: 10, minDays: 0, tz: "Europe/Athens", higher: true },
+  "fundingpips-pro": { name: "FundingPips 2 Step Pro", phases: [6, 6], daily: 3, max: 6, minDays: 0, tz: "Europe/Athens", higher: true },
+  "fundingpips-flex": { name: "FundingPips 2 Step Flex", phases: [10, 8], daily: 4, max: 12, minDays: 1, tz: "Europe/Athens", higher: true },
+  "fundingpips-1step": { name: "FundingPips 1 Step Flex", phases: [12], daily: 3, max: 12, minDays: 0, tz: "Europe/Athens", higher: true },
+  "fundingpips-1step-2": { name: "FundingPips 1 Step Flex", phases: [12], daily: 2, max: 12, minDays: 0, tz: "Europe/Athens", higher: true },
 };
 const dayIn = {};
 // The firm's trading day of a moment: it turns at midnight in the firm's time zone.
@@ -14,24 +21,25 @@ export const firmDay = (time, tz) => (dayIn[tz] ??= new Intl.DateTimeFormat("en-
 
 export const newRun = (program, start, phase = 0, tries = 1) => ({ program, start, phase, tries, day: null, dayStart: start, result: null, why: "" });
 
-// Before a candle's trades are settled: a new day's loss counts from the balance it starts with.
-export function newCandle(run, time, balance) {
-  const day = firmDay(time, PROGRAMS[run.program].tz);
-  if (run.day !== day) { run.day = day; run.dayStart = balance; }
+// Before a candle's trades are settled: a new day's loss counts from the balance it starts with (or the equity, if that's higher
+// and the firm counts it so).
+export function newCandle(run, time, balance, equity = balance) {
+  const p = PROGRAMS[run.program], day = firmDay(time, p.tz);
+  if (run.day !== day) { run.day = day; run.dayStart = p.higher ? Math.max(balance, equity) : balance; }
 }
 
 // Where the run stands. `lowest` is the worst equity inside the candle: touching a limit once is enough.
 export function judge(run, { balance, equity, lowest = equity, open, opened }) {
   const p = PROGRAMS[run.program], pct = (x) => (run.start * x) / 100;
-  const dayFloor = run.dayStart - pct(p.daily), floor = run.start - pct(p.max), target = run.start + pct(p.phases[run.phase]);
+  const daily = p.higher ? (run.dayStart * p.daily) / 100 : pct(p.daily), dayFloor = run.dayStart - daily, floor = run.start - pct(p.max), target = run.start + pct(p.phases[run.phase]);
   const days = new Set(opened.map((t) => firmDay(t, p.tz))).size;
   if (!run.result) {
     if (lowest <= floor) { run.result = "failed"; run.why = `The account touched the maximum loss, ${floor.toFixed(0)}.`; }
-    else if (lowest <= dayFloor) { run.result = "failed"; run.why = `The account touched the daily loss limit, ${pct(p.daily).toFixed(0)} in one day.`; }
+    else if (lowest <= dayFloor) { run.result = "failed"; run.why = `The account touched the daily loss limit, ${daily.toFixed(0)} in one day.`; }
     else if (balance >= target && !open && days >= p.minDays) { run.result = "passed"; run.why = `Target reached with ${days} trading days.`; }
   }
   return { target, made: balance - run.start, goal: target - run.start, days, minDays: p.minDays,
-    dayLimit: pct(p.daily), dayLeft: Math.max(0, equity - dayFloor), maxLimit: pct(p.max), maxLeft: Math.max(0, equity - floor) };
+    dayLimit: daily, dayLeft: Math.max(0, equity - dayFloor), maxLimit: pct(p.max), maxLeft: Math.max(0, equity - floor) };
 }
 
 // ---------------------------------------------------------------- the page
@@ -163,7 +171,7 @@ export function initCoach({ state, account, api, fmt, decimals, lots, escapeHtml
       if (run && !kept) newCandle(run, state.candles.at(-1).time, account.balance);
       draw(run && look());
     },
-    candle(bar) { if (run && !run.result) newCandle(run, bar.time, account.balance); },
+    candle(bar) { if (run && !run.result) newCandle(run, bar.time, account.balance, account.equity()); },
     after(bar) {
       if (!run || run.result) return;
       const worst = here().reduce((s, t) => s + account.pnlAt(t, account.exitPrice(t, t.dir > 0 ? bar.low : bar.high)), account.balance);

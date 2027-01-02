@@ -4,7 +4,7 @@
 
 import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231q";
 import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231q";
-import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103r";
+import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103s";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -44,6 +44,7 @@ const I = {
   unlock: '<rect x="4" y="9" width="12" height="8" rx="1.5"/><path d="M7 9V6a3 3 0 0 1 5.8-1"/>',
   more: '<g fill="currentColor" stroke="none"><circle cx="4.5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15.5" cy="10" r="1.5"/></g>',
   undo: '<path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 0 1 0 10h-2"/>',
+  zoom: '<circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5L17 17M6 8.5h5M8.5 6v5"/>',
   trash: '<path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/>',
 };
 const NAMES = {
@@ -61,27 +62,30 @@ const HOW = {
   range: "drag to measure price, % and time", prange: "drag to measure price", drange: "drag to count candles and time",
   vwap: "tap the candle to start from", alert: "tap a price to be told when it is reached",
 };
-const TITLES = ["", "Lines", "Channels", "Pitchforks", "Fibonacci", "Gann", "Shapes", "Arrows", "Notes", "Trade and measure", ""];
+// The left bar, laid out like the big chart platforms: one button per family, its menu split by "#headings".
 const GROUPS = [
   ["cursor"],
-  ["trend", "ray", "info", "extended", "angle", "hline", "hray", "vline", "cross"],
-  ["channel", "regression", "flat", "disjoint"],
-  ["pitchfork", "schiff", "modschiff", "insidefork"],
-  ["fib", "fibext", "fibchannel", "fibtime", "fibfan", "fibtrendtime", "fibcircles", "fibspiral", "fibarcs", "fibwedge", "pitchfan"],
-  ["gannbox", "gannsqfixed", "gannsquare"],
-  ["brush", "highlighter", "rect", "rotrect", "path", "circle", "ellipse", "polyline", "triangle", "arc", "curve"],
-  ["marker", "arrow", "arrowup", "arrowdown"],
-  ["text"],
-  ["long", "short", "range", "prange", "drange", "vwap"],
-  ["alert"],
+  ["#Lines", "trend", "ray", "info", "extended", "angle", "hline", "hray", "vline", "cross",
+    "#Channels", "channel", "regression", "flat", "disjoint", "#Pitchforks", "pitchfork", "schiff", "modschiff", "insidefork"],
+  ["#Fibonacci", "fib", "fibext", "fibchannel", "fibtime", "fibfan", "fibtrendtime", "fibcircles", "fibspiral", "fibarcs", "fibwedge", "pitchfan",
+    "#Gann", "gannbox", "gannsqfixed", "gannsquare"],
+  ["#Patterns", "xabcd", "cypher", "hs", "abcd", "tripattern", "threedrives",
+    "#Elliott waves", "eimpulse", "ecorrection", "etriangle", "edouble", "etriple", "#Cycles", "cyclic", "timecycles", "sine"],
+  ["#Forecasting", "long", "short", "forecast", "barspattern", "ghostfeed", "sector",
+    "#Volume", "vwap", "fixedvp", "anchoredvp", "#Measurers", "range", "prange", "drange"],
+  ["#Brushes", "brush", "highlighter", "#Arrows", "marker", "arrow", "arrowup", "arrowdown",
+    "#Shapes", "rect", "rotrect", "path", "circle", "ellipse", "polyline", "triangle", "arc", "curve"],
+  ["#Text and notes", "text"],
+  ["#Icons", "em1", "em2", "em3", "em4", "em5", "em6", "em7", "em8", "em9", "em10"],
 ];
+const tools = (g) => g.filter((id) => !id.startsWith("#"));
 const INK = "var(--text)"; // black on a light chart, white on a dark one
 const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
 const TOUCH = matchMedia("(pointer: coarse)").matches; // fingers get bigger handles
 // How strong a fill is until the slider is used: a picked colour has to be seen, or every dark one looks the same grey.
 const strength = (d, at, op) => d[op] ?? (isPos(d) ? 30 : d[at] ? 45 : 10);
-const ONE_POINT = new Set(["hline", "hray", "vline", "text", "arrowup", "arrowdown", "alert", "vwap", "cross"]);
+const ONE_POINT = new Set(["hline", "hray", "vline", "text", "arrowup", "arrowdown", "alert", "vwap", "cross", "anchoredvp"]);
 for (const [id, t] of Object.entries({ ...TOOLS, ...FREE_TOOLS })) { I[id] = t.icon; NAMES[id] = t.name; HOW[id] = t.how; }
 
 export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minutes, toast, decimals, onAlert, onSize, timeframes }) {
@@ -122,19 +126,24 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   const btn = (id, extra = "") => `<button data-tool="${id}" title="${NAMES[id] || id}${HOW[id] ? `: ${HOW[id]}` : ""}" aria-label="${NAMES[id] || id}" ${extra}><svg viewBox="0 0 20 20">${I[id]}</svg></button>`;
   function renderBar() {
     bar.innerHTML = GROUPS.map((g, i) => {
-      const id = g.includes(groupPick[i]) ? groupPick[i] : g[0];
-      return `<div class="dgrp">${btn(id, `data-group="${i}"`)}${g.length > 1 ? `<span class="more" data-more="${i}" title="More tools">›</span>` : ""}</div>`;
-    }).join("") + ((opts.favs || []).filter((id) => I[id]).length ? `<div class="dsep"></div>${opts.favs.filter((id) => I[id]).map((id) => `<div class="dgrp fav">${btn(id)}</div>`).join("")}` : "") + `<div class="dsep"></div>` +
+      const id = tools(g).includes(groupPick[i]) ? groupPick[i] : tools(g)[0];
+      return `<div class="dgrp">${btn(id, `data-group="${i}"`)}${tools(g).length > 1 ? `<span class="more" data-more="${i}" title="More tools">›</span>` : ""}</div>`;
+    }).join("") + `<div class="dsep"></div>` +
+      (opts.favs || []).filter((id) => I[id]).map((id) => `<div class="dgrp fav">${btn(id)}</div>`).join("") +
+      btn("range", 'data-ruler="1"') +
+      `<button data-act="zoom" title="Zoom in (scroll or pinch to zoom out)" aria-label="Zoom in"><svg viewBox="0 0 20 20">${I.zoom}</svg></button>` +
+      btn("alert") +
+      `<button data-act="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 20 20">${I.undo}</svg></button>` +
+      `<div class="dsep"></div>` +
       `<button data-act="magnet" title="Magnet: snap to the candle's open, high, low or close" class="${opts.magnet ? "on" : ""}"><svg viewBox="0 0 20 20">${I.magnet}</svg></button>` +
       `<button data-act="lock" title="Lock all drawings so they can't be moved" class="${opts.lock ? "on" : ""}"><svg viewBox="0 0 20 20">${I.lock}</svg></button>` +
       `<button data-act="hide" title="Hide all drawings" class="${opts.hide ? "on" : ""}"><svg viewBox="0 0 20 20">${I.eye}</svg></button>` +
-      `<button data-act="undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 20 20">${I.undo}</svg></button>` +
       `<button data-act="trash" title="Delete the selected drawing, or all drawings on this market"><svg viewBox="0 0 20 20">${I.trash}</svg></button>`;
     bar.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === tool));
   }
   function openFlyout(i, anchor) {
     const r = anchor.getBoundingClientRect(), w = wrap.getBoundingClientRect();
-    flyout.innerHTML = `<small>${TITLES[i]}</small>` + GROUPS[i].map((id) => `<button data-pick="${id}" data-group="${i}" class="${id === tool ? "on" : ""}"><svg viewBox="0 0 20 20">${I[id]}</svg><span>${NAMES[id]}</span>${id === "cursor" || id === "alert" ? "" : `<i class="star${(opts.favs || []).includes(id) ? " on" : ""}" data-star="${id}" title="Show on the bar" aria-label="Favourite">★</i>`}</button>`).join("");
+    flyout.innerHTML = GROUPS[i].map((id) => id.startsWith("#") ? `<small>${id.slice(1)}</small>` : `<button data-pick="${id}" data-group="${i}" class="${id === tool ? "on" : ""}"><svg viewBox="0 0 20 20">${I[id]}</svg><span>${NAMES[id]}</span>${id === "cursor" || id === "alert" ? "" : `<i class="star${(opts.favs || []).includes(id) ? " on" : ""}" data-star="${id}" title="Show on the bar" aria-label="Favourite">★</i>`}</button>`).join("");
     flyout.style.left = `${r.right - w.left + 6}px`;
     flyout.style.top = `${r.top - w.top}px`;
     flyout.classList.remove("hidden");
@@ -162,7 +171,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   bar.addEventListener("pointerdown", (e) => {
     pressed = false;
     const g = e.target.closest("[data-group]");
-    if (!g || GROUPS[+g.dataset.group].length < 2) return;
+    if (!g || tools(GROUPS[+g.dataset.group]).length < 2) return;
     pressTimer = setTimeout(() => { pressed = true; openFlyout(+g.dataset.group, g.parentElement); }, 450);
   });
   bar.addEventListener("pointerup", () => clearTimeout(pressTimer));
@@ -191,6 +200,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       opts[a] = !opts[a]; saveOpts(); renderBar(); render();
       toast({ magnet: opts.magnet ? "Magnet on: points snap to candle prices" : "Magnet off", lock: opts.lock ? "Drawings locked" : "Drawings unlocked", hide: opts.hide ? "Drawings hidden" : "Drawings shown" }[a]);
     } else if (a === "undo") undo();
+    else if (a === "zoom") {
+      const v = ts.getVisibleLogicalRange();
+      if (v) ts.setVisibleLogicalRange({ from: v.from + (v.to - v.from) * 0.35, to: v.to });
+    }
     else if (a === "trash") {
       if (selected) { remember(); drawings = drawings.filter((d) => d !== selected); selected = null; save(); render(); }
       else if (drawings.length && confirm("Delete all your drawings on this market?")) { remember(); drawings = []; save(); render(); }
@@ -908,7 +921,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (!pt) return;
     capture.setPointerCapture(e.pointerId);
     if (tool === "alert") { onAlert?.(pt.p); setTool("cursor"); return; }
-    if (ONE_POINT.has(tool)) {
+    if (ONE_POINT.has(tool) || TOOLS[tool]?.n === 1) {
       const base = newDrawing(pt);
       if (tool === "text") {
         e.preventDefault(); // keep the focus for the typing box

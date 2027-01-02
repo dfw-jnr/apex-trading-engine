@@ -403,6 +403,208 @@ Object.assign(TOOLS, {
   },
 });
 
+// ------------------------------------------------------------------ patterns, Elliott waves, cycles, forecasting, volume
+/** Lines through every point, each named beside it (above a peak, below a trough); some corners filled. */
+function pattern(k, names, fills = [], wave = false) {
+  const P = k.pts;
+  fills.forEach((t) => { const pts = t.map((i) => P[i].join(",")).join(" "); k.fill("polygon", { points: pts, class: "fillc" }); k.hitFill("polygon", { points: pts }); });
+  k.path(`M${P.map(([x, y]) => `${x},${y}`).join("L")}`);
+  P.forEach(([x, y], i) => {
+    if (!names[i]) return;
+    const prev = P[i - 1]?.[1] ?? P[i + 1]?.[1] ?? y, next = P[i + 1]?.[1] ?? prev, top = y <= prev && y <= next;
+    k.label(x, top ? y - 8 : y + 16, wave ? `(${names[i]})` : names[i], "middle");
+  });
+}
+/** A dashed line between two points with the ratio of two moves written on it. */
+function ratio(k, i, j, r) {
+  const [[x1, y1], [x2, y2]] = [k.pts[i], k.pts[j]];
+  k.el("line", { x1, y1, x2, y2, class: "stroke mid" });
+  if (Number.isFinite(r)) k.label((x1 + x2) / 2, (y1 + y2) / 2 - 4, r.toFixed(3), "middle");
+}
+const move = (k, i, j) => Math.abs(k.at[j].p - k.at[i].p);
+const harmonic = (names) => (k) => {
+  pattern(k, names, [[0, 1, 2], [2, 3, 4]]);
+  ratio(k, 0, 2, move(k, 1, 2) / move(k, 0, 1)); ratio(k, 1, 3, move(k, 2, 3) / move(k, 1, 2));
+  ratio(k, 2, 4, move(k, 3, 4) / move(k, 2, 3)); ratio(k, 0, 4, move(k, 1, 4) / move(k, 0, 1));
+};
+const elliott = (names) => ({ n: names.length, draw: (k) => pattern(k, names, [], true) });
+
+/** One made-up candle, drawn see-through so it reads as a projection and not as real prices. */
+const ghost = (k, x, w, o, h, l, c) => {
+  const [yo, yh, yl, yc] = [o, h, l, c].map((p) => k.y(p));
+  if ([yo, yh, yl, yc].some((v) => v == null)) return;
+  const up = c >= o, cls = `ghost ${up ? "up" : "down"}`;
+  k.el("line", { x1: x, y1: yh, x2: x, y2: yl, class: cls });
+  k.el("rect", { x: x - w / 2, y: Math.min(yo, yc), width: w, height: Math.max(1, Math.abs(yc - yo)), class: cls });
+};
+/** How wide a candle is on screen around time t. */
+const barWidth = (k, t) => {
+  const a = k.x(t), b = k.x(t + k.step);
+  return a != null && b != null ? Math.min(24, Math.max(1, Math.abs(b - a) * 0.7)) : 5;
+};
+/** The candles as the chart shows them: grouped into the timeframe on screen. */
+const shown = (k, list) => {
+  const out = [];
+  for (const b of list) {
+    const t = Math.floor(b.time / k.step) * k.step, last = out.at(-1);
+    if (last && last.time === t) { last.high = Math.max(last.high, b.high); last.low = Math.min(last.low, b.low); last.close = b.close; last.volume = (last.volume || 0) + (b.volume || 0); }
+    else out.push({ ...b, time: t });
+  }
+  return out;
+};
+
+/** Volume at each price between two times, as bars sideways from x0. */
+function profile(k, t0, t1, x0, width) {
+  const c = k.bars.filter((b) => b.time >= Math.min(t0, t1) && b.time <= Math.max(t0, t1));
+  if (c.length < 2) return k.guide();
+  const lo = Math.min(...c.map((b) => b.low)), hi = Math.max(...c.map((b) => b.high)), N = 24, step = (hi - lo) / N || 1, vol = new Array(N).fill(0);
+  for (const b of c) {
+    const i0 = Math.min(N - 1, Math.floor((b.low - lo) / step)), i1 = Math.min(N - 1, Math.floor((b.high - lo) / step)), v = (b.volume || 1) / (i1 - i0 + 1);
+    for (let i = i0; i <= i1; i++) vol[i] += v;
+  }
+  const most = Math.max(...vol), poc = vol.indexOf(most), dir = width >= 0 ? 1 : -1;
+  vol.forEach((v, i) => {
+    const ya = k.y(lo + i * step), yb = k.y(lo + (i + 1) * step); if (ya == null || yb == null) return;
+    const w = Math.abs(width) * (v / most);
+    k.fill("rect", { x: dir > 0 ? x0 : x0 - w, y: Math.min(ya, yb) + 0.5, width: w, height: Math.max(1, Math.abs(yb - ya) - 1), class: `fillc vp${i === poc ? " poc" : ""}` });
+  });
+  const yp = k.y(lo + (poc + 0.5) * step), span = k.x(Math.max(t0, t1)) ?? x0 + width;
+  if (yp != null) { k.lvl(x0, yp, Math.max(span, x0 + Math.abs(width)), yp, "var(--down, #f23645)"); k.label(x0 + 4, yp - 4, `Most traded ${k.price(lo + (poc + 0.5) * step)}`, "start"); }
+  const ya = k.y(hi), yb = k.y(lo);
+  if (ya != null && yb != null) k.hitFill("rect", { x: dir > 0 ? x0 : x0 - Math.abs(width), y: ya, width: Math.abs(width), height: yb - ya });
+}
+
+Object.assign(TOOLS, {
+  xabcd: { name: "XABCD pattern", how: "tap X, A, B, C and D", n: 5, fill: true, icon: '<path d="M2 15l4-11 4 7 3-5 5 9z" stroke-width="1.2"/>', draw: harmonic(["X", "A", "B", "C", "D"]) },
+  cypher: { name: "Cypher pattern", how: "tap X, A, B, C and D", n: 5, fill: true, icon: '<path d="M2 16l4-12 3 6 4-8 5 13z" stroke-width="1.2"/>', draw: harmonic(["X", "A", "B", "C", "D"]) },
+  abcd: {
+    name: "ABCD pattern", how: "tap A, B, C and D", n: 4, icon: '<path d="M2 16l5-12 5 7 6-8" stroke-width="1.2"/>',
+    draw(k) { pattern(k, ["A", "B", "C", "D"]); ratio(k, 0, 2, move(k, 1, 2) / move(k, 0, 1)); ratio(k, 1, 3, move(k, 2, 3) / move(k, 1, 2)); },
+  },
+  hs: {
+    name: "Head and shoulders", how: "tap the seven turns: start, left shoulder, dip, head, dip, right shoulder, end", n: 7, fill: true,
+    icon: '<path d="M1 16l3-7 3 4 3-10 3 10 3-4 3 7" stroke-width="1.2"/>',
+    draw(k) {
+      pattern(k, ["", "Left shoulder", "", "Head", "", "Right shoulder", ""], [[1, 2, 3, 4, 5].map((i) => i)].map(() => [2, 3, 4]));
+      const [[x2, y2], [x4, y4]] = [k.pts[2], k.pts[4]], [sx, sy, ex, ey] = k.stretch(x2, y2, x4, y4, true);
+      k.el("line", { x1: sx, y1: sy, x2: ex, y2: ey, class: "stroke mid" });
+      k.label(k.pts[6][0] + 4, k.pts[6][1], "Neckline", "start");
+    },
+  },
+  tripattern: {
+    name: "Triangle pattern", how: "tap A, B, C and D where price turns", n: 4, fill: true, icon: '<path d="M2 4l16 6L2 16M2 4l4 11 4-8 4 5" stroke-width="1.2"/>',
+    draw(k) {
+      const [[ax, ay], [bx, by], [cx, cy], [dx, dy]] = k.pts;
+      const [, , e1x, e1y] = k.stretch(ax, ay, cx, cy, false), [, , e2x, e2y] = k.stretch(bx, by, dx, dy, false);
+      const pts = `${ax},${ay} ${cx},${cy} ${dx},${dy} ${bx},${by}`;
+      k.fill("polygon", { points: pts, class: "fillc" });
+      pattern(k, ["A", "B", "C", "D"]);
+      k.el("line", { x1: cx, y1: cy, x2: e1x, y2: e1y, class: "stroke mid" }); k.el("line", { x1: dx, y1: dy, x2: e2x, y2: e2y, class: "stroke mid" });
+      k.line(ax, ay, cx, cy); k.line(bx, by, dx, dy);
+    },
+  },
+  threedrives: {
+    name: "Three drives pattern", how: "tap the start, then each drive and pullback", n: 7, icon: '<path d="M1 17l3-5 2 2 4-7 2 2 4-7 2 2" stroke-width="1.2"/>',
+    draw(k) { pattern(k, ["", "Drive 1", "", "Drive 2", "", "Drive 3", ""]); ratio(k, 1, 3, move(k, 2, 3) / move(k, 0, 1)); ratio(k, 3, 5, move(k, 4, 5) / move(k, 2, 3)); },
+  },
+
+  eimpulse: { name: "Elliott impulse wave (12345)", how: "tap where the move starts, then waves 1 to 5", icon: '<path d="M1 16l3-6 3 3 5-10 3 5 4-5" stroke-width="1.2"/>', ...elliott(["", "1", "2", "3", "4", "5"]) },
+  ecorrection: { name: "Elliott correction wave (ABC)", how: "tap where it starts, then A, B and C", icon: '<path d="M2 4l6 10 4-5 6 8" stroke-width="1.2"/>', ...elliott(["", "A", "B", "C"]) },
+  etriangle: { name: "Elliott triangle wave (ABCDE)", how: "tap where it starts, then A to E", icon: '<path d="M1 10l4-7 3 12 3-9 3 6 3-4 2 2" stroke-width="1.2"/>', ...elliott(["", "A", "B", "C", "D", "E"]) },
+  edouble: { name: "Elliott double combo wave (WXY)", how: "tap where it starts, then W, X and Y", icon: '<path d="M2 4l5 9 4-5 6 9" stroke-width="1.2"/>', ...elliott(["", "W", "X", "Y"]) },
+  etriple: { name: "Elliott triple combo wave (WXYXZ)", how: "tap where it starts, then W, X, Y, X and Z", icon: '<path d="M1 3l4 7 3-4 3 7 3-4 4 8" stroke-width="1.2"/>', ...elliott(["", "W", "X", "Y", "X", "Z"]) },
+
+  cyclic: {
+    name: "Cyclic lines", how: "drag across one cycle; the lines repeat it", n: 2, icon: '<path d="M3 3v14M8 3v14M13 3v14M18 3v14" stroke-width="1.2"/>',
+    draw(k) {
+      const [a, b] = k.at, dt = Math.abs(b.t - a.t);
+      if (!dt) return k.guide();
+      for (let i = 0, x; i < 400 && (x = k.x(Math.min(a.t, b.t) + i * dt)) != null && x < k.W + 10; i++) if (x > -10) k.line(x, 0, x, k.H);
+    },
+  },
+  timecycles: {
+    name: "Time cycles", how: "drag across one cycle; arcs repeat it", n: 2, icon: '<path d="M1 15a4 4 0 0 1 8 0 4 4 0 0 1 8 0" stroke-width="1.2"/>',
+    draw(k) {
+      const [[x0, y0], [x1, y1]] = k.pts, w = Math.abs(x1 - x0), h = Math.max(12, Math.abs(y1 - y0)) , up = y1 <= y0 ? 0 : 1;
+      if (w < 3) return k.guide();
+      let dp = ""; for (let x = Math.min(x0, x1), i = 0; x < k.W + w && i < 300; x += w, i++) dp += `M${x},${y0}A${w / 2},${h} 0 0 ${up ? 0 : 1} ${x + w},${y0}`;
+      k.path(dp);
+    },
+  },
+  sine: {
+    name: "Sine line", how: "drag from a trough to the next crest", n: 2, icon: '<path d="M1 10c2.5-8 5.5-8 8 0s5.5 8 8 0" stroke-width="1.2"/>',
+    draw(k) {
+      const [[x0, y0], [x1, y1]] = k.pts, half = x1 - x0 || 1, mid = (y0 + y1) / 2, amp = (y0 - y1) / 2, out = [];
+      for (let x = 0; x <= k.W; x += 3) out.push(`${x},${mid + amp * Math.cos(((x - x0) / half) * Math.PI)}`);
+      k.path(`M${out.join("L")}`);
+    },
+  },
+
+  forecast: {
+    name: "Position forecast", how: "drag from where price is to where you think it goes", n: 2, icon: '<path d="M3 15l12-9" stroke-dasharray="2 2"/><path d="M11 5h5v5"/>',
+    draw(k) {
+      const [[x0, y0], [x1, y1]] = k.pts, [a, b] = k.at, d = b.p - a.p;
+      k.el("line", { x1: x0, y1: y0, x2: x1, y2: y1, class: "hit" });
+      k.el("line", { x1: x0, y1: y0, x2: x1, y2: y1, class: "stroke", style: "stroke-dasharray:6 4" });
+      k.head(x0, y0, x1, y1);
+      k.pill(x1, y1 + (d >= 0 ? -22 : 22), [`${d >= 0 ? "+" : "−"}${k.size(d, a.p)} (${((Math.abs(d) / a.p) * 100).toFixed(2)}%)`, `by ${k.stamp(b.t)}`], d >= 0 ? "reward" : "risk");
+    },
+  },
+  barspattern: {
+    name: "Bars pattern", how: "drag across candles; a see-through copy carries on after them", n: 2, icon: '<path d="M4 6v8M7 4v6M10 8v8" /><path d="M13 6v8M16 4v6" opacity=".45"/>',
+    draw(k) {
+      const [a, b] = k.at, lo = Math.min(a.t, b.t), hi = Math.max(a.t, b.t), c = shown(k, k.bars.filter((x) => x.time >= lo && x.time <= hi));
+      if (c.length < 2) return k.guide();
+      const shift = c.at(-1).close - c[0].open, span = hi - lo + k.step, w = barWidth(k, c[0].time);
+      const xa = k.x(lo), xb = k.x(hi), ya = k.y(Math.max(...c.map((x) => x.high))), yb = k.y(Math.min(...c.map((x) => x.low)));
+      if ([xa, xb, ya, yb].every((v) => v != null)) { k.el("rect", { x: xa, y: ya, width: xb - xa, height: yb - ya, class: "stroke mid", fill: "none" }); k.hitFill("rect", { x: xa, y: ya, width: xb - xa, height: yb - ya }); }
+      for (const x of c) { const X = k.x(x.time + span); if (X != null) ghost(k, X, w, x.open + shift, x.high + shift, x.low + shift, x.close + shift); }
+    },
+  },
+  ghostfeed: {
+    name: "Ghost feed", how: "tap the path you expect; see-through candles follow it; double tap to finish", n: 0,
+    icon: '<path d="M4 12v5M8 8v6M12 5v6M16 7v5" opacity=".5"/><path d="M2 15l6-6 4-3 6 2" stroke-dasharray="2 2"/>',
+    draw(k) {
+      const w = barWidth(k, k.at[0].t);
+      for (let s = 1; s < k.at.length; s++) {
+        const a = k.at[s - 1], b = k.at[s], n = Math.max(1, Math.round(Math.abs(b.t - a.t) / k.step));
+        for (let i = 0; i < n; i++) {
+          const o = a.p + ((b.p - a.p) * i) / n, c = a.p + ((b.p - a.p) * (i + 1)) / n, wick = Math.abs(c - o) * 0.6 + Math.abs(b.p - a.p) * 0.02;
+          const X = k.x(a.t + ((b.t - a.t) * (i + 0.5)) / n); if (X != null) ghost(k, X, w, o, Math.max(o, c) + wick, Math.min(o, c) - wick, c);
+        }
+      }
+      k.el("path", { d: `M${k.pts.map(([x, y]) => `${x},${y}`).join("L")}`, class: "hit" });
+    },
+  },
+  sector: {
+    name: "Sector", how: "tap the centre, then the two edges", n: 3, fill: true, icon: '<path d="M4 16L16 6M4 16h13M16 6a12 12 0 0 1 1 10"/>',
+    draw(k) {
+      const [[x0, y0], [x1, y1], [x2, y2]] = k.pts, r = Math.hypot(x1 - x0, y1 - y0), a2 = Math.atan2(y2 - y0, x2 - x0), a1 = Math.atan2(y1 - y0, x1 - x0);
+      let sw = a2 - a1; while (sw > Math.PI) sw -= 2 * Math.PI; while (sw < -Math.PI) sw += 2 * Math.PI;
+      const ex = x0 + r * Math.cos(a2), ey = y0 + r * Math.sin(a2), dp = `M${x0},${y0}L${x1},${y1}A${r},${r} 0 0 ${sw > 0 ? 1 : 0} ${ex},${ey}Z`;
+      k.fill("path", { d: dp, class: "fillc" }); k.hitFill("path", { d: dp }); k.el("path", { d: dp, class: "stroke" });
+    },
+  },
+
+  fixedvp: {
+    name: "Fixed range volume profile", how: "drag across the candles to count", n: 2, icon: '<path d="M3 4h6M3 7h10M3 10h14M3 13h8M3 16h4" stroke-width="1.8"/>',
+    draw(k) { const [[x0], [x1]] = k.pts; profile(k, k.at[0].t, k.at[1].t, Math.min(x0, x1), Math.max(40, Math.abs(x1 - x0) * 0.7)); },
+  },
+  anchoredvp: {
+    name: "Anchored volume profile", how: "tap the candle to count from", n: 1, icon: '<path d="M3 3v14M5 5h5M5 8h9M5 11h12M5 14h6" stroke-width="1.6"/>',
+    draw(k) { const [[x0]] = k.pts; k.line(x0, 0, x0, k.H); profile(k, k.at[0].t, k.bars.at(-1)?.time ?? k.at[0].t, x0, 140); },
+  },
+});
+
+// Icons to stamp on the chart.
+["🚀", "🔥", "⭐", "✅", "❌", "⚠️", "💰", "📌", "🎯", "👀"].forEach((e, i) => {
+  TOOLS[`em${i + 1}`] = {
+    name: `Icon ${e}`, how: "tap where it goes", n: 1,
+    icon: `<text x="10" y="15" text-anchor="middle" font-size="13" stroke="none" fill="currentColor">${e}</text>`,
+    draw(k) { const [[x, y]] = k.pts; const t = k.label(x, y + 9, e, "middle"); t.style.fontSize = `${(k.d.size || 14) * 1.6}px`; t.classList.add("hit-fill", "emoji"); },
+  };
+});
+
 // Free drawing like the brush, but wide and see-through.
 export const FREE = new Set(["brush", "highlighter"]);
 export const FREE_TOOLS = {

@@ -932,3 +932,11 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 .draw-layer .stroke.brush.hl { stroke-width: calc(var(--w, 2px) * 7); opacity: .35; stroke-linecap: round; }
 .draw-layer .fillc.solid { fill: var(--c, var(--accent)); }
 [data-theme="dark"] { --rect-edge: #b2b5be; }
+.draw-layer .ghost { stroke-width: 1; opacity: .45; }
+.draw-layer .ghost.up { stroke: var(--up); fill: color-mix(in srgb, var(--up) 60%, transparent); }
+.draw-layer .ghost.down { stroke: var(--down); fill: color-mix(in srgb, var(--down) 60%, transparent); }
+.draw-layer .fillc.vp { fill: color-mix(in srgb, var(--c, var(--accent)) 35%, transparent); }
+.draw-layer .fillc.vp.poc { fill: color-mix(in srgb, var(--down, #f23645) 55%, transparent); }
+.draw-layer .dl.emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.draw-bar .dgrp.fav button { color: var(--text); }
+.draw-flyout small:not(:first-child) { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }

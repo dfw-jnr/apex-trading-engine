@@ -3335,5 +3335,3 @@ function watchElsewhere() {
 }
 import("/static/mine.js?v=20270103x").catch((e) => console.error("mine.js", e));
 
-// TradingView's own chart in place of APEX's (tv.js), loaded only when asked for.
-$("tv-btn").addEventListener("click", () => import("/static/tv.js?v=20270103z").then((m) => m.toggle(window.apex, $("tv-btn"))).catch((err) => toast(`TradingView: ${err.message}`)));

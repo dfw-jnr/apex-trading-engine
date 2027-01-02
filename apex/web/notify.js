@@ -105,6 +105,10 @@ export function notify({ kind = "info", title = "APEX", text = "", icon = "", ac
 export function renderSettings(el, owner = null) {
   const s = settings();
   const perm = "Notification" in window ? Notification.permission : "unsupported";
+  // The page redraws this box on every account update: the phone part is kept as it is, so it doesn't
+  // blank and come back (and make the page jump) while it asks the phone again.
+  const kept = el.querySelector(".phone-push");
+  kept?.remove();
   el.innerHTML = `<div class="sounds">
     <h3>Sounds and notifications</h3>
     <label class="row-check"><input type="checkbox" data-s="on" ${s.on ? "checked" : ""}> Play sounds</label>
@@ -119,7 +123,8 @@ export function renderSettings(el, owner = null) {
     <button class="ghost" data-act="test">Test sound and notification</button>
     <div class="phone-push"></div>
   </div>`;
-  phonePush(el.querySelector(".phone-push"));
+  if (kept) el.querySelector(".phone-push").replaceWith(kept);
+  else phonePush(el.querySelector(".phone-push"));
   el.onchange = async (e) => {
     const t = e.target, cur = settings();
     if (t.dataset.s === "on" || t.dataset.s === "desk") cur[t.dataset.s] = t.checked;

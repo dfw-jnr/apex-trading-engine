@@ -4,7 +4,8 @@ from types import SimpleNamespace as NS
 import pytest
 
 from apex.live import LiveAccount
-from apex.propwatch import PropWatch, check, day_key, due_warnings
+from apex.mytrades import CHALLENGES
+from apex.propwatch import PropWatch, check, day_key, due_warnings, programs
 
 Info = namedtuple("Info", "login server company balance equity trade_mode currency")
 
@@ -510,3 +511,15 @@ def test_fundingpips_limit_is_sized_to_the_challenge_on_a_bigger_demo(tmp_path):
     w.setup("fundingpips-pro", 10_000)  # the demo holds 100,000
     s = w.status(now=1798560000)
     assert s["daily"]["limit"] == 300 and s["max"]["limit"] == 600
+
+
+def test_every_program_has_a_card_with_its_rules():
+    cards = {p["key"]: p for p in programs()}
+    assert set(cards) == set(CHALLENGES) - {"ftmo-2step-p2"}  # phase 2 is shown inside its program
+    assert {p["firm"] for p in cards.values()} == {"FTMO", "FundedNext", "FundingPips", "Other firms"}
+    for key, p in cards.items():
+        assert p["phases"][0] == CHALLENGES[key]["target_pct"] and p["fit"] and "phase" not in p["program"]
+    assert cards["fundingpips-pro"]["program"] == "2 Step Pro" and cards["fundingpips-pro"]["phases"] == [
+        6.0,
+        6.0,
+    ]

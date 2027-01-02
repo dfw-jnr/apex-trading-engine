@@ -38,6 +38,7 @@ from apex.news import GUARD as NEWS
 from apex.news import currencies_for
 from apex.plainnews import calendar, heads_up, week
 from apex.practice import account_id
+from apex.propwatch import PropWatch, programs
 from apex.setupmemory import MATCH_PCT, fingerprint, likeness
 
 log = logging.getLogger("apex.features")
@@ -207,7 +208,11 @@ def register(
     @app.get("/api/my/challenge")
     def my_challenge():
         c = mine().state.get("challenge")
-        out = {"presets": {k: v["name"] for k, v in CHALLENGES.items()}, "running": None}
+        out = {
+            "presets": {k: v["name"] for k, v in CHALLENGES.items()},
+            "programs": programs(),
+            "running": None,
+        }
         if c:
             try:
                 rows = trades_for(c["who"])
@@ -362,7 +367,6 @@ def register(
                     log.warning("setup check failed", exc_info=True)
 
     # ---- a prop-firm account in its own MetaTrader: read and warned about, never traded or closed
-    from apex.propwatch import PropWatch
 
     def _challenge_alert(text: str) -> None:
         alerts = app.config.get("ALERTS")

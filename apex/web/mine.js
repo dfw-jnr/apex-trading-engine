@@ -2,6 +2,7 @@
 // challenge mode, remembered setups and the pre-trade checklist, in a "Me" panel; the "News" page is in news.js. Everything here reads and warns: it never places or closes a broker trade.
 
 import { marketIcon } from "/static/market.js?v=20261230aa";
+import { firmCards } from "/static/firms.js?v=20270102b";
 import { initNews } from "/static/news.js?v=20261231k";
 
 const A = window.apex;
@@ -265,20 +266,24 @@ const paperRun = (run) => `
         <div class="metrics four">${metric("Balance", A.fmt(run.balance, 2))}${metric("Trading days", `${run.days} / ${run.min_days}`)}
           ${metric("Room to max loss", A.fmt(run.room_to_max_loss, 2), run.room_to_max_loss > 0 ? "pos" : "neg")}${metric("Worst day", money(run.worst_day), cls(run.worst_day))}
           ${metric("Daily limit", A.fmt(run.daily_limit, 2))}${metric("Trades", run.trades)}</div>`;
+let firms = null; // the prop firm cards on the open page
 async function showChallenge() {
   const c = await read("/api/my/challenge");
   const run = c.running;
-  const opts = Object.entries(c.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
   $("mine-body").innerHTML = `
-    <p class="muted">Practise a prop-firm challenge by its published rules before you pay for the real one. Measured on closed trades, GMT days. Practice only: the firm's own fine print can differ.</p>
+    <section class="firms" id="firms"></section>
+    <section id="c-box"><h3 class="prop-other">Practice challenge, from closed trades</h3>
+    <p class="muted">Practise by a firm's published rules before you pay for the real one. It counts closed trades and GMT days only. The firm's own fine print can differ.</p>
     ${run ? `
       <div class="mine-chal ${run.status}"><div data-paper>${paperRun(run)}</div>
         <button class="ghost" id="c-stop">Stop this challenge</button>
-      </div>` : `
-      <label class="mine-field">Challenge<span><select id="c-preset">${opts}</select></span></label>
-      <label class="mine-field">Account<span><select id="c-who"><option value="bot">Practice bot</option><option value="you">${A.state.config?.guest ? "My practice trades" : "My Exness trades"}</option></select></span></label>
-      <label class="mine-field">Starting balance<span><input id="c-bal" type="number" min="1" value="10000"/> $</span></label>
-      <button class="primary" id="c-start">Start the challenge now</button>`}`;
+      </div>` : '<p class="muted">None running. Pick a firm\'s program above and tap <b>Practise this</b>.</p>'}</section>`;
+  firms = firmCards($("firms"), {
+    programs: c.programs || [], esc, fmt: A.fmt, practising: run?.preset, mine: A.state.config?.guest ? "My practice trades" : "My Exness trades",
+    practise: async (p, size, who) => {
+      try { await A.api("/api/my/challenge", { preset: p.key, who, start_balance: size }); A.toast(`Practice started: ${p.firm} ${p.program}`); await showChallenge(); $("c-box")?.scrollIntoView({ block: "center" }); } catch (e) { A.toast(e.message); }
+    },
+  });
   const paper = $("mine-body").querySelector("[data-paper]");
   if (paper) { // its numbers follow the trades while the page is open
     const timer = setInterval(async () => {
@@ -293,9 +298,6 @@ async function showChallenge() {
     }, 10_000);
   }
   $("c-stop")?.addEventListener("click", async () => { await A.api("/api/my/challenge", { stop: true }); showChallenge(); });
-  $("c-start")?.addEventListener("click", async () => {
-    try { await A.api("/api/my/challenge", { preset: $("c-preset").value, who: $("c-who").value, start_balance: $("c-bal").value }); showChallenge(); } catch (e) { A.toast(e.message); }
-  });
   showProp();
 }
 
@@ -378,23 +380,18 @@ async function showProp() {
     const [t, f] = (s.split || {})[d] || [];
     return f ? ` <small class="muted">(trades ${money(t)}, fees ${money(f)})</small>` : "";
   };
-  if (s.linked) { // the account being traded comes first, the paper challenge below it
+  if (s.linked) { // the account being traded comes first, the firms and the paper challenge below it
     page.prepend(box);
-    if (!page.querySelector(".prop-other")) box.insertAdjacentHTML("afterend", '<h3 class="prop-other">Practice challenge, from closed trades</h3><p class="muted">This one is separate from your demo above: it only counts closed trades. To change the demo\'s firm, tap <b>Change firm</b> next to its name.</p>');
   }
   if (!s.linked) {
-    const opts = Object.entries(s.presets).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
     box.innerHTML = `<h3>Challenge account on MetaTrader 5</h3>
       <p class="muted">Run a prop challenge on a free MetaTrader 5 demo account. The bot can copy its trades onto it, and APEX tracks the firm's rules and warns you here and on your phone at 50%, 80% and 95% of the daily or maximum loss. It's practice money: copying works only on a demo account.</p>
       <ol class="prop-steps">
         <li>Tap <b>Open its MetaTrader</b>. A second MetaTrader opens, separate from your Exness one.</li>
         <li>In that window: <b>File → Open an Account</b>, type <b>Exness</b>, pick it, then <b>Open a demo account</b>. Choose the balance of the challenge (for example 10,000 or 100,000) and finish. You're signed in straight away. APEX never sees the password.</li>
-        <li>Back here, pick the challenge rules and the same balance, then <b>Link</b>.</li>
+        <li>Back here, choose the same account size on the firm cards above, then tap <b>Link my demo</b> on the program you want.</li>
         <li>Switch on <b>Bot copies its trades here</b> when you're ready.</li></ol>
-      <button class="ghost" id="p-open">Open its MetaTrader</button>
-      <label class="mine-field">Challenge rules<span><select id="p-preset">${opts}</select></span></label>
-      <label class="mine-field">Starting balance<span><input id="p-bal" type="number" min="1" value="10000"/> $</span></label>
-      <button class="primary" id="p-link">Link</button>`;
+      <button class="ghost" id="p-open">Open its MetaTrader</button>`;
   } else if (!s.connected) {
     box.innerHTML = `<h3>Challenge account · ${esc(s.rule.name)}</h3><p class="neg">${esc(s.error)}</p>
       <button class="ghost" id="p-open">Open its MetaTrader</button> <button class="ghost" id="p-unlink">Unlink</button>`;
@@ -414,8 +411,7 @@ async function showProp() {
           <button class="primary" id="p-retry">Start try ${s.try + 1}</button></div>` : "";
     box.innerHTML = `<div class="prop-head"><div>
         <p class="muted">${s.funded ? "Funded stage" : `Phase ${s.phase} of ${phases.length}`}, try ${s.try}</p>
-        <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span> <button class="ghost prop-change" id="p-change" aria-expanded="false">Change firm</button></h3>
-        <div class="prop-pick hidden" id="p-pick"><select id="p-firm" aria-label="Firm and rules">${Object.entries(s.presets || {}).filter(([k]) => k !== "ftmo-2step-p2").map(([k, n]) => `<option value="${k}" ${k === s.preset ? "selected" : ""}>${esc(n.replace(/ \(phase \d\)/, ""))}</option>`).join("")}</select><button class="primary" id="p-firm-go">Use these rules</button></div>
+        <h3>${esc(s.rule.name.replace(/ \(phase \d\)/, ""))} <span>${A.fmt(s.start_balance, 0)}</span> <button class="ghost prop-change" id="p-change">Change firm</button></h3>
         <p class="muted">${esc(s.company || "")} ${esc(String(s.login))}, ${s.demo ? "demo account" : "<b class='prop-bad'>not a demo account</b>"}. ${s.open ? `${s.open} open trade${s.open > 1 ? "s" : ""}.` : "No open trades."}</p></div>
         <ol class="prop-road">${road}</ol></div>
       <div data-live="algo">${propAlgo(s)}</div>${banner}<div data-live="left">${propLeft(s)}</div>
@@ -461,13 +457,14 @@ async function showProp() {
     if (!confirm("Start a new try? Reset the demo account's balance in MetaTrader first (or open a new demo), so the try starts fresh.")) return;
     try { await A.api("/api/prop", { action: "new_try" }); showChallenge(); } catch (e) { A.toast(e.message); }
   });
-  box.querySelector("#p-change")?.addEventListener("click", (e) => { const shut = box.querySelector("#p-pick").classList.toggle("hidden"); e.target.setAttribute("aria-expanded", !shut); });
-  box.querySelector("#p-firm-go")?.addEventListener("click", async () => {
-    const pick = box.querySelector("#p-firm");
-    if (pick.value === s.preset) return A.toast("The demo already uses these rules");
-    if (!confirm(`Switch the demo to ${pick.selectedOptions[0].text}? It starts again from phase 1 with today's balance. This doesn't change your copy or safety settings.`)) return;
-    try { await A.api("/api/prop", { action: "change_firm", preset: pick.value }); A.toast(`The demo now follows ${pick.selectedOptions[0].text}`); showChallenge(); } catch (err) { A.toast(err.message); }
-  });
+  box.querySelector("#p-change")?.addEventListener("click", () => $("firms").scrollIntoView({ behavior: "smooth", block: "start" }));
+  if (!s.linked) firms?.demo({ label: "Link my demo", use: async (p, size) => {
+    try { await A.api("/api/prop", { preset: p.key, start_balance: size }); showChallenge(); } catch (e) { A.toast(e.message); }
+  } });
+  else if (s.connected) firms?.demo({ label: "Use on my demo", current: s.preset, size: s.start_balance, use: async (p) => {
+    if (!confirm(`Switch the demo to ${p.firm} ${p.program}? It starts again from phase 1 with today's balance. This doesn't change your copy or safety settings.`)) return;
+    try { await A.api("/api/prop", { action: "change_firm", preset: p.key }); A.toast(`The demo now follows ${p.firm} ${p.program}`); await showChallenge(); $("mine-body").scrollIntoView({ block: "start" }); } catch (err) { A.toast(err.message); }
+  } });
   box.querySelector("#p-safe")?.addEventListener("change", async (e) => { try { await A.api("/api/prop", { action: "settings", safety_pct: +e.target.value }); A.toast(`Safety stop at ${e.target.value}%`); } catch (err) { A.toast(err.message); } });
   box.querySelector("#p-enforce")?.addEventListener("change", async (e) => {
     if (!e.target.checked && !confirm("Stop enforcing? APEX will only warn: a broken rule won't close anything.")) { e.target.checked = true; return; }
@@ -479,9 +476,6 @@ async function showProp() {
   });
   box.querySelector("#p-open")?.addEventListener("click", async () => {
     try { await A.api("/api/prop", { open_terminal: true }); A.toast("Its MetaTrader is opening: open the demo account there, then Link"); } catch (e) { A.toast(e.message); }
-  });
-  box.querySelector("#p-link")?.addEventListener("click", async () => {
-    try { await A.api("/api/prop", { preset: $("p-preset").value, start_balance: $("p-bal").value }); showChallenge(); } catch (e) { A.toast(e.message); }
   });
   box.querySelector("#p-unlink")?.addEventListener("click", async () => { await A.api("/api/prop", { unlink: true }); showChallenge(); });
 }

@@ -47,9 +47,38 @@ PHASES = {"ftmo-2step": [10.0, 5.0], "ftmo-2step-p2": [5.0], "ftmo-1step": [10.0
           "fundednext-stellar-2": [8.0, 5.0], "fundednext-stellar-1": [10.0], "one-step-trailing": [10.0],
           "fundingpips-2step": [8.0, 5.0], "fundingpips-2step-3": [8.0, 5.0], "fundingpips-pro": [6.0, 6.0],
           "fundingpips-flex": [10.0, 8.0], "fundingpips-1step": [12.0], "fundingpips-1step-2": [12.0]}  # fmt: skip
+FIT = {  # one plain line on what sets each program apart, from its own numbers
+    "ftmo-2step": "Wide loss limits, but two targets and at least 4 trading days in each phase.",
+    "ftmo-1step": "One target. The day limit is tight, and the max loss line follows your best end-of-day balance.",
+    "fundednext-stellar-2": "A lower first target with wide limits, but at least 5 trading days in each phase.",
+    "fundednext-stellar-1": "One target and done in 2 days at the earliest, with only 6% to lose in total.",
+    "fundingpips-2step": "Wide limits and a lower first target, with 3 trading days in each phase.",
+    "fundingpips-2step-3": "The same targets with no minimum days, in return for a tighter day limit.",
+    "fundingpips-pro": "The lowest first target here, but the least room: 6% to lose in total.",
+    "fundingpips-flex": "More total room than most (12%), in return for higher targets.",
+    "fundingpips-1step": "One target, the highest here, with 12% of total room.",
+    "fundingpips-1step-2": "The same single target with the tightest day limit here.",
+    "one-step-trailing": "For firms whose max loss line climbs with your balance. Not one firm's own rules.",
+}
 DEMO = 0  # MetaTrader's ACCOUNT_TRADE_MODE_DEMO
 NEWS_MIN = 2  # minutes either side of a high-impact release, where a challenge forbids news trading
 RESET_TZ = "Europe/Prague"  # where FTMO, FundedNext and most firms reset the trading day
+
+
+def programs() -> list[dict]:
+    """Every challenge with its rules, grouped by firm on the page's cards. Phase 2 is part of its program, not a card."""
+    out = []
+    for key, r in CHALLENGES.items():
+        if key == "ftmo-2step-p2":
+            continue
+        name = r["name"].replace(" (phase 1)", "")
+        firm, program = name.split(" ", 1) if r["source"] else ("Other firms", name)
+        keep = ("daily_loss_pct", "max_loss_pct", "min_days", "trailing", "day_rule", "consistency", "inactivity_days",
+                "news", "weekend", "leverage", "tz", "source")  # fmt: skip
+        out.append({"key": key, "firm": firm, "program": program[0].upper() + program[1:], "phases": PHASES[key],
+                    "fit": FIT[key], "higher": r.get("day_from") == "higher", "read": r.get("read", "30 Dec 2026"),
+                    **{k: r[k] for k in keep}})  # fmt: skip
+    return out
 
 
 def terminal_dir() -> Path:

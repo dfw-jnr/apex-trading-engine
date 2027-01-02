@@ -131,21 +131,32 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     flyout.style.left = `${r.right - w.left + 6}px`;
     flyout.style.top = `${r.top - w.top}px`;
     flyout.classList.remove("hidden");
+    flyout.dataset.g = i;
   }
+  const flyoutOpen = (i) => !flyout.classList.contains("hidden") && +flyout.dataset.g === i;
+  // Tapping the tool that's already on turns it off: back to the normal cursor, like the big chart platforms.
+  const toggleTool = (id) => setTool(id === tool ? "cursor" : id);
   bar.addEventListener("click", (e) => {
     const more = e.target.closest("[data-more]");
-    if (more) { e.stopPropagation(); openFlyout(+more.dataset.more, more.parentElement); return; }
+    if (more) {
+      e.stopPropagation();
+      if (flyoutOpen(+more.dataset.more)) flyout.classList.add("hidden"); // its button again closes the menu
+      else openFlyout(+more.dataset.more, more.parentElement);
+      return;
+    }
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.act) return act(b.dataset.act);
-    setTool(b.dataset.tool);
+    if (pressed) { pressed = false; return; } // a long press opened the menu: that's not a tap on the tool
+    toggleTool(b.dataset.tool);
   });
   // A long press on a group also opens its fly-out (phones have no hover).
-  let pressTimer;
+  let pressTimer, pressed = false;
   bar.addEventListener("pointerdown", (e) => {
+    pressed = false;
     const g = e.target.closest("[data-group]");
     if (!g || GROUPS[+g.dataset.group].length < 2) return;
-    pressTimer = setTimeout(() => openFlyout(+g.dataset.group, g.parentElement), 450);
+    pressTimer = setTimeout(() => { pressed = true; openFlyout(+g.dataset.group, g.parentElement); }, 450);
   });
   bar.addEventListener("pointerup", () => clearTimeout(pressTimer));
   flyout.addEventListener("click", (e) => {
@@ -154,7 +165,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     groupPick[+b.dataset.group] = b.dataset.pick;
     opts.groupPick = groupPick; saveOpts();
     flyout.classList.add("hidden");
-    setTool(b.dataset.pick);
+    toggleTool(b.dataset.pick);
   });
   document.addEventListener("click", (e) => { if (!flyout.contains(e.target)) flyout.classList.add("hidden"); });
 

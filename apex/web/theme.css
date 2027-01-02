@@ -989,9 +989,14 @@ html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
 .porder i { font-style: normal; padding: 0 4px; color: var(--muted); cursor: pointer; }
 .porder i:hover { color: var(--text); }
 .row.pending { opacity: .85; }
+.oacct { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.oacct.hidden { display: none; }
+.oacct select { max-width: 190px; padding: 5px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; font-weight: 600; }
+.oacct.real select { border-color: var(--neg, #e5484d); color: var(--neg, #e5484d); }
+.porder.mt5 span { border-style: solid; }
 @media (max-width: 700px) { .otype button { padding: 5px 8px; } .oprice input { width: 96px; } }
 @media (min-width: 901px) {
-  .tradebar > .otype, .tradebar > .oprice { order: 0; margin-right: 14px; }
+  .tradebar > .otype, .tradebar > .oprice, .tradebar > .oacct { order: 0; margin-right: 14px; }
   .tradebar > .acct-mini { margin-right: 14px; min-width: 80px; }
   .tradebar:has(.oprice:not(.hidden)) > .sltp { display: none; }
 }
@@ -999,4 +1004,6 @@ html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
   .tradebar > .otype { grid-row: 3; grid-column: 1 / span 3; justify-self: start; }
   .tradebar > .oprice { grid-row: 3; grid-column: 4 / span 3; justify-self: end; }
   .tradebar > .oprice > span { display: none; }
+  .tradebar > .oacct { grid-row: 4; grid-column: 1 / -1; justify-self: start; }
+  .tradebar > .oacct select { max-width: none; }
 }

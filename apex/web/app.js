@@ -14,6 +14,7 @@ import { calm, flash, pulse, reveal, roll } from "/static/motion.js?v=20270102w"
 import { initLink } from "/static/link.js?v=20270102w";
 import { initPalette } from "/static/palette.js?v=20270102w";
 let orderDrag = null; // a pending order being dragged on the chart
+const mt5 = { login: "", label: "", real: false, orders: [], here: null, accounts: [] }; // the MetaTrader account the trade bar trades, if any
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -2056,6 +2057,13 @@ function drawBoxes() {
     const name = `${o.side} ${o.kind.toUpperCase()}`, shift = price - o.price;
     html.push(`<div class="porder ${o.dir > 0 ? "buy" : "sell"}" style="top:${y}px;width:${W}px"><span data-order="${o.id}" title="Drag to move the order">${name} ${lots(o.symbol, o.volume)} · ${f(price)} · SL ${f(o.stop + shift)} · TP ${f(o.target + shift)}<i data-cancel-order="${o.id}" title="Cancel the order">✕</i></span></div>`);
   }
+  // waiting orders on the MetaTrader account picked in the trade bar: the same line, id "m<ticket>"
+  for (const o of (mt5.login ? mt5.orders : []).filter((x) => x.symbol === mt5.here)) {
+    const id = "m" + o.ticket, price = orderDrag?.id === id && orderDrag.price != null ? orderDrag.price : o.price, y = yOf(price);
+    if (y == null) continue;
+    const shift = price - o.price, sl = o.sl ? f(o.sl + shift) : "-", tp = o.tp ? f(o.tp + shift) : "-";
+    html.push(`<div class="porder mt5 ${o.side === "BUY" ? "buy" : "sell"}" style="top:${y}px;width:${W}px"><span data-order="${id}" title="Drag to move the order on MetaTrader">${mt5.real ? "REAL " : ""}${o.side} ${o.kind.toUpperCase()} ${o.volume} lot · ${f(price)} · SL ${sl} · TP ${tp}<i data-cancel-order="${id}" title="Cancel the order on MetaTrader">✕</i></span></div>`);
+  }
   // price alerts on this market: a thin dashed line with a bell
   for (const x of account.alerts.filter((x) => x.symbol === state.symbol && !x.triggered)) {
     const y = yOf(chartAlerts.priceOf(x));
@@ -2098,7 +2106,7 @@ document.addEventListener("pointerup", () => { if (btDrag) document.documentElem
 orderDrag = null;
 boxLayer.addEventListener("pointerdown", (e) => {
   const x = e.target.closest("[data-cancel-order]");
-  if (x) { e.preventDefault(); e.stopPropagation(); account.cancelOrder(x.dataset.cancelOrder); return; }
+  if (x) { e.preventDefault(); e.stopPropagation(); cancelAny(x.dataset.cancelOrder); return; }
   const tag = e.target.closest("[data-order]");
   if (!tag || e.button) return;
   e.preventDefault(); e.stopPropagation();
@@ -2115,6 +2123,7 @@ document.addEventListener("pointerup", () => {
   if (!d) return;
   document.documentElement.classList.remove("drawing-drag");
   if (d.price == null) return;
+  if (d.id.startsWith("m")) { mt5Move(+d.id.slice(1), +d.price.toFixed(decimals(d.price))); return; }
   const o = account.pending.find((x) => x.id === d.id), now = account.price(o?.symbol);
   const p = +d.price.toFixed(decimals(d.price));
   const below = o && (o.dir > 0) === (o.kind === "limit");
@@ -2163,7 +2172,8 @@ function renderAccount() {
     return `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${marketName(t.symbol)}</b>${t.by === "bot" ? ` <small class="muted">bot</small>` : ""} ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${u >= 0 ? "pos" : "neg"}">${fmt(u, 2)}</span><button data-close="${t.id}">Close</button></div>`;
   }).join("") : `<p class="muted">No open positions.</p>`;
   if (account.pending.length) $("positions").insertAdjacentHTML("beforeend", account.pending.map((o) => `<div class="row pending"><b class="${o.dir > 0 ? "pos" : "neg"}">${o.side} ${o.kind.toUpperCase()}</b><span>${marketIcon(o.symbol)}<b>${marketName(o.symbol)}</b> ${lots(o.symbol, o.volume)} @ ${fmt(o.price, decimals(o.price))}${o.expires ? ` <small class="muted">today</small>` : ""}</span><span class="muted">pending</span><button data-cancel-order="${o.id}">Cancel</button></div>`).join(""));
-  const pend = state.symbol + JSON.stringify(account.pending.map((o) => [o.id, o.price]));
+  if (mt5.login && mt5.orders.length) $("positions").insertAdjacentHTML("beforeend", mt5.orders.map((o) => `<div class="row pending"><b class="${o.side === "BUY" ? "pos" : "neg"}">${o.side} ${o.kind.toUpperCase()}</b><span><b>${escapeHtml(o.symbol)}</b> ${o.volume} lot @ ${o.price}${o.day ? ` <small class="muted">today</small>` : ""}<br><small class="muted">MetaTrader ${escapeHtml(mt5.label)}</small></span><span class="muted">waiting</span><button data-cancel-order="m${o.ticket}">Cancel</button></div>`).join(""));
+  const pend = state.symbol + JSON.stringify(account.pending.map((o) => [o.id, o.price])) + JSON.stringify(mt5.orders.map((o) => [o.ticket, o.price]));
   if (pend !== renderAccount.pend) { renderAccount.pend = pend; drawBoxes(); }
   renderAlerts();
   announceAlerts();
@@ -2691,6 +2701,10 @@ async function tapTrade(side) {
   catch (e) { trading = false; toast(e.message); return; }
   $("buy").disabled = $("sell").disabled = true;
   const had = account.open.length;
+  if (mt5.login) {
+    try { await mt5Trade(side, orderKind); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
+    return;
+  }
   if (orderKind !== "market") {
     try { await account.placeOrder(side, orderKind); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
     return;
@@ -2710,6 +2724,80 @@ document.querySelector(".otype").addEventListener("click", (e) => {
   if (k !== "market" && !$("oprice").value) { const p = account.price(); if (p) $("oprice").value = p.toFixed(decimals(p)); }
   if (k !== "market") $("oprice").focus();
 });
+// ------------------------------------------------------------------ your own MetaTrader accounts from the trade bar
+// Picking one of them in the trade bar makes BUY / SELL (market, limit or stop) go to that account: MetaTrader
+// checks the order, you confirm the size and risk it shows, then it's sent. Its waiting orders are drawn on the chart.
+function cancelAny(id) { if (String(id).startsWith("m")) mt5Cancel(+String(id).slice(1)); else account.cancelOrder(id); }
+async function mt5Accounts() {
+  let got;
+  try { got = await api("/api/mt5/orders"); } catch { return; } // guests: their own page has theirs
+  mt5.accounts = got.accounts || [];
+  if (!mt5.accounts.length) return;
+  const sel = $("oacct");
+  sel.innerHTML = `<option value="">Practice</option>` + mt5.accounts.map((a) => `<option value="${escapeHtml(a.login)}">${a.prop ? "Challenge" : escapeHtml(a.broker || "MetaTrader")} ${escapeHtml(a.login)}${a.kind === "real" ? " · REAL" : a.kind ? ` · ${escapeHtml(a.kind)}` : ""}</option>`).join("");
+  document.querySelector(".oacct").classList.remove("hidden");
+  const keep = localStorage.getItem("apex-oacct") || "";
+  sel.value = mt5.accounts.some((a) => a.login === keep) ? keep : "";
+  pickMt5(sel.value);
+}
+function pickMt5(login) {
+  const a = mt5.accounts.find((x) => x.login === login);
+  Object.assign(mt5, { login: a ? login : "", label: a ? `${a.prop ? "Challenge" : a.broker || ""} ${a.login}`.trim() : "", real: a?.kind === "real", orders: [], here: null });
+  localStorage.setItem("apex-oacct", mt5.login);
+  document.querySelector(".oacct").classList.toggle("real", mt5.real);
+  renderAccount(); drawBoxes();
+  if (mt5.login) refreshMt5();
+}
+async function refreshMt5() {
+  if (!mt5.login) return;
+  const login = mt5.login;
+  try {
+    const got = await api(`/api/mt5/orders?login=${encodeURIComponent(login)}&symbol=${encodeURIComponent(state.symbol || "")}`);
+    if (mt5.login !== login) return;
+    mt5.orders = got.orders; mt5.here = got.here;
+  } catch (e) { if (mt5.login === login) { mt5.orders = []; mt5.here = null; } }
+  renderAccount(); drawBoxes();
+}
+async function mt5Trade(side, kind) {
+  if (watchOnly.has(state.symbol)) { toast(`${state.symbol} is for watching only. It can't be traded.`); return; }
+  if (state.replay) { toast("Replay trades the practice account. Pick Practice in the trade bar."); return; }
+  const at = kind === "market" ? null : parseFloat(String($("oprice").value).replace(/,/g, ""));
+  if (kind !== "market" && !(at > 0)) { toast("Type the price for the order first."); $("oprice").focus(); return; }
+  const p = await account.plan(side, at); // the stop and target, from this market's usual move
+  if (p.error) { toast(p.error); return; }
+  const d = decimals(p.price);
+  const body = { action: "place", login: mt5.login, symbol: state.symbol, side, kind, price: at, sl: +p.stop.toFixed(d), tp: +p.target.toFixed(d), risk_pct: p.riskPct, expiry: $("oexp").value };
+  const c = await api("/api/mt5/orders", body); // MetaTrader's check only: nothing is sent yet
+  const what = `${side}${kind === "market" ? "" : ` ${kind.toUpperCase()} at ${c.price}${body.expiry === "day" ? " (today only)" : ""}`} ${c.volume} lot ${c.symbol}
+Stop loss ${c.sl} · Take profit ${c.tp || "-"}
+Risk if the stop is hit: ${fmt(c.risk, 2)} ${c.currency} (${c.risk_pct}% of the balance)`;
+  if (!confirm(`${c.real ? "REAL MONEY on" : "Order on"} ${mt5.label}:
+
+${what}
+
+MetaTrader checked it. Send it?`)) return;
+  await api("/api/mt5/orders", { ...body, confirm: true });
+  toast(kind === "market" ? `${side} ${c.volume} lot ${c.symbol} sent to MetaTrader` : `${side} ${kind} placed on MetaTrader, waiting for ${c.price}`);
+  refreshMt5();
+}
+async function mt5Cancel(ticket) {
+  const o = mt5.orders.find((x) => x.ticket === ticket); if (!o) return;
+  if (!confirm(`Cancel the ${o.side.toLowerCase()} ${o.kind} ${o.volume} lot ${o.symbol} @ ${o.price} on ${mt5.label}?`)) return;
+  try { await api("/api/mt5/orders", { action: "cancel", login: mt5.login, ticket }); toast("Order cancelled on MetaTrader"); } catch (e) { toast(e.message); }
+  refreshMt5();
+}
+async function mt5Move(ticket, price) {
+  const o = mt5.orders.find((x) => x.ticket === ticket); if (!o) { drawBoxes(); return; }
+  const shift = price - o.price, sl = o.sl ? +(o.sl + shift).toFixed(decimals(price)) : 0, tp = o.tp ? +(o.tp + shift).toFixed(decimals(price)) : 0;
+  if (!confirm(`${mt5.real ? "REAL MONEY: move" : "Move"} the ${o.side.toLowerCase()} ${o.kind} on ${mt5.label} to ${price}?
+Stop loss ${sl || "-"} · Take profit ${tp || "-"}`)) { drawBoxes(); return; }
+  try { await api("/api/mt5/orders", { action: "modify", login: mt5.login, ticket, price, sl, tp }); toast(`Order moved to ${price} on MetaTrader`); } catch (e) { toast(e.message); }
+  refreshMt5();
+}
+$("oacct").addEventListener("change", (e) => pickMt5(e.target.value));
+$("symbol").addEventListener("change", () => { if (mt5.login) { mt5.here = null; setTimeout(refreshMt5, 300); } });
+setInterval(() => { if (mt5.login && !document.hidden) refreshMt5(); }, 10_000);
+setTimeout(mt5Accounts, 1500);
 $("buy").addEventListener("click", () => tapTrade("BUY"));
 $("sell").addEventListener("click", () => tapTrade("SELL"));
 $("risk-up").addEventListener("click", () => ($("risk").value = Math.min(2, +$("risk").value + 0.1).toFixed(1)));
@@ -2718,7 +2806,7 @@ document.querySelector(".risk-chips")?.addEventListener("click", (e) => {
   if (v) { $("risk").value = v; document.querySelectorAll(".risk-chips button").forEach((b) => b.classList.toggle("on", b.dataset.risk === v)); }
 });
 $("risk-down").addEventListener("click", () => ($("risk").value = Math.max(0.1, +$("risk").value - 0.1).toFixed(1)));
-$("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); if (e.target.dataset.cancelOrder) account.cancelOrder(e.target.dataset.cancelOrder); });
+$("positions").addEventListener("click", (e) => { const id = e.target.dataset.close; if (id) account.close(id); if (e.target.dataset.cancelOrder) cancelAny(e.target.dataset.cancelOrder); });
 $("acct-reset").addEventListener("click", () => {
   if (state.replay || confirm("Reset your practice account to 10,000? Its open trades and history are cleared.")) account.reset();
 });

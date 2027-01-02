@@ -889,6 +889,36 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     app.config["LIVE"] = live
 
+    # Orders you place by hand on your own MetaTrader accounts (apex.owner_orders).
+    from apex.owner_orders import OrderError, OwnerOrders
+
+    owner_orders = OwnerOrders(live)
+
+    @app.route("/api/mt5/orders", methods=["GET", "POST"])
+    def mt5_orders():
+        if no := _owner_only():
+            return no
+        try:
+            if request.method == "GET":
+                if not request.args.get("login"):
+                    return {"accounts": owner_orders.accounts()}
+                return owner_orders.orders(request.args.get("login"), request.args.get("symbol") or "")
+            b = request.get_json(silent=True) or {}
+            act = b.get("action")
+            if act == "place":
+                return owner_orders.place(b.get("login"), str(b.get("symbol") or ""), b.get("side", ""), b.get("kind"),
+                                          b.get("price"), b.get("sl"), b.get("tp"), b.get("risk_pct"),
+                                          b.get("expiry") or "gtc", bool(b.get("confirm")))  # fmt: skip
+            if act == "modify":
+                return owner_orders.modify(
+                    b.get("login"), b.get("ticket"), b.get("price"), b.get("sl"), b.get("tp")
+                )
+            if act == "cancel":
+                return owner_orders.cancel(b.get("login"), b.get("ticket"))
+            return {"error": "Unknown action."}, 400
+        except OrderError as e:
+            return {"error": str(e)}, 400
+
     def _owner_only():
         return None if _is_owner() else ({"error": "Only the owner can use the broker account."}, 403)
 

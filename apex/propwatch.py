@@ -532,6 +532,10 @@ class PropWatch:
             if held is None:  # an error, not "no trades": how much is at risk isn't known
                 return False, 0.0, "its open trades can't be read right now"
             at_risk = open_risk(mt5, held)
+            with contextlib.suppress(Exception):  # waiting orders count as if they filled and hit their stops
+                from apex.owner_orders import pending_risk
+
+                at_risk += pending_risk(mt5, mt5.orders_get() if hasattr(mt5, "orders_get") else ())
             room = min(st["daily"]["limit"] * safe / 100 - st["daily"]["used"],
                        st["max"]["limit"] * safe / 100 - st["max"]["used"]) - at_risk  # fmt: skip
             if room <= 0:

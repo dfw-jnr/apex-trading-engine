@@ -81,7 +81,8 @@ export function initPalette({ select, marketIcon, escapeHtml }) {
   box.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") return; // closes it again, below
     e.stopPropagation(); // the chart's own keys (Delete, arrows, B and S in a replay) stay out of it
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : found.length - 1)) % (found.length || 1); mark(); }
+    if (e.key === "Escape") { e.preventDefault(); box.close(); } // a search box would only empty itself first
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : found.length - 1)) % (found.length || 1); mark(); }
     else if (e.key === "Enter") { e.preventDefault(); run(at); }
   });
   addEventListener("keydown", (e) => {

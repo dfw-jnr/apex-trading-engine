@@ -2645,7 +2645,7 @@ function openPanel(name) {
     // before that, they load now.
     if (name === "maps" && mapState.loaded !== state.symbol) loadMaps();
     if (name === "desk") runDesk();
-    if (name === "account") { renderAccount(); import("/static/guestbroker.js?v=20261231za").then((m) => m.show(window.apex)).catch((e) => console.error("guestbroker.js", e)); }
+    if (name === "account") { renderAccount(); import("/static/guestbroker.js?v=20270103ln").then((m) => m.show(window.apex)).catch((e) => console.error("guestbroker.js", e)); }
   });
 }
 

@@ -84,11 +84,17 @@ async function guestView(el, A) {
       <form class="gb-order">
         <label>Market <input name="symbol" value="${esc(sym)}" required></label>
         <div class="seg gb-side"><button type="button" data-side="BUY" class="on">Buy</button><button type="button" data-side="SELL">Sell</button></div>
+        <div class="seg gb-otype"><button type="button" data-kind="market" class="on">Market</button><button type="button" data-kind="limit">Limit</button><button type="button" data-kind="stop">Stop</button></div>
+        <label class="gb-at hidden">Order price <input name="price" type="number" step="any" placeholder="limit: better price · stop: breakout"></label>
+        <label class="gb-at hidden">Waits <select name="expiry"><option value="gtc">Until cancelled</option><option value="day">Today only</option></select></label>
         <label>Lots <input name="volume" type="number" step="0.01" min="0.01" value="0.01" required></label>
         <label>Stop loss <input name="sl" type="number" step="any" required placeholder="required"></label>
         <label>Take profit <input name="tp" type="number" step="any" placeholder="optional"></label>
         <button class="primary" type="submit">${real ? "Place REAL order…" : "Place order…"}</button>
       </form>
+      ${s.orders?.length ? `<h4>Waiting orders</h4><div class="table gb-orders">${s.orders.map((o) => `<div class="row">
+        <b class="${o.kind.startsWith("Buy") ? "pos" : "neg"}">${esc(o.kind)}</b><span><b>${esc(o.symbol)}</b> ${o.volume} @ ${o.price}${o.day ? ' <small class="muted">today</small>' : ""}<br><small class="muted">SL ${o.sl || "-"} · TP ${o.tp || "-"}</small></span>
+        <button data-move="${o.ticket}" data-price="${o.price}" data-sl="${o.sl}" data-tp="${o.tp}">Move</button><button data-cancel="${o.ticket}">Cancel</button></div>`).join("")}</div>` : ""}
       <h4>Open trades</h4>
       <div class="table gb-pos">${s.positions == null ? '<p class="muted">Press Refresh to start your MetaTrader and see your trades.</p>' : s.positions.map((p) => `<div class="row">
         <b class="${p.side === "BUY" ? "pos" : "neg"}">${p.side}</b><span><b>${esc(p.symbol)}</b> ${p.volume} @ ${p.open}${p.bot ? ' <small class="muted">bot</small>' : ""}<br><small class="muted">SL ${p.sl || "-"} · TP ${p.tp || "-"}</small></span>
@@ -105,7 +111,22 @@ async function guestView(el, A) {
       </div>
       <details class="gb-log"><summary>What happened on my account</summary>${s.log.map((l) => `<div><small class="muted">${new Date(l.at * 1000).toLocaleString()}</small> ${esc(l.msg)}</div>`).join("") || '<p class="muted">Nothing yet.</p>'}</details>
     </div>`;
-    let side = "BUY";
+    let side = "BUY", kind = "market";
+    el.querySelector(".gb-otype").onclick = (e) => {
+      const b = e.target.closest("[data-kind]"); if (!b) return;
+      kind = b.dataset.kind; el.querySelectorAll(".gb-otype button").forEach((x) => x.classList.toggle("on", x === b));
+      el.querySelectorAll(".gb-at").forEach((x) => x.classList.toggle("hidden", kind === "market"));
+    };
+    el.querySelector(".gb-orders")?.addEventListener("click", async (e) => {
+      const c = e.target.closest("[data-cancel]")?.dataset.cancel;
+      if (c) { if (confirm("Cancel this waiting order?") && (await post({ action: "cancel", ticket: c }, e.target))) A.toast("Order cancelled"); return; }
+      const mv = e.target.closest("[data-move]"); if (!mv) return;
+      const was = +mv.dataset.price, to = parseFloat(prompt(`New price for the order (now ${was}). The stop loss and take profit move with it.`, was) || "");
+      if (!(to > 0) || to === was) return;
+      const shift = to - was, sl = +mv.dataset.sl ? +mv.dataset.sl + shift : 0, tp = +mv.dataset.tp ? +mv.dataset.tp + shift : 0;
+      if (!confirm(`${real ? "REAL MONEY: " : ""}Move the order to ${to}, stop loss ${sl || "-"}, take profit ${tp || "-"}?`)) return;
+      if (await post({ action: "modify", ticket: mv.dataset.move, price: to, sl, tp }, e.target)) A.toast("Order moved");
+    });
     el.querySelector(".gb-side").onclick = (e) => {
       const b = e.target.closest("[data-side]"); if (!b) return;
       side = b.dataset.side; el.querySelectorAll(".gb-side button").forEach((x) => x.classList.toggle("on", x === b));
@@ -113,9 +134,10 @@ async function guestView(el, A) {
     el.querySelector(".gb-order").onsubmit = async (e) => {
       e.preventDefault();
       const f = new FormData(e.target), btn = e.target.querySelector("[type=submit]");
-      const what = `${side} ${f.get("volume")} lots ${f.get("symbol")}, stop loss ${f.get("sl")}${f.get("tp") ? `, take profit ${f.get("tp")}` : ""}`;
+      const at = kind === "market" ? "" : ` ${kind.toUpperCase()} at ${f.get("price")}${f.get("expiry") === "day" ? " (today only)" : ""}`;
+      const what = `${side}${at} ${f.get("volume")} lots ${f.get("symbol")}, stop loss ${f.get("sl")}${f.get("tp") ? `, take profit ${f.get("tp")}` : ""}`;
       if (!confirm(`${real ? "REAL MONEY order on your own account:\n\n" : "Order on your demo account:\n\n"}${what}\n\nSend it?`)) return;
-      if (await post({ action: "order", symbol: f.get("symbol"), side, volume: f.get("volume"), sl: f.get("sl"), tp: f.get("tp"), confirm: true }, btn)) A.toast("Order placed");
+      if (await post({ action: "order", symbol: f.get("symbol"), side, volume: f.get("volume"), sl: f.get("sl"), tp: f.get("tp"), confirm: true, kind, price: f.get("price"), expiry: f.get("expiry") }, btn)) A.toast(kind === "market" ? "Order placed" : "Order placed, waiting for its price");
     };
     el.querySelector(".gb-pos").onclick = async (e) => {
       const t = e.target.closest("[data-close]")?.dataset.close; if (!t) return;

@@ -857,7 +857,14 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
                 return guest_brokers.unlink(gid)
             if act == "order":
                 return guest_brokers.order(gid, body.get("symbol", ""), body.get("side", ""), body.get("volume"),
-                                           body.get("sl"), body.get("tp"), bool(body.get("confirm")))  # fmt: skip
+                                           body.get("sl"), body.get("tp"), bool(body.get("confirm")),
+                                           body.get("kind") or "market", body.get("price"), body.get("expiry") or "gtc")  # fmt: skip
+            if act == "cancel":
+                return guest_brokers.cancel(gid, int(body.get("ticket") or 0))
+            if act == "modify":
+                return guest_brokers.modify(
+                    gid, int(body.get("ticket") or 0), body.get("price"), body.get("sl"), body.get("tp")
+                )
             if act == "close":
                 return guest_brokers.close(gid, int(body.get("ticket") or 0))
             if act == "bot":

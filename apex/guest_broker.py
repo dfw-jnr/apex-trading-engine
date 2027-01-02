@@ -250,13 +250,21 @@ class GuestBrokers:
                 m = self._term(gid, d)
                 info = m.account_info()
                 pos = [p for p in (m.positions_get() or [])]
+                waiting = [
+                    o
+                    for o in ((m.orders_get() if hasattr(m, "orders_get") else None) or [])
+                    if int(o.type) in self.NAMES
+                ]
             seen = {"balance": float(info.balance), "equity": float(info.equity), "currency": info.currency}
             d["seen"] = seen
             return {**base, "account": seen,
                     "positions": [{"ticket": int(p.ticket), "symbol": p.symbol, "side": "BUY" if int(p.type) == 0 else "SELL",
                                    "volume": float(p.volume), "open": float(p.price_open), "now": float(p.price_current),
                                    "sl": float(p.sl or 0), "tp": float(p.tp or 0), "profit": float(p.profit),
-                                   "bot": int(getattr(p, "magic", 0)) == MAGIC} for p in pos]}  # fmt: skip
+                                   "bot": int(getattr(p, "magic", 0)) == MAGIC} for p in pos],
+                    "orders": [{"ticket": int(o.ticket), "symbol": o.symbol, "kind": self.NAMES[int(o.type)],
+                                "volume": float(o.volume_current), "price": float(o.price_open), "sl": float(o.sl or 0),
+                                "tp": float(o.tp or 0), "day": int(o.type_time) == int(getattr(m, "ORDER_TIME_DAY", 1))} for o in waiting]}  # fmt: skip
         except Exception as e:  # noqa: BLE001
             return {**base, "account": d.get("seen"), "positions": None, "error": str(e)}
 
@@ -338,7 +346,7 @@ class GuestBrokers:
             raise GuestError("Real-money trading is switched off by the owner.")
 
     def order(self, gid: str, symbol: str, side: str, volume: float, sl: float, tp: float | None = None,
-              confirm: bool = False) -> dict:  # fmt: skip
+              confirm: bool = False, kind: str = "market", price: float | None = None, expiry: str = "gtc") -> dict:  # fmt: skip
         from apex.providers import practice_only, watch_only
 
         self._may_trade(self._load(gid))
@@ -359,14 +367,63 @@ class GuestBrokers:
             raise GuestError("Lots, stop loss and take profit must be numbers.")
         if volume <= 0 or sl <= 0:
             raise GuestError("Every order needs a size and a stop loss.")
+        kind = str(kind or "market").lower()
+        if kind not in ("market", "limit", "stop"):
+            raise GuestError("Choose Market, Limit or Stop.")
+        if kind != "market":
+            try:
+                price = float(price or 0)
+            except (TypeError, ValueError) as e:
+                raise GuestError("The order price must be a number.") from e
+            if not math.isfinite(price) or price <= 0:
+                raise GuestError("A limit or stop order needs its price.")
         with self._lock(gid):
             d = self._load(gid)
             self._may_trade(d)  # again: it may have been stopped while another order was being sent
             m = self._term(gid, d)
-            r, msg = self._send(m, symbol, side == "BUY", volume, sl, tp, HAND, "APEX guest")
+            if kind == "market":
+                r, msg = self._send(m, symbol, side == "BUY", volume, sl, tp, HAND, "APEX guest")
+            else:
+                r, msg = self._send_pending(
+                    m, symbol, side == "BUY", kind, float(price), volume, sl, tp, expiry
+                )
             self._log(gid, d, msg)
             self._save(gid, d)
         if r is None:
+            raise GuestError(msg)
+        return self.status(gid)
+
+    def cancel(self, gid: str, ticket: int) -> dict:
+        """Delete a pending order. Allowed with the kill switch on too: it only lowers risk."""
+        if not self._load(gid).get("login"):
+            raise GuestError("Link your MetaTrader account first.")
+        with self._lock(gid):
+            d = self._load(gid)
+            m = self._term(gid, d)
+            ok, msg = self._cancel(m, int(ticket))
+            self._log(gid, d, msg)
+            self._save(gid, d)
+        if not ok:
+            raise GuestError(msg)
+        return self.status(gid)
+
+    def modify(self, gid: str, ticket: int, price: float, sl: float, tp: float | None = None) -> dict:
+        """Move a pending order: its price, stop loss and take profit."""
+        self._may_trade(self._load(gid))
+        try:
+            price, sl, tp = float(price), float(sl or 0), float(tp or 0)
+        except (TypeError, ValueError) as e:
+            raise GuestError("Price, stop loss and take profit must be numbers.") from e
+        if not all(math.isfinite(x) for x in (price, sl, tp)) or price <= 0 or sl <= 0 or tp < 0:
+            raise GuestError("Every order needs a price and a stop loss.")
+        with self._lock(gid):
+            d = self._load(gid)
+            self._may_trade(d)
+            m = self._term(gid, d)
+            ok, msg = self._modify(m, int(ticket), price, sl, tp)
+            self._log(gid, d, msg)
+            self._save(gid, d)
+        if not ok:
             raise GuestError(msg)
         return self.status(gid)
 
@@ -474,6 +531,121 @@ class GuestBrokers:
         side = "BUY" if buy else "SELL"
         return r, f"{side} {req['volume']:g} {req['symbol']} @ {float(r.price):g}, stop {req['sl']:g}" + (
             f", target {req['tp']:g}." if req["tp"] else "."
+        )
+
+    # Pending orders: buy/sell limit (waits for a better price) and buy/sell stop (waits for a breakout).
+    PENDING = {("limit", True): "ORDER_TYPE_BUY_LIMIT", ("limit", False): "ORDER_TYPE_SELL_LIMIT",
+               ("stop", True): "ORDER_TYPE_BUY_STOP", ("stop", False): "ORDER_TYPE_SELL_STOP"}  # fmt: skip
+    NAMES = {2: "Buy limit", 3: "Sell limit", 4: "Buy stop", 5: "Sell stop"}
+
+    def pending_request(self, m: Any, symbol: str, buy: bool, kind: str, price: float, volume: float, sl: float,
+                        tp: float, expiry: str, magic: int, comment: str) -> dict:  # fmt: skip
+        """A pending order for MetaTrader (checked, never sent here), with the size snapped to the broker's steps."""
+        sym = self._symbol(m, symbol)
+        si, tick = m.symbol_info(sym), m.symbol_info_tick(sym)
+        if si is None or tick is None or not tick.bid or not tick.ask:
+            raise GuestError(f"No price for {sym} from the broker right now.")
+        now = float(tick.ask if buy else tick.bid)
+        below = buy == (kind == "limit")  # a buy limit and a sell stop wait for the price to come down
+        name = f"{'buy' if buy else 'sell'} {kind}"
+        if (below and price >= now) or (not below and price <= now):
+            raise GuestError(
+                f"A {name} goes {'below' if below else 'above'} the {'ask' if buy else 'bid'} ({now:g})."
+            )
+        gap = float(getattr(si, "trade_stops_level", 0) or 0) * float(getattr(si, "point", 0) or 0)
+        if gap and abs(price - now) < gap:
+            raise GuestError(f"The broker wants the order at least {gap:g} away from the price.")
+        if (buy and sl >= price) or (not buy and sl <= price):
+            raise GuestError("The stop loss must be below the order price for a buy and above it for a sell.")
+        if tp and ((buy and tp <= price) or (not buy and tp >= price)):
+            raise GuestError(
+                "The take profit must be above the order price for a buy and below it for a sell."
+            )
+        step = float(si.volume_step or 0.01)
+        lots = round(int(volume / step + 1e-9) * step, 8)
+        if lots < float(si.volume_min) or lots > float(si.volume_max):
+            raise GuestError(f"The size must be between {si.volume_min} and {si.volume_max} lots.")
+        return {"action": m.TRADE_ACTION_PENDING, "symbol": sym, "volume": lots, "type": getattr(m, self.PENDING[(kind, buy)]),
+                "price": round(price, si.digits), "sl": round(sl, si.digits), "tp": round(tp, si.digits) if tp else 0.0,
+                "deviation": 30, "magic": magic, "comment": comment,
+                "type_time": m.ORDER_TIME_DAY if expiry == "day" else m.ORDER_TIME_GTC,
+                "type_filling": m.ORDER_FILLING_RETURN}  # fmt: skip
+
+    def _send_pending(self, m: Any, symbol: str, buy: bool, kind: str, price: float, volume: float, sl: float,
+                      tp: float, expiry: str) -> tuple[Any, str]:  # fmt: skip
+        try:
+            req = self.pending_request(
+                m, symbol, buy, kind, price, volume, sl, tp, expiry, HAND, "APEX guest"
+            )
+        except GuestError as e:
+            return None, str(e)
+        chk = m.order_check(req)
+        if chk is None or int(getattr(chk, "retcode", -1)) != 0:
+            return None, f"MetaTrader refused the order: {getattr(chk, 'comment', '') or m.last_error()}"
+        r = m.order_send(req)
+        if r is None or int(r.retcode) != DONE:
+            return (
+                None,
+                f"The broker rejected the order ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})",
+            )
+        name = f"{'Buy' if buy else 'Sell'} {kind}"
+        return (
+            r,
+            f"{name} {req['volume']:g} {req['symbol']} @ {req['price']:g} placed, stop {req['sl']:g}"
+            + (f", target {req['tp']:g}." if req["tp"] else "."),
+        )
+
+    def _cancel(self, m: Any, ticket: int) -> tuple[bool, str]:
+        orders = m.orders_get(ticket=ticket)
+        if orders is None:
+            return False, "MetaTrader can't show your orders right now."
+        if not orders:
+            return False, "That order isn't waiting any more (filled or cancelled)."
+        o = orders[0]
+        req = {"action": m.TRADE_ACTION_REMOVE, "order": int(o.ticket)}
+        r = m.order_send(req)
+        if r is None or int(r.retcode) != DONE:
+            left = m.orders_get(ticket=ticket)
+            if left is not None and not left:  # no answer, but it's gone: it was cancelled
+                return True, f"Cancelled {o.symbol} order #{o.ticket}."
+            return (
+                False,
+                f"The broker didn't cancel it ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})",
+            )
+        return True, f"Cancelled {self.NAMES.get(int(o.type), 'order')} {o.symbol} #{o.ticket}."
+
+    def _modify(self, m: Any, ticket: int, price: float, sl: float, tp: float) -> tuple[bool, str]:
+        orders = m.orders_get(ticket=ticket)
+        if orders is None:
+            return False, "MetaTrader can't show your orders right now."
+        if not orders:
+            return False, "That order isn't waiting any more (filled or cancelled)."
+        o = orders[0]
+        kind, buy = {2: ("limit", True), 3: ("limit", False), 4: ("stop", True), 5: ("stop", False)}.get(
+            int(o.type), (None, None)
+        )
+        if kind is None:
+            return False, "Only limit and stop orders can be moved here."
+        try:  # the same checks as a new order, at the new price
+            req = self.pending_request(
+                m, o.symbol, buy, kind, price, float(o.volume_current), sl, tp, "gtc", HAND, ""
+            )
+        except GuestError as e:
+            return False, str(e)
+        mod = {"action": m.TRADE_ACTION_MODIFY, "order": int(o.ticket), "symbol": o.symbol, "price": req["price"],
+               "sl": req["sl"], "tp": req["tp"], "type_time": int(o.type_time), "expiration": int(getattr(o, "time_expiration", 0) or 0)}  # fmt: skip
+        r = m.order_send(mod)
+        if r is None or int(r.retcode) != DONE:
+            now = m.orders_get(ticket=ticket)
+            if now and abs(float(now[0].price_open) - req["price"]) < 1e-9:  # no answer, but it moved
+                return True, f"Moved {o.symbol} order #{o.ticket} to {req['price']:g}."
+            return (
+                False,
+                f"The broker didn't move it ({getattr(r, 'retcode', None)} {getattr(r, 'comment', '')})",
+            )
+        return (
+            True,
+            f"Moved {self.NAMES.get(int(o.type), 'order')} {o.symbol} #{o.ticket} to {req['price']:g}, stop {req['sl']:g}.",
         )
 
     def _close(self, m: Any, ticket: int) -> tuple[bool, str]:

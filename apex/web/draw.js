@@ -561,8 +561,11 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   // A small tag with one or two lines of text, kept inside the chart.
   const pen = document.createElement("canvas").getContext("2d");
   let pillFont = null; // read once per drawing pass: getComputedStyle on every tag made each pass slow
+  // The chart's font, read once: reading styles in the middle of drawing makes the browser redo its styles.
+  let fam = null;
+  const family = () => (fam ??= getComputedStyle(chartEl).fontFamily);
   const pill = (x, y, lines, cls, parent, W, H, color, ink) => {
-    pen.font = pillFont ??= `600 11px ${getComputedStyle(chartEl).fontFamily}`;
+    pen.font = pillFont ??= `600 11px ${family()}`;
     const w = Math.max(...lines.map((t) => pen.measureText(t).width)) + 16, h = 6 + 14 * lines.length;
     x = Math.max(w / 2 + 4, Math.min(W - w / 2 - 4, x)); y = Math.max(h / 2 + 2, Math.min(H - h / 2 - 2, y));
     const p = el("g", { class: `pill ${cls}` }, parent);
@@ -722,7 +725,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
         el("line", { x1, y1, x2, y2, class: "hit" }, g);
         el("line", { x1, y1, x2, y2, class: "stroke fibline", style: `stroke:${d.one || s.trendC || INK};${look(s.trendDash, s.trendW)}` }, g);
       }
-      pen.font = `500 ${s.size}px ${getComputedStyle(chartEl).fontFamily}`;
+      pen.font = `500 ${s.size}px ${family()}`;
       for (const { f, price, color, y } of levels) {
         el("line", { x1: X1, y1: y, x2: X2, y2: y, class: "hit" }, g);
         el("line", { x1: X1, y1: y, x2: X2, y2: y, class: "stroke fibline", style: `stroke:${color};${look(d.dash === true ? "dash" : d.dash, d.w || 2)}` }, g);

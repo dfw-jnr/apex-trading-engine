@@ -1,5 +1,5 @@
 import { onSynced } from "/static/sync.js?v=20261231ze";
-import { initDrawing } from "/static/draw.js?v=20270103t";
+import { initDrawing } from "/static/draw.js?v=20270103v";
 import { initAlerts } from "/static/alerts.js?v=20270103u";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
@@ -951,7 +951,7 @@ function refreshAll() {
   if (inView("watch-list")) loadWatch();
 }
 // Back in the app after looking away: the price now, not at the next turn of the clock.
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { state.pollNow?.(); if (state.symbol && inView("home")) loadHomeWatch(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { state.pollNow?.(); loadBot(); if (state.symbol && inView("home")) loadHomeWatch(); } });
 
 const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5", deriv: "Deriv" };
 
@@ -2835,14 +2835,14 @@ $("map-now").addEventListener("click", async () => {
   // worked out (which can take a while), so the Bot button never shows OFF while the bot is on.
   serverBot.symbols = symbols;
   loadBot();
-  setInterval(loadBot, 20_000);
+  setInterval(() => { if (!document.hidden) loadBot(); }, 20_000); // nothing to show while APEX is out of sight
   panes.start(first, state.displayMin);
   await loadSymbol(first);
   if (location.search) { openLink(location.href); history.replaceState(null, "", "/"); }
   watchOtherMarkets();
   setInterval(watchOtherMarkets, 30_000);
   loadHomeWatch(); // so Home opens with its boxes already there
-  setInterval(loadMaps, 60_000);
+  setInterval(() => { if (!document.hidden) loadMaps(); }, 60_000);
   loadActive();
   setInterval(() => { if (!document.hidden) loadActive(); }, 30_000);
 })();

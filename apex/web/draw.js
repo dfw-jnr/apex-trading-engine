@@ -154,7 +154,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   function openFlyout(i, anchor) {
     const r = anchor.getBoundingClientRect(), w = wrap.getBoundingClientRect();
     flyout.classList.toggle("emojis", GROUPS[i].includes("emoji"));
-    if (GROUPS[i].includes("emoji")) { openEmojis(i); flyout.style.left = `${r.right - w.left + 6}px`; flyout.style.top = `${Math.max(4, Math.min(r.top - w.top, w.height - 440))}px`; flyout.classList.remove("hidden"); flyout.dataset.g = i; return; }
+    if (GROUPS[i].includes("emoji")) { openEmojis(i); flyout.style.left = `${r.right - w.left + 6}px`; flyout.style.top = `${Math.max(4, Math.min(r.top - w.top, w.height - 580))}px`; flyout.classList.remove("hidden"); flyout.dataset.g = i; return; }
     flyout.innerHTML = GROUPS[i].map((id) => id.startsWith("#") ? `<small>${id.slice(1)}</small>` : `<button data-pick="${id}" data-group="${i}" class="${id === tool ? "on" : ""}"><svg viewBox="0 0 20 20">${I[id]}</svg><span>${NAMES[id]}</span>${id === "cursor" || id === "alert" ? "" : `<i class="star${(opts.favs || []).includes(id) ? " on" : ""}" data-star="${id}" title="Show on the bar" aria-label="Favourite">★</i>`}</button>`).join("");
     flyout.style.left = `${r.right - w.left + 6}px`;
     flyout.style.top = `${r.top - w.top}px`;
@@ -182,13 +182,31 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   });
 
   // ---------------------------------------------------------------- the emoji picker: every emoji, by kind, with a search
-  const EMO_TABS = [["recent", "🕘", "Recently used"], ["people", "😀", "Smileys & people"], ["nature", "🐻", "Animals & nature"], ["food", "🍔", "Food & drink"], ["activity", "⚽", "Activities"], ["travel", "✈️", "Travel & places"], ["objects", "💡", "Objects"], ["symbols", "❤️", "Symbols"], ["flags", "🏳️", "Flags"]];
+  // the tabs: line icons like the big chart platforms' picker, in the order of the list
+  const EMO_TABS = [
+    ["recent", '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>', "Recently used"],
+    ["people", '<circle cx="10" cy="10" r="7"/><path d="M7 12c1.6 1.7 4.4 1.7 6 0"/><circle cx="7.6" cy="8" r=".7" fill="currentColor"/><circle cx="12.4" cy="8" r=".7" fill="currentColor"/>', "Smiles & people"],
+    ["nature", '<path d="M6 17c0-3 1-5 3-6l-3-3 2-4 2 3 3-3 1 4c2 1 3 3 2 6-1 2-3 3-5 3H6z"/><circle cx="12" cy="10" r=".6" fill="currentColor"/>', "Animals & nature"],
+    ["food", '<path d="M3 11h14M4 11a6 6 0 0 1 12 0M4 14h12l-1 3H5zM13 3l-1 4"/>', "Food & drink"],
+    ["activity", '<circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c-3 3-3 11 0 14M10 3c3 3 3 11 0 14"/>', "Activities"],
+    ["travel", '<path d="M11 14l-3 3-1-4-4-1 3-3c1-3 5-6 10-6 0 5-3 9-6 10zM13 7.5a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0"/>', "Travel & places"],
+    ["objects", '<path d="M7.5 14h5M8 17h4M10 3a5 5 0 0 0-3 9v2h6v-2a5 5 0 0 0-3-9z"/>', "Objects"],
+    ["symbols", '<path d="M10 17S3 12.5 3 7.5A3.5 3.5 0 0 1 10 6a3.5 3.5 0 0 1 7 1.5C17 12.5 10 17 10 17z"/>', "Symbols"],
+    ["flags", '<path d="M5 18V3M5 4h10l-2 3.5L15 11H5"/>', "Flags"],
+  ];
   let emojiList = null; // loaded the first time the picker opens: [[kind, [[emoji, name], …]], …]
   async function openEmojis(i) {
-    flyout.innerHTML = `<div class="emo-head"><input type="search" placeholder="Search emoji" aria-label="Search emoji" data-emo-find></div><div class="emo-tabs">${EMO_TABS.map(([k, e, name]) => `<button data-emo-tab="${k}" title="${name}" aria-label="${name}" class="emoji">${e}</button>`).join("")}</div><div class="emo-grid" data-emo-grid><p class="emo-wait">Loading…</p></div>`;
+    flyout.innerHTML = `<div class="emo-tabs">${EMO_TABS.map(([k, svg, name], n) => `<button data-emo-tab="${k}" title="${name}" aria-label="${name}" class="${n ? "" : "on"}"><svg viewBox="0 0 20 20">${svg}</svg></button>`).join("")}</div><div class="emo-head"><input type="search" placeholder="Search" aria-label="Search emoji" data-emo-find></div><div class="emo-grid" data-emo-grid><p class="emo-wait">Loading…</p></div>`;
     flyout.dataset.g = i;
     if (!emojiList) { try { emojiList = await (await fetch("/static/emoji.json?v=20270103w")).json(); } catch { flyout.querySelector("[data-emo-grid]").innerHTML = `<p class="emo-wait">Couldn't load the emoji. Try again.</p>`; return; } }
     paintEmojis("");
+    // the tab of the section at the top stays lit as the grid scrolls
+    const grid = flyout.querySelector("[data-emo-grid]");
+    grid?.addEventListener("scroll", () => {
+      let at = null;
+      for (const sec of grid.querySelectorAll("[data-emo-sec]")) { if (sec.offsetTop - grid.offsetTop <= grid.scrollTop + 8) at = sec.dataset.emoSec; else break; }
+      flyout.querySelectorAll("[data-emo-tab]").forEach((b) => b.classList.toggle("on", b.dataset.emoTab === (at || "recent")));
+    }, { passive: true });
     if (matchMedia("(pointer: fine)").matches) flyout.querySelector("[data-emo-find]")?.focus();
   }
   function paintEmojis(q) {
@@ -202,7 +220,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       return;
     }
     const recent = (opts.recentEmoji || []).map((e) => [e, names.get(e) || ""]);
-    grid.innerHTML = [["recent", recent], ...emojiList].filter(([, l]) => l.length).map(([k, l]) => `<small data-emo-sec="${k}">${EMO_TABS.find((t) => t[0] === k)?.[2] || k}</small><div class="emo-cells">${l.map(cell).join("")}</div>`).join("");
+    grid.innerHTML = [["recent", recent], ...emojiList].filter(([, l]) => l.length).map(([k, l]) => `<small data-emo-sec="${k}">${(EMO_TABS.find((t) => t[0] === k)?.[2] || k).toUpperCase()}</small><div class="emo-cells">${l.map(cell).join("")}</div>`).join("");
   }
   flyout.addEventListener("input", (e) => { if (e.target.matches("[data-emo-find]")) paintEmojis(e.target.value.trim()); });
   flyout.addEventListener("click", (e) => {

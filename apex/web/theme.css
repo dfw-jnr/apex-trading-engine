@@ -955,17 +955,21 @@ html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
 .palert span, .palert i, .palert::before, .palert.held, .bt-handle, .price-plus { cursor: pointer !important; }
 
 /* The emoji picker: a search box, a tab per kind, and a grid that scrolls. */
-.draw-flyout.emojis { width: min(340px, calc(100vw - 70px)); max-height: none; overflow: hidden; padding: 0; display: flex; flex-direction: column; }
+.draw-flyout.emojis { width: min(420px, calc(100vw - 70px)); max-height: none; overflow: hidden; padding: 0; display: flex; flex-direction: column; }
 .emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
 .emo-head { padding: 8px 8px 4px; }
 .emo-head input { width: 100%; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 13px; }
-.emo-tabs { display: flex; justify-content: space-between; padding: 0 6px 4px; border-bottom: 1px solid var(--line); }
-.draw-flyout .emo-tabs button { padding: 4px; font-size: 17px; line-height: 1; border-radius: 6px; justify-content: center; }
-.emo-grid { height: min(330px, 50vh); overflow-y: auto; padding: 0 6px 8px; overscroll-behavior: contain; }
+.emo-tabs { display: flex; justify-content: space-between; padding: 4px 6px 0; border-bottom: 1px solid var(--line); }
+.draw-flyout .emo-tabs button { padding: 8px 6px 9px; border-radius: 0; justify-content: center; color: var(--muted); border-bottom: 3px solid transparent; }
+.draw-flyout .emo-tabs button svg { width: 22px; height: 22px; }
+.draw-flyout .emo-tabs button.on { color: var(--text); border-bottom-color: #2962ff; }
+.draw-flyout .emo-tabs button:hover { background: none; color: var(--text); }
+.emo-grid { height: min(460px, 60vh); overflow-y: auto; padding: 0 6px 8px; overscroll-behavior: contain; }
 .emo-grid small { display: block; position: sticky; top: 0; z-index: 1; background: var(--surface); }
 .draw-flyout .emo-grid small:not(:first-child) { border-top: 0; margin-top: 2px; padding-top: 6px; }
-.emo-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); }
-.draw-flyout .emo-cells button { padding: 0; height: 34px; justify-content: center; font-size: 22px; line-height: 1; }
+.emo-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+.draw-flyout .emo-cells button { padding: 0; height: 44px; justify-content: center; font-size: 28px; line-height: 1; }
+.emo-grid small { letter-spacing: .04em; padding-top: 10px; }
 .emo-wait { padding: 20px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (hover: none) { .draw-flyout .emo-cells button { height: 40px; font-size: 26px; } .emo-cells { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); } }
 .draw-pop .swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; vertical-align: middle; }

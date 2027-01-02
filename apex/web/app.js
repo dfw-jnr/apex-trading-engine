@@ -1,5 +1,5 @@
 import { onSynced } from "/static/sync.js?v=20261231ze";
-import { initDrawing } from "/static/draw.js?v=20270103y";
+import { initDrawing } from "/static/draw.js?v=20270103t2";
 import { initAlerts } from "/static/alerts.js?v=20270103u";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";

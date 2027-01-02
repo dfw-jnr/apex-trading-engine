@@ -117,6 +117,24 @@ if SYSTEM not in logging.getLogger().handlers:
     logging.getLogger().addHandler(SYSTEM)
 
 
+def pack_candles(df: pd.DataFrame) -> dict:
+    """Candles as whole-number steps from the candle before, about a third of the usual JSON after compression:
+    opening a market over the phone link is mostly this download. Exact: the page (unpack in app.js) gets the
+    same numbers back. Each column is sent as it is when its numbers have more than 6 decimals."""
+    out: dict = {"n": len(df)}
+    columns = {"time": np.array([int(t.timestamp()) for t in df.index], dtype=float)}
+    columns |= {k: df[k].to_numpy(dtype=float) for k in df.columns}
+    for name, values in columns.items():
+        for digits in range(7):
+            whole = np.round(values * 10**digits)
+            if np.all(np.abs(whole) < 2**53) and np.array_equal(whole / 10**digits, values):
+                out[name] = {"d": digits, "v": np.diff(whole, prepend=0).astype("int64").tolist()}
+                break
+        else:
+            out[name] = {"v": values.tolist()}
+    return out
+
+
 def create_app(settings: Settings | None = None, start_bot: bool = False) -> Flask:
     settings = settings or Settings.from_env()
     app = Flask(__name__, static_folder=None)
@@ -247,8 +265,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.get("/sw.js")
     def service_worker():
-        # Only shows the phone notifications (apex.webpush) and opens APEX when one is tapped. It caches
-        # nothing, so the page is always fresh. Served from the root so it covers the whole app.
+        # Shows the phone notifications (apex.webpush), and a waiting page when APEX doesn't answer. It keeps no
+        # copy of the app, so the page is always fresh. Served from the root so it covers the whole app.
         resp = send_from_directory(STATIC_DIR, "sw.js", max_age=0)
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["Service-Worker-Allowed"] = "/"
@@ -309,6 +327,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             df = resample(raw, tf)
         limit = int(request.args.get("limit", 2000))
         df = df.iloc[-limit:]
+        if request.args.get("cols"):
+            return {"symbol": symbol, "timeframe": tf, "meta": meta, "cols": pack_candles(df)}
         return {"symbol": symbol, "timeframe": tf, "meta": meta, "candles": _rows(df)}
 
     def _rows(df: pd.DataFrame) -> list[dict]:

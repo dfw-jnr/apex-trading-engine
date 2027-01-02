@@ -10,6 +10,9 @@ import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
 import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
 import { SHOWS, openSettings } from "/static/indset.js?v=20261231q";
 import { notify, renderSettings } from "/static/notify.js?v=20270102r";
+import { calm, flash, pulse, reveal, roll } from "/static/motion.js?v=20270102w";
+import { initLink } from "/static/link.js?v=20270102w";
+import { initPalette } from "/static/palette.js?v=20270102w";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);
@@ -34,7 +37,19 @@ const state = {
 // Safe to ask twice: they only work something out. Anything else that changes something is sent once: when the
 // connection drops after it arrived, a second try would do it again (close a trade, place an order, make a map).
 const REPEATABLE = new Set(["/api/analyze", "/api/risk/size", "/api/desk", "/api/backtest", "/api/evaluate"]);
-const api = async (path, body, tries = !body || REPEATABLE.has(path) ? 3 : 1) => {
+const link = initLink({ back: () => refreshAll() });
+// Candles arrive as whole-number steps from the candle before (pack_candles in api.py): a third of the download.
+function unpack({ n, ...cols }) {
+  const names = Object.keys(cols), full = names.map((k) => {
+    const { d, v } = cols[k];
+    if (d == null) return v;
+    const by = 10 ** d;
+    let sum = 0;
+    return v.map((x) => (sum += x) / by);
+  });
+  return Array.from({ length: n }, (_, i) => { const c = {}; names.forEach((k, j) => { c[k] = full[j][i]; }); return c; });
+}
+const api = async (path, body, tries = !body || REPEATABLE.has(path) ? 3 : 1, wait = 300_000) => {
   // A dropped phone connection or APEX restarting on the laptop shows up as a failed fetch or a
   // non-JSON page from the tunnel: wait a moment and try again before giving up.
   for (let i = 1; ; i++) {
@@ -42,17 +57,20 @@ const api = async (path, body, tries = !body || REPEATABLE.has(path) ? 3 : 1) =>
     try {
       // Never wait forever: a request that hangs (tunnel stalled, APEX busy) would leave the page stuck.
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 300_000); // the first look at a market can take minutes
+      const timer = setTimeout(() => ctl.abort(), wait); // the first look at a market can take minutes
       try {
         const asked = body ? path + JSON.stringify(body) : path;
         const early = i === 1 && window.apexEarly?.[asked]; // already asked for by index.html
         if (early) delete window.apexEarly[asked];
         res = early ? await early : await fetch(path, { signal: ctl.signal, ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
         data = await res.json();
+        if (data?.cols) data.candles = unpack(data.cols);
+        link.ok();
       } finally {
         clearTimeout(timer);
       }
     } catch {
+      link.fail();
       if (i < tries) { await new Promise((r) => setTimeout(r, 2000 * i)); continue; }
       throw new Error("Couldn't reach APEX on the laptop (connection dropped or it was restarting). Try again in a few seconds.");
     }
@@ -67,7 +85,11 @@ function note(kind, title, text, { symbol, action, urgent, tag } = {}) {
   const open = symbol && symbol !== state.symbol ? { label: "Open chart", run: () => { localStorage.setItem("apex-symbol", symbol); loadSymbol(symbol); } } : null;
   return notify({ kind, title, text, icon: symbol ? marketIcon(symbol) : "", action: action || open, urgent, tag });
 }
-const toast = (msg) => { $("toast").textContent = msg; clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000); };
+const toast = (msg) => {
+  const el = $("toast");
+  el.textContent = msg;
+  if (msg && !calm()) el.animate([{ opacity: 0, translate: "0 10px", scale: .97 }, { opacity: 1, translate: "0 0", scale: 1 }], { duration: 220, easing: "cubic-bezier(.2, .8, .2, 1)" }); clearTimeout(toast.t); toast.t = setTimeout(() => ($("toast").textContent = ""), 4000);
+};
 // Any error nobody caught: logged for debugging and said once in a while, instead of the page silently
 // stopping half way (a blank panel or buttons that do nothing).
 let lastPageError = 0;
@@ -470,7 +492,7 @@ lookMenu.addEventListener("click", (e) => {
   if (!b) return;
   if (b.dataset.act === "close") lookMenu.classList.add("hidden");
   else if (b.dataset.act === "reset") applyLook({ up: null, down: null, accent: null, candles: "classic" });
-  else if (b.dataset.theme) applyLook({ theme: b.dataset.theme });
+  else if (b.dataset.theme) { if (b.dataset.theme !== look.theme) reveal(() => applyLook({ theme: b.dataset.theme }), lookMenu.classList.contains("hidden") ? $("theme") : b); }
   else if (b.dataset.classic) applyLook({ candles: "classic" });
   else if (b.dataset.up) applyLook({ up: b.dataset.up, down: b.dataset.down, candles: null });
   else if (b.dataset.accent) applyLook({ accent: b.dataset.accent });
@@ -839,7 +861,7 @@ function stopLive() {
   state.ws = null; // first, so its closing doesn't open a new one
   ws?.close();
   clearInterval(state.poll);
-  state.poll = null;
+  state.poll = state.pollNow = null;
 }
 
 function startLive(symbol, meta) {
@@ -847,7 +869,7 @@ function startLive(symbol, meta) {
   let fresh = state.loadedAt ?? Date.now(); // up to when this market's candles are complete
   const catchUp = async () => {
     const at = Date.now();
-    const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=${missedSince(fresh, BASE_MIN)}`);
+    const { candles } = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=${missedSince(fresh, BASE_MIN)}`, null, 1, 20_000); // a stalled phone link must not freeze the price: give up and ask again
     if (state.replay || state.symbol !== symbol) return; // switched market while this was in flight
     const before = state.candles.at(-1)?.time;
     candles.forEach((c) => onLiveBar(c, false));
@@ -873,22 +895,62 @@ function startLive(symbol, meta) {
     // Other feeds: poll the server. MetaTrader runs on the laptop and Deriv has no limit that matters, so ask every 2 seconds; web feeds
     // are cached on the server for 30 seconds, so asking more often would gain nothing.
     let busy = false; // a slow answer must not pile up more requests behind it
-    state.poll = setInterval(async () => {
+    state.pollNow = async () => {
       if (busy || document.hidden || state.replay || state.symbol !== symbol) return;
       busy = true;
       try {
         await Promise.all([catchUp(), refreshQuote(symbol)]);
       } catch { /* keep the last data on a failed poll */ } finally { busy = false; }
-    }, ["mt5", "deriv"].includes(meta.source) ? 2_000 : 30_000);
+    };
+    state.poll = setInterval(state.pollNow, ["mt5", "deriv"].includes(meta.source) ? 2_000 : 30_000);
   }
 }
 
 // Live bid/ask, so practice trades buy at the ask and sell at the bid like a real account.
 const quotes = {};
 async function refreshQuote(symbol) {
-  try { quotes[symbol] = { ...(await api(`/api/quote?symbol=${encodeURIComponent(symbol)}`)), at: Date.now() }; } catch { /* keep the old one */ }
+  try { quotes[symbol] = { ...(await api(`/api/quote?symbol=${encodeURIComponent(symbol)}`, null, 2, 20_000)), at: Date.now() }; } catch { /* keep the old one */ }
   return quotes[symbol];
 }
+
+// Asks for a market's candles and signal together, before anything needs them: api() picks the answers up.
+const candlesPath = (symbol) => `/api/candles?symbol=${encodeURIComponent(symbol)}&limit=6000&cols=1`;
+const warmed = {};
+function warm(symbol) {
+  if (!symbol || Date.now() - (warmed[symbol] || 0) < 5000) return;
+  warmed[symbol] = Date.now();
+  const early = (window.apexEarly ??= {}), body = JSON.stringify({ symbol });
+  const asks = { [candlesPath(symbol)]: undefined, [`/api/analyze${body}`]: { method: "POST", headers: { "Content-Type": "application/json" }, body } };
+  for (const [key, opt] of Object.entries(asks)) {
+    if (early[key]) continue;
+    const ask = (early[key] = fetch(opt ? "/api/analyze" : key, opt));
+    ask.catch(() => {});
+    setTimeout(() => { if (early[key] === ask) delete early[key]; }, 10_000); // nobody came for it: too old
+  }
+}
+// With a mouse, from the moment the button goes down (a touch may only be a scroll).
+document.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button) return;
+  const b = e.target.closest?.("[data-mkt], [data-watch], .pk-list [data-s]"), s = b && (b.dataset.mkt || b.dataset.watch || b.dataset.s);
+  if (s && s !== state.symbol) warm(s);
+}, { passive: true });
+// The chart while a market loads: the old candles step back at once, and the mark shows if it takes a moment.
+function chartBusy(text) {
+  const wrap = chartEl.parentElement;
+  wrap.classList.toggle("loading", !!text);
+  if (text) $("chart-load").lastElementChild.textContent = text;
+}
+// The connection is back after a break: everything on the page at once, instead of when its turn comes.
+function refreshAll() {
+  if (!state.symbol) return;
+  if (state.meta) setModeBadge();
+  if (!state.allCandles.length) loadSymbol(state.symbol, true); else state.pollNow?.();
+  loadBot(); loadActive();
+  if (inView("home")) loadHomeWatch();
+  if (inView("watch-list")) loadWatch();
+}
+// Back in the app after looking away: the price now, not at the next turn of the clock.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { state.pollNow?.(); if (state.symbol && inView("home")) loadHomeWatch(); } });
 
 const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5", deriv: "Deriv" };
 
@@ -909,6 +971,8 @@ async function loadSymbol(symbol, again = false) {
   clearPlan();
   stopLive();
   state.symbol = symbol;
+  warm(symbol);
+  chartBusy(`Loading ${marketName(symbol)}`);
   marketPicker.sync();
   document.body.classList.toggle("watch-only", watchOnly.has(symbol));
   panes.changed();
@@ -925,6 +989,7 @@ async function loadSymbol(symbol, again = false) {
   scoreSeries.setData([]); markers.setMarkers([]);
   $("q-price").textContent = "-"; $("q-change").textContent = "";
   $("tf-scores").innerHTML = ""; $("vote-count").textContent = ""; $("ai-box").innerHTML = "";
+  $("odds-box").innerHTML = $("dollar-box").innerHTML = ""; // the last market's odds aren't this one's
   $("vote-bar").innerHTML = "";
   $("votes").innerHTML = `<p class="muted wide">Working out the signal for ${escapeHtml(symbol)}… Right after APEX starts, the first look at a market can take a few minutes.</p>${'<div class="skeleton"></div>'.repeat(10)}`;
   state.candles = []; // never price the new market with the old market's candles
@@ -937,7 +1002,7 @@ async function loadSymbol(symbol, again = false) {
   let meta;
   const asked = Date.now();
   try {
-    const res = await api(`/api/candles?symbol=${encodeURIComponent(symbol)}&limit=6000`);
+    const res = await api(candlesPath(symbol));
     if (state.symbol !== symbol) return; // the user switched again while loading
     state.allCandles = res.candles;
     meta = res.meta;
@@ -946,6 +1011,7 @@ async function loadSymbol(symbol, again = false) {
     if (!again) toast(e.message);
     if (state.carry) { state.carry = null; coach?.end(); toast("The backtest ended: that market didn't load."); }
     $("mode").className = "badge"; $("mode").textContent = "No data";
+    chartBusy(`No prices for ${marketName(symbol)} yet. Trying again…`);
     setTimeout(() => { if (state.symbol === symbol && !state.allCandles.length) loadSymbol(symbol, true); }, 20_000); // APEX may just be restarting
     return;
   }
@@ -957,6 +1023,7 @@ async function loadSymbol(symbol, again = false) {
   if (VIEW_TF[state.displayMin] && !(state.view?.symbol === symbol && state.view.min === state.displayMin)) await loadView();
   if (state.symbol !== symbol) return;
   renderChart(true);
+  chartBusy("");
   renderAccount();
   setupReplayDates();
   startLive(symbol, meta);
@@ -1162,7 +1229,8 @@ function renderQuote(price, d) {
       box.classList.remove("tick-up", "tick-down"); void box.offsetWidth;
       box.classList.add(price >= +box.dataset.price ? "tick-up" : "tick-down");
     }
-    box.textContent = shown; box.dataset.symbol = state.symbol; box.dataset.price = price;
+    roll(box, shown, box.dataset.symbol === state.symbol ? price - box.dataset.price : 0);
+    box.dataset.symbol = state.symbol; box.dataset.price = price;
   }
   $("q-change").textContent = move == null ? "" : `${move >= 0 ? "+" : "−"}${Math.abs(move).toFixed(2)}% 24h`;
   $("q-change").className = move > 0 ? "pos" : move < 0 ? "neg" : "";
@@ -1171,10 +1239,16 @@ function renderQuote(price, d) {
 // The scale under the signal: bars that climb away from Hold, lit from the middle to today's score.
 const TICKS = 41;
 function renderGauge(score) {
-  $("gauge-ticks").innerHTML = Array.from({ length: TICKS }, (_, i) => {
-    const x = (i / (TICKS - 1)) * 2 - 1, lit = score && x * score >= 0 && Math.abs(x) <= Math.abs(score) + 0.001;
-    return `<i class="${lit ? (score > 0 ? "up" : "down") : ""}" style="height:${Math.round(16 + 84 * Math.abs(x) ** 1.4)}%"></i>`;
+  const ticks = $("gauge-ticks");
+  // Made once, then only lit: the light runs out from the middle to the score (motion.css).
+  if (ticks.childElementCount !== TICKS) ticks.innerHTML = Array.from({ length: TICKS }, (_, i) => {
+    const x = Math.abs((i / (TICKS - 1)) * 2 - 1);
+    return `<i style="height:${Math.round(16 + 84 * x ** 1.4)}%;--n:${Math.round(x * 20)}"></i>`;
   }).join("");
+  [...ticks.children].forEach((t, i) => {
+    const x = (i / (TICKS - 1)) * 2 - 1, lit = score && x * score >= 0 && Math.abs(x) <= Math.abs(score) + 0.001;
+    t.className = lit ? (score > 0 ? "up" : "down") : "";
+  });
   $("gauge-fill").style.left = `${(score + 1) * 50}%`;
 }
 
@@ -1182,7 +1256,11 @@ function renderHero(sig) {
   const score = sig?.score ?? 0, word = sig?.signal ?? "…";
   renderGauge(score);
   $("hero").className = `hero h-${word === "…" ? "wait" : word.toLowerCase()}`;
-  $("hero-word").textContent = word;
+  const shown = $("hero-word");
+  if (shown.textContent !== word) {
+    shown.textContent = word;
+    if (word !== "…" && !calm()) shown.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 320, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  }
   $("hero-score").textContent = sig ? `${score >= 0 ? "+" : "−"}${Math.abs(score).toFixed(2)}` : "";
   $("hero-note").textContent = !sig ? "Waiting for the signal" : word !== "HOLD" ? `${Math.abs(score) >= 0.5 ? "Strong" : "Moderate"} ${word.toLowerCase()} score`
     : Math.abs(score) < 0.1 ? "No clear direction" : `Leaning ${score > 0 ? "up" : "down"}, no trade`;
@@ -2404,7 +2482,8 @@ async function tapTrade(side) {
   try { if (window.apexBeforeTrade && !(await window.apexBeforeTrade(side))) { trading = false; return; } } // the pre-trade checklist (mine.js)
   catch (e) { trading = false; toast(e.message); return; }
   $("buy").disabled = $("sell").disabled = true;
-  try { await account.trade(side); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
+  const had = account.open.length;
+  try { await account.trade(side); if (account.open.length > had) pulse($(side.toLowerCase())); } catch (e) { toast(e.message); } finally { setTimeout(() => { trading = false; $("buy").disabled = $("sell").disabled = false; }, 800); }
 }
 $("buy").addEventListener("click", () => tapTrade("BUY"));
 $("sell").addEventListener("click", () => tapTrade("SELL"));
@@ -2949,17 +3028,31 @@ function renderHomeWatch() {
   const at = document.activeElement?.closest?.("#home-watch button"), focus = at && (at.dataset.mkt ? `[data-mkt="${at.dataset.mkt}"]` : `[data-group="${at.dataset.group}"]`);
   const up = rows.filter((m) => m.change_pct > 0).length, down = rows.filter((m) => m.change_pct < 0).length;
   box.classList.toggle("old", !home.fresh);
-  const html = `<div class="mkt-head"><h3>Watchlist <small><span class="pos">${up} up</span> · <span class="neg">${down} down</span></small></h3>
-    <div class="mkt-groups" role="group" aria-label="Which markets to show">${["All", ...HOME_GROUPS].map((g) => `<button data-group="${g}" class="${g === group ? "on" : ""}" aria-pressed="${g === group}">${g}</button>`).join("")}</div></div>
-    <div class="mkt-grid" style="--cols:${cols}">${shown.map((m) => {
-      const c = m.change_pct, way = c == null || Math.abs(c) < 0.005 ? "" : c > 0 ? "up" : "down";
-      return `<button class="mkt ${way}" data-mkt="${escapeHtml(m.symbol)}" title="${escapeHtml(m.name)}: open its chart">
+  const counts = `<span class="pos">${up} up</span> · <span class="neg">${down} down</span>`;
+  const tiles = shown.map((m) => {
+    const c = m.change_pct, way = c == null || Math.abs(c) < 0.005 ? "" : c > 0 ? "up" : "down";
+    return { way, symbol: m.symbol, name: m.name, html: `
         <span class="mkt-top"><b class="with-mi">${marketIcon(m.symbol)}${escapeHtml(m.symbol)}</b>${m.open ? "" : "<small>Closed</small>"}</span><small class="mkt-name">${escapeHtml(m.name)}</small>
         <span class="mkt-move">${c == null ? (m.error ? "No price" : "…") : `${way === "up" ? "▲ +" : way === "down" ? "▼ −" : ""}${Math.abs(c).toFixed(2)}%`}</span>
-        ${mktArea(m.spark)}<small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small></button>`;
-    }).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
-  if (html === home.drawn) return; // nothing changed
-  home.drawn = box.innerHTML = html;
+        ${mktArea(m.spark)}<small class="mkt-price">${m.price == null ? "" : fmt(m.price, decimals(m.price))}</small>` };
+  });
+  // The same boxes as before: only what changed is drawn, and a box whose change moved blinks for a moment.
+  const shape = [group, cols, ...shown.map((m) => m.symbol)].join("|"), grid = box.querySelector(".mkt-grid");
+  if (grid && home.drawn === shape) {
+    box.querySelector(".mkt-head h3 small").innerHTML = counts;
+    tiles.forEach((t, i) => {
+      if (t.html === home.tiles[i]?.html) return;
+      const el = grid.children[i], move = el.querySelector(".mkt-move").textContent;
+      el.className = `mkt ${t.way}`; el.innerHTML = t.html;
+      if (home.fresh && el.querySelector(".mkt-move").textContent !== move) flash(el);
+    });
+    home.tiles = tiles;
+    return;
+  }
+  home.drawn = shape; home.tiles = tiles;
+  box.innerHTML = `<div class="mkt-head"><h3>Watchlist <small>${counts}</small></h3>
+    <div class="mkt-groups" role="group" aria-label="Which markets to show">${["All", ...HOME_GROUPS].map((g) => `<button data-group="${g}" class="${g === group ? "on" : ""}" aria-pressed="${g === group}">${g}</button>`).join("")}</div></div>
+    <div class="mkt-grid" style="--cols:${cols}">${tiles.map((t, i) => `<button class="mkt ${t.way}" style="--i:${i}" data-mkt="${escapeHtml(t.symbol)}" title="${escapeHtml(t.name)}: open its chart">${t.html}</button>`).join("")}</div><p class="muted mkt-note">Change over the last 24 hours; stocks since the previous day's close.</p>`;
   scroller.scrollTop = kept;
   if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
 }
@@ -3148,6 +3241,9 @@ initContextMenu((e) => {
     ["fit", "Back to the latest candles", bar("fit")], panes.split() && ["split", panes.maxed() ? "Show all charts" : "Make it big", () => panes.big()], ...page, ["shot", "Save a picture", bar("shot")], "-",
     n > 0 && ["bin", `Delete all drawings (${n})`, () => drawing.clear()]] };
 });
+initPalette({ select: $("symbol"), marketIcon, escapeHtml });
+// The page APEX shows when the PC is off or restarting, instead of a browser error (sw.js). It keeps no copy of the app.
+if ("serviceWorker" in navigator) setTimeout(() => navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => { /* private window, old browser */ }), 4000);
 window.apex = { openPanel, closePanel, chart, candleSeries, state, api, toast, note, fmt, escapeHtml, replayTrade };
 watchElsewhere();
 // The challenge account and the news calendar, watched from here so a warning plays its sound.

@@ -98,8 +98,9 @@ panel.addEventListener("touchmove", (e) => {
   const dy = e.touches[0].clientY - from.y, dx = Math.abs(e.touches[0].clientX - from.x);
   if (!moved && (dy < 0 || dx > Math.abs(dy))) { from = null; return; } // scrolling, or a sideways swipe
   moved = Math.max(0, dy);
+  panel.classList.toggle("dragging", moved > 6);
   panel.style.transform = moved > 6 ? `translateY(${moved}px)` : "";
 }, { passive: true });
-const drop = (close) => { panel.style.transform = ""; if (close) $("panel-close").click(); from = null; moved = 0; };
+const drop = (close) => { panel.classList.remove("dragging"); panel.style.transform = ""; if (close) $("panel-close").click(); from = null; moved = 0; };
 panel.addEventListener("touchend", () => { if (from) drop(moved > 90); });
 panel.addEventListener("touchcancel", () => drop(false));

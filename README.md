@@ -200,6 +200,13 @@ The killzones indicator in `apex/web/kzp.js` is a translation of [ICT Killzones 
 
 Install the extras with `pip install -e ".[ml,ai]"` (start.bat does it for you).
 
+## How the page stays fast and steady
+
+- **Small downloads**: a market opens with its candles packed as whole-number steps (`pack_candles` in `apex/api.py`), about half the size over a phone link, and its signal is asked for at the same time.
+- **Lost connection** (`apex/web/link.js`): says so with the time the prices are from, keeps asking, and refreshes everything once APEX answers. If the PC is off when APEX is opened, `apex/web/sw.js` shows a waiting page that opens APEX by itself.
+- **Motion** (`apex/web/motion.js`, `motion.css`): only transform, opacity and colour move, and nothing moves for people who ask their device for less motion.
+- **Search** (`apex/web/palette.js`): Ctrl+K finds any market, page, candle size or look.
+
 ## Page check (before putting page changes live)
 
 Start a test copy with no broker on another port, then run:

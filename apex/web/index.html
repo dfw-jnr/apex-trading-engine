@@ -12,7 +12,7 @@
     // Ask for the first data right away, while the rest of the page is still on its way (used once, by api() in app.js).
     if (location.protocol !== "file:") try {
       const s = encodeURIComponent(localStorage.getItem("apex-symbol") || "XAUUSD"), ask = window.apexEarly = {};
-      const paths = ["/api/config", "/api/symbols", `/api/candles?symbol=${s}&limit=6000`];
+      const paths = ["/api/config", "/api/symbols", `/api/candles?symbol=${s}&limit=6000&cols=1`];
       if (localStorage.getItem("apex-tf") === "5") paths.push(`/api/candles?symbol=${s}&timeframe=5min&limit=3000`);
       for (const p of paths) (ask[p] = fetch(p)).catch(() => {});
       // The signal too, alongside the candles instead of after them.
@@ -37,10 +37,15 @@
   <link rel="modulepreload" href="/static/kzp.js?v=20261231h" />
   <link rel="modulepreload" href="/static/fx4.js?v=20261231h" />
   <link rel="modulepreload" href="/static/indset.js?v=20261231q" />
+  <link rel="modulepreload" href="/static/notify.js?v=20270102r" />
+  <link rel="modulepreload" href="/static/motion.js?v=20270102w" />
+  <link rel="modulepreload" href="/static/link.js?v=20270102w" />
+  <link rel="modulepreload" href="/static/palette.js?v=20270102w" />
   <link rel="stylesheet" href="/static/style.css?v=20261231z" />
   <link rel="stylesheet" href="/static/mine.css?v=20261231z" />
   <link rel="stylesheet" href="/static/theme.css?v=20270102c" />
   <link rel="stylesheet" href="/static/mobile.css?v=20270101a" />
+  <link rel="stylesheet" href="/static/motion.css?v=20270102w" />
 </head>
 <body>
   <script>
@@ -77,9 +82,10 @@
 
   <main class="layout">
     <div class="panes" id="panes">
-    <section class="chart-wrap">
+    <section class="chart-wrap loading">
       <div id="legend" class="legend"></div>
       <div id="chart"></div>
+      <div id="chart-load" role="status"><svg viewBox="0 0 64 64" aria-hidden="true"><g><path fill="#e8ae38" d="M32 2 21.6 21.4 32 26.4z"/><path fill="#b77a14" d="M32 2 42.4 21.4 32 26.4z"/></g><path fill="currentColor" d="M19.2 25.9 32 32v9L22 60H1z"/><path fill="currentColor" opacity=".5" d="M44.8 25.9 32 32v9l10 19h21z"/></svg><span>Loading</span></div>
       <div id="replay-bar" class="replay-bar hidden">
         <span class="rb-label" title="Drag to move">⠿ Replay</span>
         <button id="rb-select" title="Select another starting candle">✂&#xFE0E; Select bar</button>
@@ -265,7 +271,7 @@
   </footer>
 
   <script src="/static/vendor/lightweight-charts.standalone.production.js?v=20261230v"></script>
-  <script src="/static/app.js?v=20270102u" type="module"></script>
-  <script src="/static/mobile.js?v=20270101a" type="module"></script>
+  <script src="/static/app.js?v=20270102w" type="module"></script>
+  <script src="/static/mobile.js?v=20270102w" type="module"></script>
 </body>
 </html>

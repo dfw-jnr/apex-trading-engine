@@ -987,6 +987,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { st
 const SOURCE_LABEL = { binance: "Binance", yahoo: "Yahoo Finance", twelvedata: "Twelve Data", mt5: "MetaTrader 5", deriv: "Deriv" };
 
 const lastSignal = {}; // what the top bar said for each market this visit
+const seenCandles = new Map();
 async function loadSymbol(symbol, again = false) {
   // In a bar replay, a new market opens at the same moment, with the same practice balance and trades.
   if (state.replay) for (const t of account.open.filter((x) => x.symbol === state.symbol)) {
@@ -1031,11 +1032,23 @@ async function loadSymbol(symbol, again = false) {
   $("mode").textContent = "Loading...";
   state.view = null;
   const viewSoon = VIEW_TF[state.displayMin] ? loadView() : null; // 5m candles come alongside, not after
+  // A market looked at a moment ago shows its last candles at once, as a picture only (nothing is priced
+  // from them), while the fresh ones load.
+  const seen = !state.carry && !VIEW_TF[state.displayMin] && seenCandles.get(symbol);
+  if (seen) {
+    const bars = aggregate(seen, state.displayMin);
+    candleSeries.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+    volumeSeries.setData([]);
+    chart.priceScale("right").applyOptions({ autoScale: true });
+    chartBusy("");
+  }
   let meta;
   const asked = Date.now();
   try {
     const res = await api(candlesPath(symbol));
     if (state.symbol !== symbol) return; // the user switched again while loading
+    seenCandles.delete(symbol); seenCandles.set(symbol, res.candles);
+    if (seenCandles.size > 4) seenCandles.delete(seenCandles.keys().next().value); // the last 4 markets only
     state.allCandles = res.candles;
     meta = res.meta;
   } catch (e) {
@@ -1977,7 +1990,14 @@ document.addEventListener("pointerup", () => { if (btDrag) document.documentElem
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawBoxes));
 new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
 // The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.
-setInterval(() => { if (!document.hidden) drawBoxes(); }, 250);
+// Only when it did move: redrawing every box 4 times a second for nothing kept the PC busy.
+let boxesAt = "";
+setInterval(() => {
+  if (document.hidden) return;
+  const p = state.candles.at(-1)?.close ?? 1, r = chart.timeScale().getVisibleLogicalRange();
+  const at = [candleSeries.priceToCoordinate(p), candleSeries.priceToCoordinate(p * 1.01), r?.from, r?.to, chartEl.clientWidth, chartEl.clientHeight].join();
+  if (at !== boxesAt) { boxesAt = at; drawBoxes(); }
+}, 250);
 // While a button is held on the chart (dragging the price scale), on every frame that moved.
 let boxesHeld = false;
 chartEl.addEventListener("pointerdown", () => { boxesHeld = true; }, true);

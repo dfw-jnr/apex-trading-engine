@@ -9,6 +9,7 @@ import math
 import os
 import threading
 import time
+import zlib
 from functools import lru_cache
 from pathlib import Path
 
@@ -236,6 +237,18 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
 
     @app.after_request
     def _compress(resp):
+        # The page asks for the same answers every few seconds (the bot, the challenge, the practice account):
+        # when nothing changed, a short "not modified" goes back instead of the whole answer again.
+        if (request.method == "GET" and resp.status_code == 200 and resp.mimetype == "application/json"
+                and request.path.startswith("/api/") and not resp.headers.get("Content-Encoding")):  # fmt: skip
+            resp.direct_passthrough = False
+            tag = f'W/"{zlib.crc32(resp.get_data()):08x}"'
+            resp.headers["ETag"] = tag
+            resp.headers.setdefault("Cache-Control", "no-cache")
+            if tag in (request.headers.get("If-None-Match") or ""):
+                resp.status_code = 304
+                resp.set_data(b"")
+                return resp
         if (resp.status_code < 200 or resp.status_code >= 300
                 or "gzip" not in request.headers.get("Accept-Encoding", "")
                 or resp.headers.get("Content-Encoding") or resp.mimetype not in ("application/json", "application/javascript", "text/javascript", "text/css", "text/html")):  # fmt: skip
@@ -255,7 +268,8 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
             resp.set_data(gzip.compress(data, compresslevel=5))
         resp.headers["Content-Encoding"] = "gzip"
         resp.headers["Vary"] = "Accept-Encoding"
-        resp.headers.pop("ETag", None)
+        if request.endpoint == "static_files":
+            resp.headers.pop("ETag", None)
         return resp
 
     # ------------------------------------------------------------------ web app

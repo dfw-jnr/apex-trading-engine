@@ -113,3 +113,10 @@ def test_older_candles_only_for_metatrader(client):
     # Demo markets have no long history to scroll back through: the page is told there is no more.
     r = client.get("/api/candles/older?symbol=DEMO:EURUSD&skip=5000").get_json()
     assert r["cols"] is None and r["done"] is True
+
+
+def test_unchanged_answers_are_not_sent_again(client):
+    first = client.get("/api/symbols")
+    tag = first.headers["ETag"]
+    again = client.get("/api/symbols", headers={"If-None-Match": tag})
+    assert again.status_code == 304 and again.data == b""

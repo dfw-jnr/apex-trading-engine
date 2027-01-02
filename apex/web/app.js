@@ -2976,7 +2976,7 @@ async function replayTrade(symbol, openTime) {
 }
 import("/static/btclean.js?v=20270101c").then((m) => m.initClean({ box: $("bt-clean"), history: $("bt-history"), api, fmt, decimals, escapeHtml, stamp, toast, changed: renderBtHistory }))
   .catch((e) => console.error("btclean.js", e));
-import("/static/coach.js?v=20261230u").then((m) => {
+import("/static/coach.js?v=20270102a").then((m) => {
   coach = m.initCoach({ state, account, api, fmt, decimals, lots, escapeHtml, toast, note, pause: pauseReplay, stats: renderBtStats, renderAccount,
     save: () => { saveBacktest(); renderBtHistory(); } });
 }).catch((e) => console.error("coach.js", e));
@@ -3048,4 +3048,4 @@ function watchElsewhere() {
   setInterval(checkProp, 30_000);
   setInterval(checkNews, 60_000);
 }
-import("/static/mine.js?v=20270101b").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20270102a").catch((e) => console.error("mine.js", e));

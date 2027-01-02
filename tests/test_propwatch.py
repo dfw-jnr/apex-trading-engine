@@ -476,3 +476,37 @@ def test_changing_firm_after_a_failed_try_is_a_fresh_try(tmp_path):
     assert w.state["result"] is None and w.state["try"] == 2 and w.state["base"] == 94_000.0
     assert w.state["enforce"] is True
     assert [t["result"] for t in w.state["tries"]] == ["failed"]
+
+
+def test_every_preset_has_its_phases():
+    from apex.mytrades import CHALLENGES
+    from apex.propwatch import PHASES
+
+    assert set(CHALLENGES) == set(PHASES)
+    assert all(CHALLENGES[k]["target_pct"] == PHASES[k][0] for k in PHASES)
+
+
+def test_fundingpips_counts_the_day_from_the_higher_of_balance_and_equity(tmp_path):
+    fake = FakeMT5()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("fundingpips-2step", 100_000)
+    s = w.status(now=1798560000)
+    assert s["phases"] == [8.0, 5.0] and s["min_days"] == 3 and s["daily"]["limit"] == 5000
+    assert s["max"]["floor"] == 90_000 and s["tz"] == "Europe/Athens"
+    fake.equity = 102_000  # 2,000 of open profit as the next day starts: the day's loss counts from there
+    s = w.status(now=1798560000 + 86_400)
+    assert s["daily"]["limit"] == 5100 and s["daily"]["used"] == 0
+    fake.equity = 96_950
+    s = w.status(now=1798560000 + 86_500)
+    assert s["daily"]["used"] == 5050 and s["broken"] is None
+    assert s["results"][-1][1] == 0  # a day's result is still the balance's move
+    fake.equity = 96_900
+    assert w.status(now=1798560000 + 86_600)["broken"] == "Daily loss limit reached"
+
+
+def test_fundingpips_limit_is_sized_to_the_challenge_on_a_bigger_demo(tmp_path):
+    fake = FakeMT5()
+    w = PropWatch(tmp_path, connect=lambda: fake)
+    w.setup("fundingpips-pro", 10_000)  # the demo holds 100,000
+    s = w.status(now=1798560000)
+    assert s["daily"]["limit"] == 300 and s["max"]["limit"] == 600

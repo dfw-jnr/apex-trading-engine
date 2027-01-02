@@ -605,6 +605,18 @@ Object.assign(TOOLS, {
   };
 });
 
+// Any emoji from the picker, stamped on the chart: drag it to move it, its corner handle to size it.
+TOOLS.emoji = {
+  name: "Emoji", how: "pick an emoji, then tap where it goes", n: 1, resize: true,
+  icon: '<circle cx="10" cy="10" r="7"/><path d="M7 12.2c1.6 1.6 4.4 1.6 6 0"/><circle cx="7.6" cy="8.2" r=".6" fill="currentColor"/><circle cx="12.4" cy="8.2" r=".6" fill="currentColor"/>',
+  draw(k) {
+    const [[x, y]] = k.pts, f = (k.d.size || 24) * 1.25;
+    const t = k.label(x, y + f * 0.36, k.d.e || "🙂", "middle"); t.style.fontSize = `${f}px`; t.classList.add("emoji");
+    k.el("rect", { x: x - f / 2, y: y - f / 2, width: f, height: f, class: "hit-fill invisible" });
+    k.resize = [x + f / 2, y + f / 2];
+  },
+};
+
 // Free drawing like the brush, but wide and see-through.
 export const FREE = new Set(["brush", "highlighter"]);
 export const FREE_TOOLS = {

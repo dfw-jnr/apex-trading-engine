@@ -4,7 +4,7 @@
 
 import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231q";
 import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231q";
-import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103s";
+import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103w";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -80,12 +80,13 @@ const GROUPS = [
   ["#Brushes", "brush", "highlighter", "#Arrows", "marker", "arrow", "arrowup", "arrowdown",
     "#Shapes", "rect", "rotrect", "path", "circle", "ellipse", "polyline", "triangle", "arc", "curve"],
   ["#Text and notes", "text"],
-  ["#Icons", "em1", "em2", "em3", "em4", "em5", "em6", "em7", "em8", "em9", "em10"],
+  ["#Icons", "emoji"],
 ];
 const tools = (g) => g.filter((id) => !id.startsWith("#"));
 const INK = "var(--text)"; // black on a light chart, white on a dark one
 const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
+const escapeText = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // The chart's pointer: a cross, a dot or an arrow, or the eraser (a tap on a drawing deletes it).
 const POINTERS = ["cursor", "dot", "arrowptr", "eraser"];
 const SELECTING = new Set(["cursor", "eraser"]); // tools that pick drawings instead of drawing one
@@ -134,7 +135,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   function renderBar() {
     bar.innerHTML = GROUPS.map((g, i) => {
       const id = i === 0 ? (tool === "eraser" ? "eraser" : pointerNow()) : tools(g).includes(groupPick[i]) ? groupPick[i] : tools(g)[0];
-      return `<div class="dgrp">${btn(id, `data-group="${i}"`)}${tools(g).length > 1 ? `<span class="more" data-more="${i}" title="More tools">›</span>` : ""}</div>`;
+      const b = id === "emoji" ? btn(id, `data-group="${i}"`).replace(/<svg[^]*<\/svg>/, `<svg viewBox="0 0 20 20"><text x="10" y="15.5" text-anchor="middle" font-size="14" stroke="none" fill="currentColor" class="emoji">${escapeText(opts.emoji || "🙂")}</text></svg>`) : btn(id, `data-group="${i}"`);
+      return `<div class="dgrp">${b}${tools(g).length > 1 || id === "emoji" ? `<span class="more" data-more="${i}" title="More tools">›</span>` : ""}</div>`;
     }).join("") + `<div class="dsep"></div>` +
       (opts.favs || []).filter((id) => I[id]).map((id) => `<div class="dgrp fav">${btn(id)}</div>`).join("") +
       btn("range", 'data-ruler="1"') +
@@ -151,6 +153,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
   }
   function openFlyout(i, anchor) {
     const r = anchor.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    flyout.classList.toggle("emojis", GROUPS[i].includes("emoji"));
+    if (GROUPS[i].includes("emoji")) { openEmojis(i); flyout.style.left = `${r.right - w.left + 6}px`; flyout.style.top = `${Math.max(4, Math.min(r.top - w.top, w.height - 440))}px`; flyout.classList.remove("hidden"); flyout.dataset.g = i; return; }
     flyout.innerHTML = GROUPS[i].map((id) => id.startsWith("#") ? `<small>${id.slice(1)}</small>` : `<button data-pick="${id}" data-group="${i}" class="${id === tool ? "on" : ""}"><svg viewBox="0 0 20 20">${I[id]}</svg><span>${NAMES[id]}</span>${id === "cursor" || id === "alert" ? "" : `<i class="star${(opts.favs || []).includes(id) ? " on" : ""}" data-star="${id}" title="Show on the bar" aria-label="Favourite">★</i>`}</button>`).join("");
     flyout.style.left = `${r.right - w.left + 6}px`;
     flyout.style.top = `${r.top - w.top}px`;
@@ -173,8 +177,54 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     if (b.dataset.act) return act(b.dataset.act);
     if (pressed) { pressed = false; return; } // a long press opened the menu: that's not a tap on the tool
     if (POINTERS.includes(b.dataset.tool)) return pickPointer(b.dataset.tool === "eraser" && tool === "eraser" ? pointerNow() : b.dataset.tool);
+    if (b.dataset.tool === "emoji" && tool !== "emoji" && !opts.emoji) { e.stopPropagation(); return openFlyout(+b.dataset.group, b.parentElement); }
     toggleTool(b.dataset.tool);
   });
+
+  // ---------------------------------------------------------------- the emoji picker: every emoji, by kind, with a search
+  const EMO_TABS = [["recent", "🕘", "Recently used"], ["people", "😀", "Smileys & people"], ["nature", "🐻", "Animals & nature"], ["food", "🍔", "Food & drink"], ["activity", "⚽", "Activities"], ["travel", "✈️", "Travel & places"], ["objects", "💡", "Objects"], ["symbols", "❤️", "Symbols"], ["flags", "🏳️", "Flags"]];
+  let emojiList = null; // loaded the first time the picker opens: [[kind, [[emoji, name], …]], …]
+  async function openEmojis(i) {
+    flyout.innerHTML = `<div class="emo-head"><input type="search" placeholder="Search emoji" aria-label="Search emoji" data-emo-find></div><div class="emo-tabs">${EMO_TABS.map(([k, e, name]) => `<button data-emo-tab="${k}" title="${name}" aria-label="${name}" class="emoji">${e}</button>`).join("")}</div><div class="emo-grid" data-emo-grid><p class="emo-wait">Loading…</p></div>`;
+    flyout.dataset.g = i;
+    if (!emojiList) { try { emojiList = await (await fetch("/static/emoji.json?v=20270103w")).json(); } catch { flyout.querySelector("[data-emo-grid]").innerHTML = `<p class="emo-wait">Couldn't load the emoji. Try again.</p>`; return; } }
+    paintEmojis("");
+    if (matchMedia("(pointer: fine)").matches) flyout.querySelector("[data-emo-find]")?.focus();
+  }
+  function paintEmojis(q) {
+    const grid = flyout.querySelector("[data-emo-grid]"); if (!grid || !emojiList) return;
+    reloadOpts();
+    const cell = ([e, name]) => `<button data-emo="${escapeText(e)}" title="${escapeText(name)}" class="emoji">${e}</button>`;
+    const names = new Map(emojiList.flatMap(([, l]) => l));
+    if (q) {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean), hits = emojiList.flatMap(([, l]) => l).filter(([, n]) => words.every((w) => n.includes(w))).slice(0, 240);
+      grid.innerHTML = hits.length ? `<small>Results</small><div class="emo-cells">${hits.map(cell).join("")}</div>` : `<p class="emo-wait">No emoji for “${escapeText(q)}”</p>`;
+      return;
+    }
+    const recent = (opts.recentEmoji || []).map((e) => [e, names.get(e) || ""]);
+    grid.innerHTML = [["recent", recent], ...emojiList].filter(([, l]) => l.length).map(([k, l]) => `<small data-emo-sec="${k}">${EMO_TABS.find((t) => t[0] === k)?.[2] || k}</small><div class="emo-cells">${l.map(cell).join("")}</div>`).join("");
+  }
+  flyout.addEventListener("input", (e) => { if (e.target.matches("[data-emo-find]")) paintEmojis(e.target.value.trim()); });
+  flyout.addEventListener("click", (e) => {
+    const tab = e.target.closest("[data-emo-tab]");
+    if (tab) {
+      e.stopPropagation();
+      const find = flyout.querySelector("[data-emo-find]"); if (find?.value) { find.value = ""; paintEmojis(""); }
+      const sec = flyout.querySelector(`[data-emo-sec="${tab.dataset.emoTab}"]`), grid = flyout.querySelector("[data-emo-grid]");
+      if (sec && grid) grid.scrollTo({ top: sec.offsetTop - grid.offsetTop, behavior: "smooth" });
+      return;
+    }
+    const em = e.target.closest("[data-emo]");
+    if (!em) return;
+    e.stopPropagation();
+    reloadOpts();
+    opts.emoji = em.dataset.emo;
+    opts.recentEmoji = [em.dataset.emo, ...(opts.recentEmoji || []).filter((x) => x !== em.dataset.emo)].slice(0, 32);
+    saveOpts();
+    flyout.classList.add("hidden");
+    renderBar();
+    setTool("emoji");
+  }, true);
   // A long press on a group also opens its fly-out (phones have no hover).
   let pressTimer, pressed = false;
   bar.addEventListener("pointerdown", (e) => {
@@ -401,7 +451,6 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       return `${row("copy", `Copy${matchMedia("(pointer: fine)").matches ? "<em>Ctrl + drag</em>" : ""}`)}${row("front", "Bring to front")}${row("back", "Send to back")}<hr>${row("same", `Delete every ${NAMES[d.type].toLowerCase()} (${same})`)}`;
     },
   };
-  const escapeText = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   function closePop() { pop.classList.add("hidden"); pop.d = null; styleBar.querySelectorAll(".open").forEach((x) => x.classList.remove("open")); }
   function fillPop() { pop.innerHTML = PANELS[pop.k](pop.d, pop.arg); }
   function openPop(k, btnEl, arg) {
@@ -658,6 +707,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     };
     if (pts.length < (spec.n || 2)) return k.guide(); // still being placed
     spec.draw(k);
+    if (k.resize) handles.push(["sz", ...k.resize, "sq"]);
   }
   function renderOne(d, isSel) {
     const g = el("g", { class: `dg ${isSel ? "sel" : ""}`, style: `--c:${d.color || COLORS[0]};--w:${d.w || 2}px;${d.dash ? `--dash:${d.dash === "dot" ? "1 5" : "6 4"}` : ""}` });
@@ -882,6 +932,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const base = { id: Math.random().toString(36).slice(2, 8), type: tool, color: opts.color, ...JSON.parse(JSON.stringify(opts.def?.[tool === "long" || tool === "short" ? "position" : tool] || {})) };
     if (tool === "long" || tool === "short") return { ...base, a: { t: pt.t, p: pt.p }, b: { t: pt.t + 20 * step(), p: pt.p }, tp: pt.p };
     if (FREE.has(tool)) return { ...base, points: [{ t: pt.t, p: pt.p }] };
+    if (tool === "emoji") return { ...base, e: opts.emoji || "🙂", size: base.size || 24, pts: [{ t: pt.t, p: pt.p }] };
     if (TOOLS[tool]) return { ...base, pts: TOOLS[tool].n === 1 ? [{ t: pt.t, p: pt.p }] : [{ t: pt.t, p: pt.p }, { t: pt.t, p: pt.p }] };
     return { ...base, a: { t: pt.t, p: pt.p }, b: { t: pt.t, p: pt.p } };
   };
@@ -1028,6 +1079,10 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (drag.key === "a" && isPos(d)) {
       d.a = { t: Math.min(pt.t, d.b.t - 2 * step()), p: beyond(beyond(pt.p, d.b.p, dir), d.tp, -dir) };
     } else if (/^p\d+$/.test(drag.key) && d.pts) d.pts[+drag.key.slice(1)] = { t: pt.t, p: pt.p };
+    else if (drag.key === "sz" && d.pts) { // the corner handle of an emoji: its size
+      const x0 = timeToX(d.pts[0].t), y0 = yOf(d.pts[0].p), x = timeToX(pt.t), y = yOf(pt.p);
+      if (x0 != null && y0 != null && x != null && y != null) d.size = Math.round(Math.max(10, Math.min(200, 2 * Math.max(Math.abs(x - x0), Math.abs(y - y0)) / 1.25)));
+    }
     else if (BOX_KEYS.has(drag.key) || (d.pts && TOOLS[d.type]?.box && (drag.key === "a" || drag.key === "b"))) {
       const A = d.pts ? d.pts[0] : d.a, B = d.pts ? d.pts[1] : d.b, k = drag.key;
       if (k === "a" || k === "ca" || k === "ta") A.t = pt.t;

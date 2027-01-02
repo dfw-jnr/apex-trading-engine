@@ -139,8 +139,8 @@ export function initPanes({ mark, LW, chart, series, root, main, button, base, a
       root.appendChild(this.el);
       const look = chartLook();
       this.chart = createChart(LW, this.el.children[1], {
-        autoSize: true, ...look, timeScale: { ...look.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 6 },
-        crosshair: { ...look.crosshair, mode: LW.CrosshairMode.Normal },
+        autoSize: true, ...look, timeScale: { ...look.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 6, fixLeftEdge: true, lockVisibleTimeRangeOnResize: true },
+        crosshair: { ...look.crosshair, mode: LW.CrosshairMode.Normal }, kineticScroll: { mouse: true, touch: true },
       });
       this.series = this.chart.addSeries(LW.CandlestickSeries, candleLook());
       mark?.(this.el.children[1], this.chart);

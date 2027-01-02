@@ -36,7 +36,7 @@ button:active:not(:disabled) { transform: scale(.97); }
 @keyframes tile { from { opacity: 0; transform: scale(.94); } }
 .mkt { animation: tile .32s var(--ease) calc(var(--i, 0) * 7ms) backwards; }
 .home-head, .mkt-head { animation: settle .26s var(--ease) backwards; }
-@media (min-width: 901px) { .panel-body.mine:not(.hidden) { animation: settle .28s var(--ease); } }
+
 .look-menu:not(.hidden), .ctx-menu:not(.hidden), .tz-menu:not(.hidden), .price-menu:not(.hidden) { animation: drop .16s var(--ease); }
 @keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
 .picker, .palette { flex-direction: column; } /* also while it closes */

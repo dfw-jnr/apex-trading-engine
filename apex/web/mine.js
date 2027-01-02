@@ -57,9 +57,20 @@ const ui = { tab: "results", who: "you", days: 90, turn: 0, month: null, day: nu
   for (const k of ["apex"]) me.querySelector(`#mine-who [data-who="${k}"]`)?.remove();
 })();
 // Reads for one tab. An answer that lands after another tab was opened is dropped, or it would draw over that tab.
+// Every answer is kept: a page opens at once with what it showed last time, then quietly brings itself up to date.
+const kept = new Map();
+let quietTurn = -1; // a redraw with fresh answers asks nothing more
 const read = (path) => {
-  const turn = ui.turn;
-  return new Promise((ok, no) => A.api(path).then((r) => turn === ui.turn && ok(r), (e) => turn === ui.turn && no(e)));
+  const turn = ui.turn, hit = kept.get(path);
+  if (hit && quietTurn === turn) return Promise.resolve(hit);
+  const fresh = A.api(path).then((r) => {
+    const changed = !hit || JSON.stringify(hit) !== JSON.stringify(r);
+    kept.set(path, r);
+    if (hit && changed && turn === ui.turn && !panel.querySelector('[data-panel="me"]').classList.contains("hidden")) load("me", true);
+    return r;
+  });
+  if (hit) { fresh.catch(() => {}); return Promise.resolve(hit); }
+  return new Promise((ok, no) => fresh.then((r) => turn === ui.turn && ok(r), (e) => turn === ui.turn && no(e)));
 };
 const seg = (id, key, attr) => $(id).addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -76,16 +87,17 @@ panel.querySelector(".mine-tabs").addEventListener("click", (e) => {
   load("me");
 });
 
-function load(name) {
+function load(name, quiet = false) {
   if (name === "news") return loadNews();
   ui.turn += 1;
+  if (quiet) quietTurn = ui.turn;
   ui.day = null;
   const filtered = ["results", "journal", "report"].includes(ui.tab);
   panel.querySelector(".mine-filter").classList.toggle("hidden", !filtered);
   const fn = { results: showResults, journal: showJournal, report: showReport, guard: showGuard,
     challenge: showChallenge, setups: showSetups, checklist: showChecklist }[ui.tab];
   if (ui.who === "backtest" && (ui.tab === "results" || ui.tab === "report")) { $("mine-body").innerHTML = empty(BOOK, "Backtest trades are in the Journal", "Open the Journal tab to see and write notes on them; the Backtest panel shows their results."); return; }
-  $("mine-body").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+  if (!quiet) $("mine-body").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>'; // a kept answer replaces it before it shows
   fn().catch((e) => ($("mine-body").innerHTML = `<p class="muted wide">${esc(e.message)}</p>`));
 }
 
@@ -585,3 +597,9 @@ async function propStrip() {
 }
 propStrip();
 setInterval(propStrip, 3000); // live while a trade runs; nothing is asked while the app is in the background
+
+// Me and News are asked for quietly once the chart is up, so they open with something on them.
+setTimeout(() => {
+  read(`/api/my/results?who=${ui.who}&days=${ui.days}`).catch(() => {});
+  loadNews();
+}, 7000);

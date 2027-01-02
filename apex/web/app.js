@@ -1317,7 +1317,8 @@ const label = (n) => LABELS[n] ?? n;
 let deskAsked = 0;
 async function runDesk() {
   const symbol = state.symbol, replay = state.replay, turn = ++deskAsked;
-  $("desk-list").innerHTML = `<p class="muted">The analysts are reading the chart...</p>`;
+  // The last verdict for this market stays up while a new one is worked out.
+  if ($("desk-list").dataset.symbol !== `${symbol}${replay ? "r" : ""}`) $("desk-list").innerHTML = `<p class="muted">The analysts are reading the chart...</p>`;
   try {
     const res = await api("/api/desk", { symbol, ...(state.replay ? { candles: state.candles.map(toApi) } : {}), equity: account.equity() });
     if (turn !== deskAsked || state.symbol !== symbol || state.replay !== replay) return; // an older answer: not this chart's
@@ -1326,6 +1327,7 @@ async function runDesk() {
     $("desk-verdict").innerHTML = `<small class="muted">Verdict at ${new Date(res.time).toLocaleString()}</small><b>${escapeHtml(res.verdict)}</b>${escapeHtml(res.summary)}`;
     if (watchOnly.has(state.symbol)) { clearPlan(); $("desk-plan").innerHTML = `<p class="muted">${escapeHtml(state.symbol)} is for watching only, so there's no trade plan.</p>`; }
     else renderPlan(res);
+    $("desk-list").dataset.symbol = `${symbol}${replay ? "r" : ""}`;
     $("desk-list").innerHTML = res.opinions.map((o) => `
       <article class="opinion">
         <header><i class="face ${o.stance}">${o.analyst[0]}</i><span>${o.analyst}</span><span class="stance ${o.stance}">${o.stance}</span></header>
@@ -3285,4 +3287,4 @@ function watchElsewhere() {
   setInterval(checkProp, 30_000);
   setInterval(checkNews, 60_000);
 }
-import("/static/mine.js?v=20270102s").catch((e) => console.error("mine.js", e));
+import("/static/mine.js?v=20270103x").catch((e) => console.error("mine.js", e));

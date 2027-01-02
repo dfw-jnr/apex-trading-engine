@@ -4,7 +4,7 @@
 
 import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231q";
 import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231q";
-import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270102a";
+import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270102b";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -61,12 +61,14 @@ const HOW = {
   range: "drag to measure price, % and time", prange: "drag to measure price", drange: "drag to count candles and time",
   vwap: "tap the candle to start from", alert: "tap a price to be told when it is reached",
 };
-const TITLES = ["", "Lines", "Channels", "Fibonacci", "Shapes", "Arrows", "Notes", "Trade and measure", ""];
+const TITLES = ["", "Lines", "Channels", "Pitchforks", "Fibonacci", "Gann", "Shapes", "Arrows", "Notes", "Trade and measure", ""];
 const GROUPS = [
   ["cursor"],
   ["trend", "ray", "info", "extended", "angle", "hline", "hray", "vline", "cross"],
   ["channel", "regression", "flat", "disjoint"],
-  ["fib"],
+  ["pitchfork", "schiff", "modschiff", "insidefork"],
+  ["fib", "fibext", "fibchannel", "fibtime", "fibfan", "fibtrendtime", "fibcircles", "fibspiral", "fibarcs", "fibwedge", "pitchfan"],
+  ["gannbox", "gannsqfixed", "gannsquare"],
   ["brush", "highlighter", "rect", "rotrect", "path", "circle", "ellipse", "polyline", "triangle", "arc", "curve"],
   ["marker", "arrow", "arrowup", "arrowdown"],
   ["text"],
@@ -597,13 +599,15 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       span: (sec) => { const m = Math.abs(sec) / 60; return m >= 1440 ? `${(m / 1440).toFixed(1)}d` : m >= 60 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${Math.round(m)}m`; },
       el: (name, attrs) => el(name, attrs, g),
       line, fill,
+      lvl: (x1, y1, x2, y2, color) => { el("line", { x1, y1, x2, y2, class: "hit" }, g); el("line", { x1, y1, x2, y2, class: "stroke", style: `stroke:${color}` }, g); },
       hitFill: (name, attrs) => el(name, { ...attrs, class: "invisible hit-fill" }, g),
       path: (dp) => { el("path", { d: dp, class: "hit" }, g); el("path", { d: dp, class: "stroke" }, g); },
       head: (x1, y1, x2, y2) => {
         const q = Math.atan2(y2 - y1, x2 - x1), s = 9 + 2 * (d.w || 2), at = (o, n = s) => `${x2 - n * Math.cos(q + o)},${y2 - n * Math.sin(q + o)}`;
         el("path", { d: `M${x2},${y2}L${at(0.42)}L${at(0, s * 0.78)}L${at(-0.42)}Z`, class: "arrowfill hit-fill" }, g);
       },
-      label: (x, y, text, anchor = "start") => label(x, y, text, "note", anchor, g, c),
+      label: (x, y, text, anchor = "start", color = c) => label(x, y, text, "note", anchor, g, color),
+      stretch: (x1, y1, x2, y2, both) => stretch(x1, y1, x2, y2, both, W, H),
       pill: (x, y, lines, cls = "") => pill(x, y, lines, cls, g, W, H, c),
       guide: () => { const dp = `M${pts.map(([x, y]) => `${x},${y}`).join("L")}`; el("path", { d: dp, class: "hit" }, g); el("path", { d: dp, class: "stroke mid" }, g); },
     };

@@ -986,6 +986,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         bots.start()
         maps.start()
         practice.start()
+        live.start()
         guest_brokers.start()
 
         watchlist.get()  # Home's boxes are filled right after a start, before anyone opens it

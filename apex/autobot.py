@@ -85,7 +85,8 @@ class AutoBot:
         self.quote = quote  # symbol -> {"bid", "ask"}: entries pay the spread like a real account
         self.lock = threading.RLock()
         self.state = self._load()
-        self.guard = LossProtection(replace(risk))
+        self.guard = self._load_guard()
+        self._bar: pd.Timestamp | None = None  # the candle the pause after a losing streak last counted
         self.status: dict[str, dict] = {}
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -112,7 +113,16 @@ class AutoBot:
         fresh = json.loads(json.dumps(DEFAULT_STATE))
         return {**fresh, **doc} if isinstance(doc, dict) else fresh
 
+    def _load_guard(self) -> LossProtection:
+        """Loss protection with its losing streak and pause as they were: a restart used to end the pause."""
+        guard = LossProtection(replace(self.risk))
+        was = self.state.get("streak") or {}
+        guard.consecutive_losses = int(was.get("losses") or 0)
+        guard.cooldown_left = int(was.get("pause") or 0)
+        return guard
+
     def _save(self) -> None:
+        self.state["streak"] = {"losses": self.guard.consecutive_losses, "pause": self.guard.cooldown_left}
         save_text(self.path, json.dumps(self.state, default=str))
 
     def _log(self, msg: str, notify: bool = False) -> None:
@@ -356,7 +366,9 @@ class AutoBot:
                 with self.lock:
                     self.status[symbol] = {**self.status.get(symbol, {}), "error": str(exc)[:200]}
         with self.lock:
-            self.guard.on_bar(now, self.equity())
+            bar = now.floor(self.engine.timeframes[0])
+            self.guard.on_bar(now, self.equity(), new_bar=self._bar is not None and bar > self._bar)
+            self._bar = bar
             self._save()
 
     def _step_symbol(self, symbol: str, now: pd.Timestamp, trade: bool) -> None:
@@ -516,6 +528,7 @@ class BotBook:
         for b in bots:
             with b.lock:
                 b.state = b._load()
+                b.guard = b._load_guard()
         for f in self.folder.glob("*.json") if self.folder.is_dir() else []:
             self.get(f.stem)
 

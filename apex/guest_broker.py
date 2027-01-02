@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import shutil
 import threading
@@ -51,6 +52,9 @@ def _local() -> Path:
     return Path(os.getenv("LOCALAPPDATA") or Path.home()) / "apex"
 
 
+NOT_OPEN = "That trade isn't open on your account."
+
+
 class GuestBrokers:
     def __init__(self, data_dir: Path, secrets: Path | None = None, terminals: Path | None = None,
                  terminal: Callable[[dict], Any] | None = None, clock: Callable[[], float] = time.time,
@@ -68,7 +72,7 @@ class GuestBrokers:
         self.max_running, self.idle = max_running, idle
         self.terms: dict[str, list] = {}  # gid -> [handle, last used]
         self.lock = threading.RLock()
-        self.locks: dict[str, threading.Lock] = {}
+        self.locks: dict[str, threading.RLock] = {}
         self.active = None  # () -> bool: False while another laptop is the active one
 
     # ------------------------------------------------------------------ files
@@ -77,6 +81,11 @@ class GuestBrokers:
     def owner(self) -> dict:
         s = read_json(self.settings_path, {})
         return {**OWNER_DEFAULTS, **(s if isinstance(s, dict) else {})}
+
+    def _lock(self, gid: str) -> Any:
+        """Held from reading a guest's file to saving it: two at once would undo each other (a bot switched off
+        while an order was on its way came back on)."""
+        return self.locks.setdefault(gid, threading.RLock())
 
     def _path(self, gid: str) -> Path:
         if not gid.isalnum():
@@ -126,11 +135,12 @@ class GuestBrokers:
         save_text(self.settings_path, json.dumps(s))
         if s["stopped"]:  # the kill switch: every guest's bot off
             for gid in self.guests():
-                d = self._load(gid)
-                if d["bot"].get("on"):
-                    d["bot"]["on"] = False
-                    self._log(gid, d, "The owner stopped all guest trading: your bot is off.")
-                    self._save(gid, d)
+                with self._lock(gid):
+                    d = self._load(gid)
+                    if d["bot"].get("on"):
+                        d["bot"]["on"] = False
+                        self._log(gid, d, "The owner stopped all guest trading: your bot is off.")
+                        self._save(gid, d)
         return s
 
     def guests(self) -> list[str]:
@@ -216,6 +226,7 @@ class GuestBrokers:
             while True:
                 time.sleep(60)
                 try:
+                    self.retry()
                     self.reap()
                 except Exception:  # noqa: BLE001
                     log.exception("guest terminals: reap failed")
@@ -235,7 +246,7 @@ class GuestBrokers:
         if gid not in self.terms and not start:  # MetaTrader isn't started just to look
             return {**base, "account": d.get("seen"), "positions": None}
         try:
-            with self.locks.setdefault(gid, threading.Lock()):
+            with self._lock(gid):
                 m = self._term(gid, d)
                 info = m.account_info()
                 pos = [p for p in (m.positions_get() or [])]
@@ -260,7 +271,7 @@ class GuestBrokers:
             raise GuestError("The account number should be digits only.")
         if not server or not password:
             raise GuestError("Type the server exactly as MetaTrader shows it, and the account's password.")
-        with self.locks.setdefault(gid, threading.Lock()):
+        with self._lock(gid):
             if self._load(gid).get("login"):
                 self.unlink(gid)
             d = {**self._load(gid), "email": email, "login": int(login), "server": server}
@@ -297,6 +308,10 @@ class GuestBrokers:
         return self.status(gid)
 
     def unlink(self, gid: str) -> dict:
+        with self._lock(gid):
+            return self._unlink(gid)
+
+    def _unlink(self, gid: str) -> dict:
         with self.lock:
             self._stop(gid)
         self._set_secret(gid, None)
@@ -309,6 +324,7 @@ class GuestBrokers:
             d.pop(k, None)
         d["bot"]["on"] = False
         d["tickets"] = {}
+        d.pop("closing", None)
         self._save(gid, d)
         return self.status(gid)
 
@@ -323,10 +339,9 @@ class GuestBrokers:
 
     def order(self, gid: str, symbol: str, side: str, volume: float, sl: float, tp: float | None = None,
               confirm: bool = False) -> dict:  # fmt: skip
-        from apex.providers import practice_only
+        from apex.providers import practice_only, watch_only
 
-        d = self._load(gid)
-        self._may_trade(d)
+        self._may_trade(self._load(gid))
         if not confirm:
             raise GuestError("Confirm the order first.")
         side = str(side).upper()
@@ -334,13 +349,19 @@ class GuestBrokers:
             raise GuestError("Choose Buy or Sell.")
         if practice_only(symbol):
             raise GuestError("That market is for practice only.")
+        if watch_only(symbol):
+            raise GuestError("That market is for watching only.")
         try:
             volume, sl, tp = float(volume), float(sl or 0), float(tp or 0)
         except (TypeError, ValueError) as e:
             raise GuestError("Lots, stop loss and take profit must be numbers.") from e
+        if not all(math.isfinite(x) for x in (volume, sl, tp)) or tp < 0:
+            raise GuestError("Lots, stop loss and take profit must be numbers.")
         if volume <= 0 or sl <= 0:
             raise GuestError("Every order needs a size and a stop loss.")
-        with self.locks.setdefault(gid, threading.Lock()):
+        with self._lock(gid):
+            d = self._load(gid)
+            self._may_trade(d)  # again: it may have been stopped while another order was being sent
             m = self._term(gid, d)
             r, msg = self._send(m, symbol, side == "BUY", volume, sl, tp, HAND, "APEX guest")
             self._log(gid, d, msg)
@@ -350,10 +371,12 @@ class GuestBrokers:
         return self.status(gid)
 
     def close(self, gid: str, ticket: int) -> dict:
-        d = self._load(gid)
-        if not d.get("login"):  # closing is allowed even with the kill switch on: it only lowers risk
+        if not self._load(gid).get(
+            "login"
+        ):  # closing is allowed even with the kill switch on: it only lowers risk
             raise GuestError("Link your MetaTrader account first.")
-        with self.locks.setdefault(gid, threading.Lock()):
+        with self._lock(gid):
+            d = self._load(gid)
             m = self._term(gid, d)  # this guest's own terminal: another account's ticket isn't there
             ok, msg = self._close(m, int(ticket))
             self._log(gid, d, msg)
@@ -364,6 +387,10 @@ class GuestBrokers:
 
     def set_bot(self, gid: str, on: bool | None = None, risk_pct: float | None = None,
                 daily_loss_pct: float | None = None, accept: bool = False) -> dict:  # fmt: skip
+        with self._lock(gid):
+            return self._set_bot(gid, on, risk_pct, daily_loss_pct, accept)
+
+    def _set_bot(self, gid: str, on, risk_pct, daily_loss_pct, accept) -> dict:
         d = self._load(gid)
         if on:
             self._may_trade(d)
@@ -450,9 +477,11 @@ class GuestBrokers:
         )
 
     def _close(self, m: Any, ticket: int) -> tuple[bool, str]:
-        pos = m.positions_get(ticket=ticket) or []
+        pos = m.positions_get(ticket=ticket)
+        if pos is None:
+            return False, "MetaTrader can't show your open trades right now."
         if not pos:
-            return False, "That trade isn't open on your account."
+            return False, NOT_OPEN
         p = pos[0]
         tick = m.symbol_info_tick(p.symbol)
         si = m.symbol_info(p.symbol)
@@ -478,7 +507,9 @@ class GuestBrokers:
         """Each of the owner's bot trades (open/close/modify), copied onto the guests who switched their bot on."""
         if self.active and not self.active():
             return
-        if self.owner["stopped"]:
+        if (
+            self.owner["stopped"] and event != "close"
+        ):  # closing only lowers risk: a copy is never left behind
             return
         for gid in self.guests():
             d = self._load(gid)
@@ -487,27 +518,59 @@ class GuestBrokers:
             threading.Thread(target=self._bot_one, args=(gid, event, t), daemon=True).start()
 
     def _bot_one(self, gid: str, event: str, t: dict) -> None:
-        with self.locks.setdefault(gid, threading.Lock()):
+        with self._lock(gid):
             d = self._load(gid)
             try:
                 m = self._term(gid, d)
                 if event == "open":
                     self._bot_open(gid, d, m, t)
                 elif event == "close" and t["id"] in d["tickets"]:
-                    ok, msg = self._close(m, int(d["tickets"].pop(t["id"])["ticket"]))
-                    self._log(gid, d, f"Bot: {msg}")
+                    self._bot_close(gid, d, m, t["id"])
                 elif event == "modify" and t["id"] in d["tickets"]:
                     self._bot_modify(gid, d, m, t)
             except Exception as e:  # noqa: BLE001 - the owner's bot carries on whatever a guest's broker says
                 self._log(gid, d, f"Bot {event} {t.get('symbol')}: failed: {e}")
+                if event == "close" and t["id"] in d["tickets"]:
+                    d.setdefault("closing", {})[t["id"]] = 1
             self._save(gid, d)
+
+    def _bot_close(self, gid: str, d: dict, m: Any, tid: str) -> None:
+        """Close a copied trade. Its ticket is forgotten only once it is gone; until then `retry` tries again."""
+        ok, msg = self._close(m, int(d["tickets"][tid]["ticket"]))
+        tries = d.get("closing", {}).get(tid, 0)
+        if ok or msg == NOT_OPEN:
+            d["tickets"].pop(tid)
+            d.get("closing", {}).pop(tid, None)
+        else:
+            d.setdefault("closing", {})[tid] = tries + 1
+        if ok or tries in (0, 5):  # not every minute
+            self._log(gid, d, f"Bot: {msg}" + ("" if ok or msg == NOT_OPEN else " APEX keeps trying."))
+
+    def retry(self) -> None:
+        """Bot trades that couldn't be closed on a guest's account: tried again every minute."""
+        if self.active and not self.active():
+            return
+        for gid in self.guests():
+            if not self._load(gid).get("closing"):
+                continue
+            with self._lock(gid):
+                d = self._load(gid)
+                for tid in list(d.get("closing") or {}):
+                    if tid not in d["tickets"]:
+                        d["closing"].pop(tid)
+                        continue
+                    try:
+                        self._bot_close(gid, d, self._term(gid, d), tid)
+                    except Exception:  # noqa: BLE001 - next minute again
+                        log.warning("guest %s: closing %s failed again", gid, tid, exc_info=True)
+                self._save(gid, d)
 
     def wants(self, d: dict, t: dict) -> str | None:
         """Why a bot trade is not taken on this guest's account (None: take it)."""
         from apex.live import LiveAccount, _epoch
         from apex.providers import practice_only
 
-        if not d["bot"].get("on"):
+        if not d["bot"].get("on") or self.owner["stopped"]:
             return "bot off"
         if t["id"] in d["tickets"]:
             return "already open"
@@ -531,6 +594,8 @@ class GuestBrokers:
                 self._log(gid, d, f"Bot: {t.get('symbol')} not copied, {why}.")
             return
         info = m.account_info()
+        if info is None:
+            raise GuestError("MetaTrader isn't signed in to the account right now.")
         balance, equity = float(info.balance), float(info.equity)
         day = time.strftime("%Y-%m-%d", time.gmtime(self.clock()))
         if d.get("day", {}).get("date") != day:
@@ -584,7 +649,9 @@ class GuestBrokers:
 
     def _bot_modify(self, gid: str, d: dict, m: Any, t: dict) -> None:
         k = d["tickets"][t["id"]]
-        pos = m.positions_get(ticket=int(k["ticket"])) or []
+        pos = m.positions_get(ticket=int(k["ticket"]))
+        if pos is None:
+            raise GuestError("MetaTrader can't show the open trades right now.")
         if not pos:
             d["tickets"].pop(t["id"], None)
             return

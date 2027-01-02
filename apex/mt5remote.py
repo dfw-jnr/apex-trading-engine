@@ -125,6 +125,7 @@ class RemoteMT5:
 
         self._local = local
         self._lock = threading.Lock()
+        self._lost = False  # an answer never came: whatever arrives now belongs to an older question
         ctx = mp.get_context("spawn")
         self._conn, child = ctx.Pipe()
         self._proc = ctx.Process(
@@ -141,7 +142,7 @@ class RemoteMT5:
 
     @property
     def alive(self) -> bool:
-        return self._proc.is_alive()
+        return not self._lost and self._proc.is_alive()
 
     def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
         with self._lock:
@@ -149,6 +150,10 @@ class RemoteMT5:
                 raise RuntimeError("its MetaTrader stopped")
             self._conn.send((name, args, kwargs))
             if not self._conn.poll(60):
+                # Its late answer would be read as the next question's: an order's result taken for a list of
+                # trades. So this helper is done for; the next use starts a fresh one (MetaTrader stays open).
+                self._lost = True
+                self._proc.terminate()
                 raise RuntimeError(f"MetaTrader did not answer {name}")
             kind, value, err = self._conn.recv()
         if kind == "err":

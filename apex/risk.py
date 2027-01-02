@@ -70,13 +70,14 @@ class LossProtection:
     halted: bool = False
     reason: str | None = None
 
-    def on_bar(self, time: pd.Timestamp, equity: float) -> None:
-        """Call once per bar with the current equity."""
+    def on_bar(self, time: pd.Timestamp, equity: float, new_bar: bool = True) -> None:
+        """Call once per bar with the current equity. Called more often (the bot looks every minute), say with
+        `new_bar` whether a bar has passed: the pause after a losing streak is counted in bars."""
         if self.day != time.date():
             self.day = time.date()
             self.day_start_equity = equity
         self.peak_equity = max(self.peak_equity, equity)
-        if self.cooldown_left > 0:
+        if new_bar and self.cooldown_left > 0:
             self.cooldown_left -= 1
         if self.peak_equity and 1 - equity / self.peak_equity >= self.settings.max_drawdown:
             self.halted = True

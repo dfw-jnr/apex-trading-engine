@@ -86,6 +86,15 @@ def unseal(token: str) -> str:
     return _dpapi(base64.b64decode(token), False).decode()
 
 
+def held(m: Any, **kw: Any) -> list:
+    """The account's open trades. MetaTrader answers None when it couldn't look (busy, reconnecting): that is an
+    error, not "no trades". Taking it for none made APEX forget trades it had copied, and never close them."""
+    got = m.positions_get(**kw)
+    if got is None:
+        raise RuntimeError("MetaTrader can't show the open trades right now")
+    return list(got)
+
+
 def secrets_path() -> Path:
     """This laptop's own password file: outside the (possibly shared) data folder."""
     if os.getenv("APEX_SECRETS_FILE"):
@@ -104,6 +113,10 @@ class LiveAccount:
         self.terms: dict[str, Any] = {}
         self.locks: dict[str, threading.Lock] = {}
         self.active = None  # () -> bool: False while another laptop is the active one (apex.active)
+        self._trade_locks: dict[
+            str, threading.Lock
+        ] = {}  # bot trade -> its open, moves and close, one at a time
+        self._ended: list[str] = []  # bot trades already closed: an open arriving late must not enter
         self.prop_guard = (
             None  # (account, mt5) -> (ok, max risk %, why): the prop challenge's rules (apex.propwatch)
         )
@@ -502,7 +515,7 @@ class LiveAccount:
                 try:
                     with self.locks.setdefault(k, threading.Lock()):
                         oi = self._refresh(a, own)
-                        live_now = {int(p.ticket) for p in own.positions_get() or []}
+                        live_now = {int(p.ticket) for p in held(own)}
                     gone = [i for i, ref in a["tickets"].items() if int(ref["ticket"]) not in live_now]
                     for i in gone:
                         a["tickets"].pop(i)
@@ -518,8 +531,11 @@ class LiveAccount:
                     pass
             if info is not None and str(info.login) == k and info.server == a["server"] and a["tickets"]:
                 # Trades closed on the broker's side (their own stop or target, or by hand) stop counting.
-                with LOCK:
-                    live_now = {int(p.ticket) for p in self.mt5.positions_get() or []}
+                try:
+                    with LOCK:
+                        live_now = {int(p.ticket) for p in held(self.mt5)}
+                except Exception:  # noqa: BLE001 - can't be read right now: nothing is known to have closed
+                    live_now = {int(ref["ticket"]) for ref in a["tickets"].values()}
                 gone = [i for i, ref in a["tickets"].items() if int(ref["ticket"]) not in live_now]
                 for i in gone:
                     a["tickets"].pop(i)
@@ -554,10 +570,10 @@ class LiveAccount:
             try:
                 with LOCK if main else self.locks.setdefault(k, threading.Lock()):
                     deals = list(m.history_deals_get(since, time.time() + 86400) or [])
-                    held = list(m.positions_get() or [])
+                    mine = list(m.positions_get() or [])
             except Exception:  # noqa: BLE001 - an account that can't be read right now is left out
                 continue
-            out.append({"login": int(a["login"]), "kind": a.get("kind"), "deals": deals, "positions": held})
+            out.append({"login": int(a["login"]), "kind": a.get("kind"), "deals": deals, "positions": mine})
         return out
 
     def overview(self) -> list[dict]:
@@ -580,9 +596,9 @@ class LiveAccount:
             try:
                 with LOCK if main else self.locks.setdefault(k, threading.Lock()):
                     deals = m.history_deals_get(0, now + 86400) or []
-                    held = m.positions_get() or []
+                    mine = m.positions_get() or []
                 res = results(list(deals), MAGIC, now - now % 86400)
-                open_pnl = sum(float(p.profit) + float(p.swap) for p in held)
+                open_pnl = sum(float(p.profit) + float(p.swap) for p in mine)
                 row.update(
                     results=res, open_pnl=round(open_pnl, 2), today=round(res["today_closed"] + open_pnl, 2),
                     positions=[{
@@ -590,7 +606,7 @@ class LiveAccount:
                         "entry": float(p.price_open), "price": float(p.price_current), "sl": float(p.sl) or None,
                         "tp": float(p.tp) or None, "pnl": round(float(p.profit) + float(p.swap), 2),
                         "apex": int(p.magic) == MAGIC,
-                    } for p in held],
+                    } for p in mine],
                 )  # fmt: skip
             except Exception:  # noqa: BLE001 - the balance is still shown
                 log.warning("could not read the account's trades", exc_info=True)
@@ -634,6 +650,16 @@ class LiveAccount:
 
     def on_bot(self, event: str, t: dict, **_: Any) -> None:
         """Called with each bot open/close; copies it onto every account switched on for it."""
+        # Each event comes in its own thread: a close waits for its trade's open to finish, or it would find
+        # nothing to close and leave the copy running.
+        with self._trade_locks.setdefault(t["id"], threading.Lock()):
+            if event == "close":
+                self._ended = [*self._ended, t["id"]][-300:]
+            elif t["id"] in self._ended:
+                return
+            self._on_bot(event, t)
+
+    def _on_bot(self, event: str, t: dict) -> None:
         if self.active and not self.active():
             return  # another laptop copies the trades
         if event == "open" and time.time() - _epoch(t.get("time")) > FRESH_SECONDS:
@@ -654,6 +680,10 @@ class LiveAccount:
                     )
                     self._log(f"{a['login']} {t.get('symbol')}: not copied, top-tier only "
                               f"(needs gold or NAS100 at 60%+{crypto}, this was {abs(t.get('score') or 0) * 100:.0f}%).")  # fmt: skip
+        if event == "close":
+            for a in todo:  # opened without an answer and not found yet: close it as soon as it is
+                if t["id"] in a.get("unsure", {}):
+                    a["unsure"][t["id"]]["close"] = True
         todo = [a for a in todo
                 if (event == "open" and self.wants(a, t) and t["id"] not in a["tickets"])
                 or (event in ("close", "modify") and t["id"] in a["tickets"])]  # fmt: skip
@@ -671,9 +701,75 @@ class LiveAccount:
                     else:
                         self._close(a, t, m)
             except Exception as e:  # noqa: BLE001 - the bot carries on whatever the broker says
-                self._log(f"{a['login']} {t.get('symbol')}: {event} failed: {e}")
+                self._log(f"{a['login']} {t.get('symbol')}: {event} failed: {e}"
+                          + (". APEX keeps trying." if event == "close" else ""))  # fmt: skip
+                if event == "close" and t["id"] in a["tickets"]:
+                    a.setdefault("closing", {})[t["id"]] = {"symbol": t.get("symbol"), "tries": 1,
+                                                            "next": time.time() + 30}  # fmt: skip
+                elif event == "open" and t["id"] not in a["tickets"]:
+                    # No answer can still mean it went through: look for it for a while (see retry).
+                    a.setdefault("unsure", {})[t["id"]] = {"symbol": t.get("symbol"), "side": t.get("side"),
+                                                           "entry": t.get("entry"), "at": time.time()}  # fmt: skip
         if todo or skipped:
             self._save()
+
+    def retry(self, now: float | None = None) -> None:
+        """Closes the broker refused or MetaTrader didn't answer are tried again until the trade is gone: every
+        30 seconds at first, then up to every 15 minutes. And opens without an answer are looked for."""
+        if self.active and not self.active():
+            return
+        now = now or time.time()
+        for a in list(self.state["accounts"].values()):
+            closing, unsure = a.get("closing") or {}, a.get("unsure") or {}
+            due = [i for i, c in closing.items() if c["next"] <= now]
+            if not due and not unsure:
+                continue
+            on = self._main_info()
+            for i in list(unsure):
+                u = unsure[i]
+                with self._trade_locks.setdefault(i, threading.Lock()):
+                    try:
+                        if i not in a["tickets"]:
+                            m, lock = self._handle(a, on)
+                            with lock:
+                                self._refresh(a, m)
+                                self._adopt(a, {"id": i, **u}, self._symbol(u["symbol"], m), m)
+                    except Exception:  # noqa: BLE001 - look again next time
+                        log.debug("looking for %s failed", i, exc_info=True)
+                    if i in a["tickets"] and u.get("close"):
+                        closing[i] = {"symbol": u["symbol"], "tries": 0, "next": now}
+                        a["closing"] = closing
+                        due.append(i)
+                    if i in a["tickets"] or now - u["at"] > 900:
+                        unsure.pop(i, None)
+            for i in due:
+                c = closing[i]
+                with self._trade_locks.setdefault(i, threading.Lock()):
+                    try:
+                        if i in a["tickets"]:
+                            m, lock = self._handle(a, on)
+                            with lock:
+                                self._refresh(a, m)
+                                self._close(a, {"id": i, "symbol": c["symbol"]}, m)
+                        closing.pop(i, None)
+                    except Exception as e:  # noqa: BLE001
+                        c["tries"] += 1
+                        c["next"] = now + min(30 * 2 ** min(c["tries"], 6), 900)
+                        if c["tries"] in (3, 10):  # said twice, not every time
+                            self._log(f"{a['login']} {c['symbol']}: still not closed ({e}). APEX keeps trying; "
+                                      "you can also close it in MetaTrader.")  # fmt: skip
+            self._save()
+
+    def start(self, every: float = 15.0) -> None:
+        def run():
+            while True:
+                time.sleep(every)
+                try:
+                    self.retry()
+                except Exception:  # noqa: BLE001 - one bad round must not end the retries
+                    log.exception("broker retries failed")
+
+        threading.Thread(target=run, name="apex-live-retry", daemon=True).start()
 
     def copy_open(self, login: str, trades: list[dict]) -> dict:
         """The bot's open trades, copied now at today's prices (the person pressed the button)."""
@@ -872,7 +968,7 @@ class LiveAccount:
         """Move the copy's stop with the bot's (profit protection), shifted by the copy's own entry."""
         mt5 = m or self.mt5
         ref = a["tickets"][t["id"]]
-        pos = next(iter(mt5.positions_get(ticket=ref["ticket"]) or []), None)
+        pos = next(iter(held(mt5, ticket=ref["ticket"])), None)
         if pos is None:
             return
         si = mt5.symbol_info(pos.symbol)
@@ -906,9 +1002,10 @@ class LiveAccount:
 
     def _close(self, a: dict, t: dict, m: Any = None) -> None:
         mt5 = m or self.mt5
-        ref = a["tickets"].pop(t["id"])
-        pos = next(iter(mt5.positions_get(ticket=ref["ticket"]) or []), None)
+        ref = a["tickets"][t["id"]]  # forgotten only once it is really closed
+        pos = next(iter(held(mt5, ticket=ref["ticket"])), None)
         if pos is None:
+            a["tickets"].pop(t["id"])
             self._log(f"{a['login']} {t['symbol']}: already closed (its own stop or target).")
             return
         sell = pos.type == mt5.POSITION_TYPE_BUY
@@ -920,6 +1017,6 @@ class LiveAccount:
             "type_filling": self._filling(pos.symbol, mt5),
         })  # fmt: skip
         if r is None or r.retcode != mt5.TRADE_RETCODE_DONE:
-            a["tickets"][t["id"]] = ref  # try again next time
             raise RuntimeError(f"close rejected ({getattr(r, 'retcode', None)})")
+        a["tickets"].pop(t["id"])
         self._log(f"{a['login']} {t['symbol']}: closed @ {r.price:g} ({pos.profit:+.2f}).")

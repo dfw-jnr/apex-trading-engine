@@ -78,6 +78,7 @@ class AutoBot:
         self.interval = interval
         self.fx = fx  # apex.money.Fx: dollars per price unit on non-dollar markets
         self.trial = False  # the owner's bot also runs the practice trials (TRIALS)
+        self.learner = None  # the owner's bot: writes the diary and the lessons on each trade (apex.lessons)
         self.telegram = False  # the Telegram signals follow this bot's markets (the owner's bot)
         self.tell = (
             None  # the owner's bot: (message) -> sends the important ones privately (apex.owner_alerts)
@@ -254,6 +255,7 @@ class AutoBot:
                 "telegram": self.telegram,
                 "protection": self.guard.status(),
                 "paused": brake.paused(self.state["closed"], pd.Timestamp.now(tz="UTC")),
+                "learning": self.learner.summary() if self.learner else None,
                 "trials": [
                     m.summary(self._trial(k), {k: v.get("price") for k, v in self.status.items()})
                     for k, m in TRIALS.items()
@@ -479,6 +481,13 @@ class AutoBot:
             until = brake.paused_until(self.state["closed"], symbol, t["strategy"], now)
             if until is not None:  # practice only: real accounts sit this strategy out for now
                 t["paused_until"] = until.isoformat()
+            if self.learner:
+                try:  # for the diary and the practice account with lessons: the trade itself stays as it is
+                    due = [e["time"] for e in NEWS.upcoming(symbol, now) if e["time"] >= now]
+                    wait = int((due[0] - now).total_seconds() // 60) if due else None
+                    self.learner.stamp(t, row, done, now, wait)
+                except Exception:  # noqa: BLE001
+                    log.warning("couldn't write down what %s looked like", symbol, exc_info=True)
             self.state["open"].append(t)
             self._mirror("open", t)
             self._log(

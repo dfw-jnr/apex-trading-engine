@@ -43,6 +43,9 @@ def trades_from_deals(deals: list, magic: int) -> list[dict]:
             t["side"] = "BUY" if int(d.type) == 0 else "SELL"
             t["open"], t["entry"] = int(d.time), float(d.price)
             t["volume"] += float(d.volume)
+            note = str(getattr(d, "comment", "") or "")
+            if t["by"] == "APEX" and note.startswith("APEX bot "):  # the bot trade this is a copy of
+                t["copy_of"] = note.removeprefix("APEX bot ").strip()
         else:  # out, or in/out
             t["close"], t["exit"], t["closed"] = int(d.time), float(d.price), True
             if t["side"] is None:  # opened before the history we were given

@@ -2461,11 +2461,26 @@ function renderBot() {
     return `<div class="row"><b class="with-mi">${marketIcon(sym)}${sym}</b><b class="${sig === "BUY" ? "pos" : sig === "SELL" ? "neg" : ""}">${sig}</b><span class="muted">${note}</span></div>`;
   }).join("") || `<p class="muted">Pick at least one market.</p>`;
   $("bot-telegram").classList.toggle("hidden", !s.telegram);
+  $("bot-learning").innerHTML = s.learning ? learningHtml(s.learning) : "";
   $("bot-trial").innerHTML = (s.trials || []).map(trialHtml).join("");
   $("bot-positions").innerHTML = s.open.length ? s.open.map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${lots(t.symbol, t.volume)} @ ${fmt(t.entry, decimals(t.entry))}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><button data-bot-close="${t.id}">Close</button></div>`).join("") : `<p class="muted">No open positions.</p>`;
   $("bot-history").innerHTML = s.closed.slice(0, 15).map((t) => `<div class="row"><b class="${t.dir > 0 ? "pos" : "neg"}">${t.side}</b><span>${marketIcon(t.symbol)}<b>${t.symbol}</b> ${t.reason}</span><span class="${t.pnl >= 0 ? "pos" : "neg"}">${fmt(t.pnl, 2)}</span><span></span></div>`).join("") || `<p class="muted">No trades yet.</p>`;
   $("bot-log").innerHTML = s.log.map((l) => `<div><span class="muted">${new Date(l.time).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span> ${escapeHtml(l.msg)}</div>`).join("") || `<p class="muted">Nothing yet.</p>`;
   $("bot-notify").textContent = s.notifications ? "Phone notifications are on for every trade." : "";
+}
+// What the bot learned from its own trades (apex/lessons.py): a practice account only, never copied.
+function learningHtml(l) {
+  const head = "<h3>What the bot has learned</h3>";
+  if (!l.ready) return `${head}<p class="muted">Reading the trades so far. This takes a few minutes after APEX starts.</p>`;
+  const r = (x) => `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${x.toFixed(1)}R</span>`;
+  const row = (x, tag) => `<p><b>${tag}</b> ${escapeHtml(x.text)} <span class="muted">(${x.trades} trades, ${x.wins} won, ${r(x.total_r)})</span></p>`;
+  const n = l.recorded, acct = (name, a) => `<div><small>${name}</small><b>${fmt(a.balance, 2)}</b><small>${a.trades} trades, ${a.wins} won, ${r(a.total_r)}</small></div>`;
+  return `${head}
+    <p class="muted">${n.total} trades recorded, won and lost: ${n.bot} by the bot, ${n.telegram} Telegram signals, ${n.broker} on broker accounts, ${n.you} by you, ${n.trial} in trials. <a class="muted" href="/api/diary.csv">Download them all</a></p>
+    ${l.lessons.map((x) => row(x, x.action === "skip" ? "Skip:" : "Trade bigger:")).join("") || `<p>No lesson is proven yet. ${l.markets_checked ? "" : "Older prices are still being checked. "}The bot keeps trading as normal.</p>`}
+    ${l.watching.length ? `<details><summary>Still watching (${l.watching.length})</summary>${l.watching.map((x) => row(x, x.way < 0 ? "Losing so far:" : "Winning so far:")).join("")}<p class="muted">These become lessons only if older prices show the same. The learning model can't be checked on older prices yet, so it is only watched.</p></details>` : ""}
+    <div class="metrics">${acct("Bot as it is", l.plain)}${acct("Bot with lessons", l.learned)}</div>
+    <p class="muted">The same new trades on two $10,000 practice balances. Practice only: lessons never change what is copied to your accounts. 1R is the amount risked on one trade.</p>`;
 }
 // A practice trial (apex/trial.py, apex/asia_trial.py, apex/structure_trial.py): its own trades, never copied to an account.
 function trialHtml(t) {

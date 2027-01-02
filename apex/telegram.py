@@ -286,7 +286,9 @@ class TelegramSignals:
             reasons += f" · ⚠️ {news['currency']} {news['title']} due soon"
         self.state["sent"][symbol] = when
         self.last_info = {"symbol": symbol, "side": sig, "dir": dirn, "entry": entry, "stop": stop,
-                          "dist": stop_dist, "at": now.isoformat()}  # fmt: skip
+                          "dist": stop_dist, "at": now.isoformat(), "strategy": NAMES[choice.variant],
+                          "score": None if pd.isna(row["score"]) else round(float(row["score"]), 3),
+                          "mood": regime if isinstance(regime, str) else None}  # fmt: skip
         return format_signal(
             symbol, sig, entry, stop, None if pd.isna(row["score"]) else float(row["score"]), reasons, now
         )
@@ -386,7 +388,8 @@ class TelegramSignals:
         self._say(s, text)
         results = self.state.setdefault("results", [])
         results.append({"symbol": s["symbol"], "side": s["side"], "sent": s["at"], "closed": now.isoformat(),
-                        "pips": result, "r": round(r, 2), "unit": self._unit(s), "outcome": why, "tp": hit})  # fmt: skip
+                        "pips": result, "r": round(r, 2), "unit": self._unit(s), "outcome": why, "tp": hit,
+                        **{k: s[k] for k in ("entry", "stop", "strategy", "score", "mood") if k in s}})  # fmt: skip
         del results[:-500]
 
     def _walk(

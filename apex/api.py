@@ -14,13 +14,13 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
 
 from apex import __version__, ai_analyst, money
 from apex.active import ActiveLock
-from apex.autobot import AutoBot, BotBook
+from apex.autobot import TRIALS, AutoBot, BotBook
 from apex.backtest import Backtester
 from apex.broker import BrokerError, Side, create_broker
 from apex.config import Settings
@@ -28,7 +28,8 @@ from apex.data import from_records, generate_sample, load_csv, resample
 from apex.desk import convene
 from apex.heartbeat import Heartbeat
 from apex.hours import is_stock, is_synthetic, next_open
-from apex.live import LiveAccount
+from apex.lessons import Learner
+from apex.live import MAGIC, LiveAccount
 from apex.maps import MapBook
 from apex.money import Fx, contract_size, quote_currency
 from apex.news import GUARD as NEWS
@@ -955,7 +956,31 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
     heartbeat.active = active  # only the active laptop books the offline alert
     app.config["HEARTBEAT"] = heartbeat
 
-    for part in (telegram, status_bot, bots, maps, practice, live, guest_brokers):
+    # Every closed trade in one diary, and what the bot learns from it. Practice only: it reads, and writes
+    # its opinion on the bot's trades, but never decides which trades open or are copied (apex.lessons).
+    learner = Learner(
+        Path(settings.data_dir), bot_engine, settings.risk, bot=bot,
+        practice=lambda: [practice.read_path(practice.folder / f"{i}.json") for i in sorted(practice.owner_ids)],
+        telegram=lambda: telegram.state,
+        brokers=lambda: live.history(time.time() - 365 * 86400),
+        history=_history, spread=typical_spread, trials=tuple(TRIALS), magic=MAGIC,
+    )  # fmt: skip
+    bot.learner = learner
+    app.config["LEARNER"] = learner
+
+    @app.get("/api/diary.csv")
+    def diary_csv():
+        """Every recorded trade, as a table to open in Excel."""
+        if no := _owner_only():
+            return no
+        cols = ["source", "symbol", "side", "open", "close", "entry", "exit", "pnl", "r", "reason", "strategy",
+                "score", "mood", "account"]  # fmt: skip
+        rows = [{**r, "mood": r.get("mood") or (r.get("seen") or {}).get("mood")} for r in learner.diary.rows]
+        text = pd.DataFrame(rows, columns=cols).to_csv(index=False)
+        return Response(text, mimetype="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=apex-trade-diary.csv"})  # fmt: skip
+
+    for part in (telegram, status_bot, bots, maps, practice, live, guest_brokers, learner):
         part.active = active
     active.on_activate += [live.reload, bots.reload, telegram.reload, maps.reload, push.reload, alerts.reload]
 
@@ -983,6 +1008,7 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         heartbeat.start()
         telegram.start()
         status_bot.start()
+        learner.start()
         bots.start()
         maps.start()
         practice.start()

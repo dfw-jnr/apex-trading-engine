@@ -9,7 +9,7 @@ import { smartMoney } from "/static/smc.js?v=20261231h";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
 import { KZP_FORM, KZP_ORIGINAL, KZP_START, kzp, kzpProblems } from "/static/kzp.js?v=20261231h";
 import { SHOWS, openSettings } from "/static/indset.js?v=20261231q";
-import { notify, renderSettings } from "/static/notify.js?v=20270102q";
+import { notify, renderSettings } from "/static/notify.js?v=20270102r";
 // APEX web terminal. Plain ES modules, no build step.
 const LW = window.LightweightCharts;
 const $ = (id) => document.getElementById(id);

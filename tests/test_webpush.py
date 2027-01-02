@@ -69,7 +69,7 @@ def test_each_person_gets_only_their_own_and_gone_devices_are_forgotten(tmp_path
     push.subscribe("guest", _sub(3))
     assert push.send("owner", "APEX", "Challenge: daily loss close", kind="warn", urgent=True) == 1
     assert [u[-1] for u, _ in sent] == ["1", "2"]  # never the guest's phone
-    assert len(push.subs["owner"]) == 1  # the 410 one was dropped
+    assert len(push.subs["owner"]) == 1 and push.last == [201, 410]  # the 410 one was dropped
     assert sent[0][1]["Urgency"] == "high" and sent[0][1]["Content-Encoding"] == "aes128gcm"
     auth = sent[0][1]["Authorization"]
     token, k = auth.removeprefix("vapid t=").split(", k=")
@@ -137,3 +137,31 @@ def test_a_phone_can_read_what_apex_sends_it(tmp_path):
     assert push.send("me", "APEX price alert", "XAUUSD reached 4,100", kind="alert", url="/") == 1
     msg = json.loads(_phone_reads(got[0], ua_private, auth))
     assert msg["title"] == "APEX price alert" and msg["body"] == "XAUUSD reached 4,100"
+
+
+def test_a_missing_windows_root_is_fetched_once_then_the_push_is_sent_again(monkeypatch):
+    import urllib.error
+
+    calls = []
+
+    class Ok:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout, context=None):
+        calls.append("post")
+        if len(calls) == 1:
+            raise urllib.error.URLError(
+                "[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate"
+            )
+        return Ok()
+
+    monkeypatch.setattr(wp.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(wp, "_warm_windows_roots", lambda host: calls.append(host) or True)
+    assert wp._post("https://web.push.apple.com/x", b"", {}) == 201
+    assert calls == ["post", "web.push.apple.com", "post"]

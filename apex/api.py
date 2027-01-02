@@ -668,9 +668,12 @@ def create_app(settings: Settings | None = None, start_bot: bool = False) -> Fla
         b = _push_body()
         n = push.send(account_id(_who()), "APEX test", "Phone notifications from APEX work.", kind="warn",
                       only=str(b.get("endpoint") or "") or None)  # fmt: skip
+        answer = ", ".join(str(c) if c else "no answer" for c in push.last) or "no device"
         if not n:
-            return {"error": "The test didn't go through. Turn phone notifications off and on again."}, 502
-        return {"sent": n}
+            return {
+                "error": f"The test didn't go through (push service: {answer}). Turn phone notifications off and on again."
+            }, 502
+        return {"sent": n, "answer": answer}
 
     @app.route("/api/alerts", methods=["GET", "POST"])
     def owner_alert_settings():

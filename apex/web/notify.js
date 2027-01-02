@@ -211,8 +211,9 @@ async function phonePush(el) {
         st = await pushApi("/api/push/subscribe", { subscription: sub.toJSON() });
         draw("Done. Tap “Send a test” to check.");
       } else if (b.dataset.p === "test") {
-        await pushApi("/api/push/test", { endpoint: sub.endpoint });
-        draw("Sent. It should arrive in a few seconds, also with APEX closed.");
+        draw("Sending…");
+        const r = await pushApi("/api/push/test", { endpoint: sub.endpoint });
+        draw(`Sent: the push service took it (${esc(r.answer)}). It should arrive in a few seconds, also with APEX closed.`);
       } else if (b.dataset.p === "off") {
         const end = sub.endpoint;
         await sub.unsubscribe().catch(() => {});

@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import secrets
+import ssl
 import struct
 import threading
 import time
@@ -261,6 +262,7 @@ class WebPush:
         doc = read_json(self.path, None)
         self.subs: dict[str, list[dict]] = doc if isinstance(doc, dict) else {}
         self._private: int | None = None
+        self.last: list[int] = []  # what the push services answered the last send (for the test button)
 
     # -- the key pair
     def _key(self) -> int:
@@ -359,13 +361,14 @@ class WebPush:
             "tag": f"apex-{kind}-{int(self.clock())}",
             "urgent": urgent,
         }
-        ok = 0
+        ok, self.last = 0, []
         for p, s in targets:
             try:
                 code = self.send_one(s, msg, urgent)
             except Exception:  # noqa: BLE001 - a lost notification must not stop anything
                 log.warning("push failed", exc_info=True)
                 continue
+            self.last.append(code)
             if code in (404, 410):  # the phone unsubscribed or the app was removed
                 self.unsubscribe(p, s["endpoint"])
             elif 200 <= code < 300:
@@ -379,14 +382,48 @@ class WebPush:
         threading.Thread(target=self.send, args=args, kwargs=kw, daemon=True).start()
 
 
-def _post(url: str, data: bytes, headers: dict) -> int:
+_warmed: set[str] = set()
+
+
+def _warm_windows_roots(host: str) -> bool:
+    """Windows adds a root certificate to its store only when one of its own programs first needs it, and
+    Python reads that store as it is. Apple's push service was refused as "unable to get local issuer
+    certificate" until Windows itself had connected there once, so let Windows connect once, then retry."""
+    if os.name != "nt" or host in _warmed:
+        return False
+    _warmed.add(host)
+    import subprocess
+
+    cmd = f"try {{ Invoke-WebRequest -UseBasicParsing -Method Head 'https://{host}/' -TimeoutSec 15 | Out-Null }} catch {{}}"
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], timeout=30,
+                       capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # fmt: skip
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def _post(url: str, data: bytes, headers: dict, retry: bool = True) -> int:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        # A fresh TLS context each time: urllib's shared one reads Windows' certificates once, at the first
+        # request, so a root Windows added later (see _warm_windows_roots) would never be seen.
+        with urllib.request.urlopen(req, timeout=15, context=ssl.create_default_context()) as r:  # noqa: S310
             return r.status
     except urllib.error.HTTPError as e:
+        log.warning("push service answered %s: %s", e.code, e.read()[:200])
         return e.code
-    except OSError:
+    except urllib.error.URLError as e:
+        if (
+            retry
+            and "CERTIFICATE_VERIFY_FAILED" in str(e.reason)
+            and _warm_windows_roots(urlsplit(url).hostname or "")
+        ):
+            return _post(url, data, headers, retry=False)
+        log.warning("push service unreachable: %s", e.reason)
+        return 0
+    except OSError as e:
+        log.warning("push service unreachable: %s", e)
         return 0
 
 

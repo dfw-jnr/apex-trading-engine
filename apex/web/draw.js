@@ -4,7 +4,7 @@
 
 import { FIB_PRESETS, FIB_TABS, fibApply, fibLevels, fibLook, fibSet, fibTemplate } from "/static/fib.js?v=20261231q";
 import { PALETTE, closeSettings, openSettings } from "/static/indset.js?v=20261231q";
-import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270102b";
+import { FREE, FREE_TOOLS, TOOLS } from "/static/tools.js?v=20270103r";
 import { stamp } from "/static/tz.js?v=20261230w";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -78,6 +78,7 @@ const GROUPS = [
 const INK = "var(--text)"; // black on a light chart, white on a dark one
 const COLORS = ["#2962ff"]; // what a drawing starts in
 const isPos = (d) => d.type === "long" || d.type === "short";
+const TOUCH = matchMedia("(pointer: coarse)").matches; // fingers get bigger handles
 // How strong a fill is until the slider is used: a picked colour has to be seen, or every dark one looks the same grey.
 const strength = (d, at, op) => d[op] ?? (isPos(d) ? 30 : d[at] ? 45 : 10);
 const ONE_POINT = new Set(["hline", "hray", "vline", "text", "arrowup", "arrowdown", "alert", "vwap", "cross"]);
@@ -587,13 +588,18 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     const far = (W + H) * 4 / Math.hypot(dx, dy);
     return [both ? x1 - dx * far : x1, both ? y1 - dy * far : y1, x2 + dx * far, y2 + dy * far];
   };
+  // A box's eight handles, as on the big chart platforms: round corners that resize both ways, and square
+  // handles halfway along each side that move only that side.
+  const boxHandles = (handles, x1, y1, x2, y2) => handles.push(["a", x1, y1], ["b", x2, y2], ["ca", x1, y2], ["cb", x2, y1],
+    ["ta", x1, (y1 + y2) / 2, "sq"], ["tb", x2, (y1 + y2) / 2, "sq"], ["pa", (x1 + x2) / 2, y1, "sq"], ["pb", (x1 + x2) / 2, y2, "sq"]);
+  const BOX_KEYS = new Set(["ca", "cb", "ta", "tb", "pa", "pb"]);
   // The tools of apex/web/tools.js: their points, and the helpers they draw with.
   function renderTool(d, g, W, H, c, handles, fill, line, P) {
     const spec = TOOLS[d.type];
     d.a = { ...d.pts[0] }; d.b = { ...d.pts.at(-1) }; // for what every drawing has: alerts, prices, labels
     const pts = d.pts.map(P);
     if (pts.some(([x, y]) => x == null || y == null)) return;
-    pts.forEach(([x, y], i) => handles.push([`p${i}`, x, y]));
+    if (spec.box) boxHandles(handles, ...pts[0], ...pts[1]); else pts.forEach(([x, y], i) => handles.push([`p${i}`, x, y]));
     const k = {
       d, g, W, H, c, pts, at: d.pts, bars: bars(), step: step(), x: timeToX, y: yOf, stamp, price: fmtP, size: fmtSize,
       span: (sec) => { const m = Math.abs(sec) / 60; return m >= 1440 ? `${(m / 1440).toFixed(1)}d` : m >= 60 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${Math.round(m)}m`; },
@@ -701,10 +707,11 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       const [x1, y1, x2, y2] = p;
       const [name, at] = d.type === "rect" ? ["rect", { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) }]
         : ["ellipse", { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, rx: Math.abs(x2 - x1) / 2, ry: Math.abs(y2 - y1) / 2 }];
-      fill(name, { ...at, class: "fillc" });
-      el(name, { ...at, class: "stroke invisible hit-fill" }, g);
-      if (isSel) pill((x1 + x2) / 2, Math.min(y1, y2) - 14, [`${fmtP(Math.min(d.a.p, d.b.p))} to ${fmtP(Math.max(d.a.p, d.b.p))} · ${((Math.abs(d.b.p - d.a.p) / d.a.p) * 100).toFixed(2)}%`], "", g, W, H, c);
-      handles.push(["a", x1, y1], ["b", x2, y2]);
+      // A plain rectangle is light grey with a thin dark edge until you pick colours for it.
+      const plain = d.type === "rect" && !d.color;
+      fill(name, { ...at, class: "fillc" }, plain && !d.fill && d.fo == null ? ";fill:color-mix(in srgb, #9598a1 40%, transparent)" : undefined);
+      el(name, { ...at, class: "stroke invisible hit-fill", style: plain ? `stroke:var(--rect-edge, #50535e);stroke-width:${d.w || 1}px` : null }, g);
+      if (d.type === "rect") boxHandles(handles, x1, y1, x2, y2); else handles.push(["a", x1, y1], ["b", x2, y2]);
     } else if (FREE.has(d.type)) {
       const pts = (d.points || []).map((q) => P(q)).filter(([x, y]) => x != null && y != null);
       if (pts.length < 2) return;
@@ -757,7 +764,7 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       if (d.type !== "drange") lines.push(`${sign}${Math.abs(diff).toLocaleString(undefined, { minimumFractionDigits: dd, maximumFractionDigits: dd })} (${sign}${Math.abs((diff / d.a.p) * 100).toFixed(2)}%)`);
       if (d.type !== "prange") lines.push(`${Math.abs(nBars)} candles · ${span}`);
       pill(mx, up ? Math.min(y1, y2) - 10 - 8 * lines.length : Math.max(y1, y2) + 10 + 8 * lines.length, lines, up ? "reward" : "risk", g, W, H);
-      handles.push(["a", x1, y1], ["b", x2, y2]);
+      boxHandles(handles, x1, y1, x2, y2);
     } else if (d.type === "vwap") {
       const pts = vwap(d).map(([t, p]) => [timeToX(t), yOf(p)]).filter(([x, y]) => x != null && y != null && x > -20 && x < W + 20);
       if (pts.length < 2) return;
@@ -791,7 +798,8 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
       if (turn) t.setAttribute("transform", `rotate(${turn.toFixed(1)} ${x} ${y})`);
     }
     if (isSel && !opts.lock && !d.lock) for (const [k, x, y, sq] of handles) {
-      const h = d.type === "arrow" && k === "b" ? el("circle", { cx: x, cy: y, r: 11, class: "handle ring" }, g) : sq ? el("rect", { x: x - 5, y: y - 5, width: 10, height: 10, rx: 2.5, class: "handle" }, g) : el("circle", { cx: x, cy: y, r: 5.5, class: "handle" }, g);
+      const z = TOUCH ? 1.35 : 1;
+      const h = d.type === "arrow" && k === "b" ? el("circle", { cx: x, cy: y, r: 11, class: "handle ring" }, g) : sq ? el("rect", { x: x - 5 * z, y: y - 5 * z, width: 10 * z, height: 10 * z, rx: 2.5 * z, class: "handle sq" }, g) : el("circle", { cx: x, cy: y, r: 5.5 * z, class: "handle" }, g);
       const grab = el("circle", { cx: x, cy: y, r: 14, class: "grab" }, g); // room for a finger
       h.dataset.key = grab.dataset.key = k;
     }
@@ -979,6 +987,13 @@ export function initDrawing({ chart, series, wrap, chartEl, bars, symbol, minute
     else if (drag.key === "a" && isPos(d)) {
       d.a = { t: Math.min(pt.t, d.b.t - 2 * step()), p: beyond(beyond(pt.p, d.b.p, dir), d.tp, -dir) };
     } else if (/^p\d+$/.test(drag.key) && d.pts) d.pts[+drag.key.slice(1)] = { t: pt.t, p: pt.p };
+    else if (BOX_KEYS.has(drag.key) || (d.pts && TOOLS[d.type]?.box && (drag.key === "a" || drag.key === "b"))) {
+      const A = d.pts ? d.pts[0] : d.a, B = d.pts ? d.pts[1] : d.b, k = drag.key;
+      if (k === "a" || k === "ca" || k === "ta") A.t = pt.t;
+      if (k === "b" || k === "cb" || k === "tb") B.t = pt.t;
+      if (k === "a" || k === "cb" || k === "pa") A.p = pt.p;
+      if (k === "b" || k === "ca" || k === "pb") B.p = pt.p;
+    }
     else if (drag.key === "a" || drag.key === "b") d[drag.key] = { t: pt.t, p: flat(e, d, pt, d[drag.key === "a" ? "b" : "a"] || pt).p };
     else if (drag.last) {
       const dp = pt.p - drag.last.p, dt = pt.t - drag.last.t;

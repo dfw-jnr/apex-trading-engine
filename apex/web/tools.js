@@ -331,7 +331,7 @@ Object.assign(TOOLS, {
   },
 
   gannbox: {
-    name: "Gann box", how: "drag across the move; the grid splits price and time", n: 2,
+    name: "Gann box", how: "drag across the move; the grid splits price and time", n: 2, box: true,
     icon: '<rect x="3" y="3" width="14" height="14"/><path d="M3 10h14M10 3v14M3 17L17 3" stroke-width="1"/>',
     draw(k) {
       const [[x0, y0], [x1, y1]] = k.pts, [a, b] = k.at;

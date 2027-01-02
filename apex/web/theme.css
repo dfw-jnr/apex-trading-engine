@@ -931,3 +931,4 @@ div.prop-curve { min-height: 120px; border: 1px dashed var(--line); border-radiu
 @media (hover: none) { .draw-flyout .star { opacity: .55; } }
 .draw-layer .stroke.brush.hl { stroke-width: calc(var(--w, 2px) * 7); opacity: .35; stroke-linecap: round; }
 .draw-layer .fillc.solid { fill: var(--c, var(--accent)); }
+[data-theme="dark"] { --rect-edge: #b2b5be; }

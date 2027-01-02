@@ -20,9 +20,14 @@ self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const url = new URL(e.notification.data?.url || "/", self.location.origin).href;
   e.waitUntil((async () => {
+    // APEX already open (in front or in the background): tell it where to go, then bring it forward. Closed:
+    // open it at the link, which the page reads before it restores the last market.
     const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const here = open.find((c) => new URL(c.url).origin === self.location.origin);
-    if (here) { await here.focus(); return; }
+    if (here) {
+      here.postMessage({ type: "apex-open", url });
+      try { await here.focus(); return; } catch { /* iPhone may refuse: open it instead */ }
+    }
     await self.clients.openWindow(url);
   })());
 });

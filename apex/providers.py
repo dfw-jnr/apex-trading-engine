@@ -419,7 +419,9 @@ def _fetch_mt5(ticker: str, bars: int = 5000, mt5=None, interval: str = "15min")
     return _to_utc(df)
 
 
-def fetch_mt5_older(ticker: str, skip: int, count: int = 2000, mt5=None, interval: str = "15min") -> pd.DataFrame:
+def fetch_mt5_older(
+    ticker: str, skip: int, count: int = 2000, mt5=None, interval: str = "15min"
+) -> pd.DataFrame:
     """Older candles for the chart alone: `count` candles that end `skip` candles before the newest.
 
     A read of its own, for scrolling back on the chart. Nothing the bot, the signals or their caches use
@@ -453,7 +455,12 @@ def fetch_mt5_older(ticker: str, skip: int, count: int = 2000, mt5=None, interva
         return pd.DataFrame()
     df = _frame(r["time"], r["open"], r["high"], r["low"], r["close"], r["tick_volume"])
     # the broker's clock, worked out from the newest candle the same way as for the live candles
-    ahead = round((pd.Timestamp(int(newest[-1]["time"]), unit="s", tz="UTC") - pd.Timestamp.now(tz="UTC")).total_seconds() / 3600)
+    ahead = round(
+        (
+            pd.Timestamp(int(newest[-1]["time"]), unit="s", tz="UTC") - pd.Timestamp.now(tz="UTC")
+        ).total_seconds()
+        / 3600
+    )
     if ahead >= 1:
         df.index = df.index - pd.Timedelta(hours=ahead)
     return df

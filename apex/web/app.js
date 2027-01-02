@@ -1,6 +1,6 @@
 import { onSynced } from "/static/sync.js?v=20261231ze";
 import { initDrawing } from "/static/draw.js?v=20270103t";
-import { initAlerts } from "/static/alerts.js?v=20261231za";
+import { initAlerts } from "/static/alerts.js?v=20270103u";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
 import { initPanes } from "/static/panes.js?v=20270102s";
@@ -1928,6 +1928,7 @@ boxLayer.addEventListener("pointerdown", (e) => {
   const h = e.target.closest(".bt-handle"); if (!h || !state.replay) return;
   e.preventDefault(); e.stopPropagation();
   btDrag = { id: h.dataset.id, k: h.dataset.k };
+  document.documentElement.classList.add("drawing-drag"); // the hand stays while dragging
 });
 document.addEventListener("pointermove", (e) => {
   if (!btDrag) return;
@@ -1939,7 +1940,7 @@ document.addEventListener("pointermove", (e) => {
   else if ((p - last) * t.dir > 0) t.target = p;
   drawBoxes();
 });
-document.addEventListener("pointerup", () => { btDrag = null; });
+document.addEventListener("pointerup", () => { if (btDrag) document.documentElement.classList.remove("drawing-drag"); btDrag = null; });
 chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawBoxes));
 new ResizeObserver(() => requestAnimationFrame(drawBoxes)).observe(chartEl);
 // The price scale can move (auto-scale, dragging) without an event, so keep the boxes in step.

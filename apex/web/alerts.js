@@ -91,6 +91,7 @@ export function initAlerts({ chart, series, chartEl, layer, on }) {
     e.preventDefault(); e.stopPropagation();
     if (e.target.closest("[data-off-alert]")) return on.remove(id);
     drag = { id, y: e.clientY, price: null };
+    document.documentElement.classList.add("drawing-drag"); // the hand stays while dragging
     if (isOpen()) shut();
   });
   document.addEventListener("pointermove", (e) => {
@@ -98,7 +99,7 @@ export function initAlerts({ chart, series, chartEl, layer, on }) {
     const p = series.coordinateToPrice(e.clientY - chartEl.getBoundingClientRect().top);
     if (p > 0) { drag.price = p; on.redraw(); }
   });
-  const drop = (keep) => { const d = drag; drag = null; if (d && d.price == null) { if (keep) edit(d.id, series.priceToCoordinate(on.find(d.id)?.price ?? 0) ?? 40); } else if (d) { const x = on.find(d.id); if (keep && x) on.move(d.id, d.price, x.note); on.redraw(); } };
+  const drop = (keep) => { const d = drag; drag = null; if (d) document.documentElement.classList.remove("drawing-drag"); if (d && d.price == null) { if (keep) edit(d.id, series.priceToCoordinate(on.find(d.id)?.price ?? 0) ?? 40); } else if (d) { const x = on.find(d.id); if (keep && x) on.move(d.id, d.price, x.note); on.redraw(); } };
   document.addEventListener("pointerup", () => drop(true));
   document.addEventListener("pointercancel", () => drop(false));
   /** An alert's line: the price at rest; market, pencil and bin while the pointer is on it. */

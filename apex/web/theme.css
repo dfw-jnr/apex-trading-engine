@@ -950,3 +950,6 @@ html.drawing-drag, html.drawing-drag * { cursor: pointer !important; }
 [data-pointer="cursor"] tr:not(:last-child) > td:nth-child(2) canvas { cursor: crosshair !important; }
 [data-pointer="eraser"] tr:not(:last-child) > td:nth-child(2) canvas { cursor: default !important; }
 [data-pointer="eraser"] .draw-layer .dg, [data-pointer="eraser"] .draw-layer .dg * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='white' stroke='%23131722' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5l7-7.5a1.6 1.6 0 0 1 2.3 0l3 3a1.6 1.6 0 0 1 0 2.3L10 17H7.5z'/%3E%3C/svg%3E") 4 16, pointer !important; }
+/* The hand also over the alert lines (move, edit, delete), the "+" by the price, and a backtest trade's
+   stop and target handles, while hovering and while dragging them. */
+.palert span, .palert i, .palert::before, .palert.held, .bt-handle, .price-plus { cursor: pointer !important; }

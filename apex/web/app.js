@@ -3,7 +3,7 @@ import { initDrawing } from "/static/draw.js?v=20270103t2";
 import { initAlerts } from "/static/alerts.js?v=20270103u";
 import { initContextMenu } from "/static/ctx.js?v=20261231za";
 import { initPicker, marketIcon } from "/static/market.js?v=20261230aa";
-import { initPanes } from "/static/panes.js?v=20270103zz";
+import { initPanes } from "/static/panes.js?v=20270102s";
 import { createChart, initZone, offset, stamp } from "/static/tz.js?v=20261230w";
 import { previousDays, smartMoney } from "/static/smc.js?v=20270102s";
 import { FX4_FORM, FX4_START, fx4 } from "/static/fx4.js?v=20261231h";
@@ -263,13 +263,8 @@ const chart = createChart(LW, chartEl, {
   layout: { background: { color: "#0c1018" }, textColor: "#8b98a8", panes: { separatorColor: "#232d3a" } },
   grid: { vertLines: { color: "#161e2a" }, horzLines: { color: "#161e2a" } },
   rightPriceScale: { borderColor: "#232d3a" },
-  // Zooming out stops at the first candle instead of leaving empty room on the left that squashes the candles.
-  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, fixLeftEdge: true, lockVisibleTimeRangeOnResize: true, ...(smallScreen ? { rightOffset: 16, barSpacing: 4.5 } : { rightOffset: 30 }) },
+  timeScale: { borderColor: "#232d3a", timeVisible: true, secondsVisible: false, ...(smallScreen ? { rightOffset: 16, barSpacing: 4.5 } : { rightOffset: 30 }) },
   crosshair: { mode: LW.CrosshairMode.Normal },
-  // Like the big chart platforms: a flick keeps the chart gliding, with a mouse too; the wheel zooms at the pointer,
-  // a sideways trackpad swipe pans, dragging the time or price scale zooms it, a double click on a scale fits it again.
-  kineticScroll: { mouse: true, touch: true },
-  handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: { time: true, price: true } },
 });
 // Smaller price and time labels on laptop screens (same sizes as the compact rule in style.css).
 const compactScreen = matchMedia("(min-width: 901px) and (max-width: 1500px), (min-width: 901px) and (max-height: 800px)");
